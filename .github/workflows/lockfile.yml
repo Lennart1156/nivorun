@@ -1,0 +1,45 @@
+name: Bootstrap package-lock.json
+
+# One-off helper: generates package-lock.json on Node 22 (npm 10) and commits it to main.
+# This workflow is removed again once the lockfile is in the repository.
+on:
+  push:
+    paths:
+      - '.github/workflows/lockfile.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  lockfile:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Generate package-lock.json
+        run: |
+          npm --version
+          node --version
+          npm install --package-lock-only --no-audit --no-fund
+          ls -la package-lock.json
+          head -c 400 package-lock.json
+
+      - name: Commit lockfile to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "package-lock.json already up to date"
+          else
+            git commit -m "Add committed package-lock.json generated on Node 22"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
