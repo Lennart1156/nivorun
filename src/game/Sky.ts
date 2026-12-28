@@ -86,11 +86,38 @@ void main() {
     col = mix(col, ccol, cloud * 0.92);
   }
 
+  // Stars: only visible when the zenith is dark (night presets).
+  float zenithLum = dot(uZenith, vec3(0.299, 0.587, 0.114));
+  float nightF = smoothstep(0.085, 0.018, zenithLum);
+  if (nightF > 0.001 && h > 0.0) {
+    vec2 sp = d.xz / (h + 0.32) * 150.0;
+    vec2 cell = floor(sp);
+    float rnd = hash(cell);
+    if (rnd > 0.915) {
+      vec2 f = fract(sp) - 0.5;
+      vec2 jit = (vec2(hash(cell + 7.0), hash(cell + 13.0)) - 0.5) * 0.6;
+      float star = smoothstep(0.26, 0.04, length(f + jit));
+      float tw = 0.62 + 0.38 * sin(uTime * 2.4 + rnd * 60.0);
+      float vis = nightF * smoothstep(0.0, 0.16, h) * (1.0 - clamp(uCloudCover * 1.1, 0.0, 0.85));
+      col += vec3(0.86, 0.92, 1.0) * star * tw * vis;
+    }
+  }
+
   // Aurora ribbons (optional, enabled only by presets that ask for it).
-  if (uAurora > 0.001 && h > 0.05) {
-    float band = sin(d.x * 9.0 + d.z * 4.0 + uTime * 0.15 + fbm(d.xz * 3.0) * 5.0);
-    float curtain = smoothstep(0.55, 0.95, band) * smoothstep(0.08, 0.35, h) * (1.0 - smoothstep(0.45, 0.8, h));
-    col += vec3(0.15, 0.95, 0.55) * curtain * uAurora * 0.55;
+  if (uAurora > 0.001 && h > 0.03) {
+    float warp = fbm(d.xz * 2.6 + vec2(uTime * 0.02, 0.0));
+    float band = sin(d.x * 8.5 + d.z * 5.0 + uTime * 0.12 + warp * 6.0);
+    float curtain = smoothstep(0.42, 0.92, band);
+    float rays = 0.55 + 0.45 * fbm(vec2(atan(d.z, d.x) * 22.0, uTime * 0.15 + warp * 3.0));
+    float heightMask = smoothstep(0.05, 0.22, h) * (1.0 - smoothstep(0.42, 0.85, h));
+    float k = curtain * rays * heightMask * uAurora;
+    vec3 green = vec3(0.12, 0.95, 0.52);
+    vec3 violet = vec3(0.45, 0.35, 0.95);
+    col += mix(green, violet, smoothstep(0.3, 0.8, h)) * k * 0.85;
+    // A second, softer ribbon higher in the sky.
+    float band2 = sin(d.x * 5.0 - d.z * 7.5 + uTime * 0.07 + warp * 4.0);
+    float c2 = smoothstep(0.55, 0.95, band2) * (0.35 + 0.4 * fbm(d.xz * 6.0 + uTime * 0.03));
+    col += vec3(0.2, 0.85, 0.6) * c2 * smoothstep(0.15, 0.4, h) * (1.0 - smoothstep(0.6, 0.95, h)) * uAurora * 0.42;
   }
 
   // Below the horizon: fade into a dim ground haze so the dome reads as distant terrain.
