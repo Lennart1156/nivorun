@@ -17,8 +17,9 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
   const { spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust } = ctx;
   const frontTip = -Lh, rearTip = Lh;
 
+    if (spec.id === 'vargen-r7') {
       // Front
-      rb(paint, 1.74, 0.37, 0.36, 0, 0.6, frontTip + 0.12, 0.1, 0, 0, 0, 3);
+      rb(paint, 1.74, 0.37, 0.36, 0, 0.6, frontTip + 0.12, 0.1, 0, 0, 3);
       rb(black, 1.78, 0.075, 0.44, 0, 0.255, frontTip + 0.09, 0.03, 0, 0, 0, 2);
       rb(black, 1.1, 0.165, 0.09, 0, 0.43, frontTip - 0.06, 0.04, 0, 0, 0, 2);
       for (const sx of [-1, 1]) {
