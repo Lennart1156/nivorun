@@ -1,0 +1,63 @@
+# NIVORUN — Asset & License Register
+
+NIVORUN ships **no third-party art, audio, model, texture or font files**. Every visual and
+audio asset is generated at runtime by the game's own source code, and all in-game names are
+fictional. The only third-party material is the open-source runtime and toolchain listed at
+the bottom.
+
+## 1. Original game assets (created for this project, CC0-1.0 / MIT)
+
+The following are original works authored in this repository and released under the same MIT
+license as the source (public-domain-equivalent CC0-1.0 for the asset content itself). You may
+reuse them freely; no attribution is required.
+
+| Asset group | Where it lives | How it is made |
+| --- | --- | --- |
+| Vehicle models — Vargen R-7, Fjelldal 240 RS, Nordkapp S (body, glass, lights, wheels, interior, cage, wing, livery plates) | `src/vehicles/CarModel.ts` | Procedural `THREE.BufferGeometry` / primitives built in code |
+| Car paints, finishes, wheel styles and colours | `src/config/vehicles.ts`, `src/vehicles/CarModel.ts` | Data + PBR material generation |
+| Kaldvik Pass road, terrain, snowbanks, bridge, guardrails | `src/game/RoadPath.ts`, `src/game/RoadWorld.ts`, `src/physics/Ground.ts` | Procedural spline + chunked mesh generation |
+| Pines, rocks, snow poles, road signs, marker gantries, cabins, floodlights, start/finish arches | `src/game/Props.ts` | Procedural geometry + `InstancedMesh` |
+| Surface textures (dry/wet asphalt, packed/loose/deep snow, ice, gravel, rock, wood, fabric, decals, plates, banners, skid marks) | `src/game/Textures.ts` | Canvas 2D generated, packed into data textures at load |
+| Sky, sun, aurora, stars, mountain silhouettes, fog | `src/game/Sky.ts`, `src/config/weather.ts` | Procedural shaders and meshes |
+| Particle effects — snow spray, exhaust, tire smoke, sparks, speed streaks | `src/game/Effects.ts` | Procedural particle systems |
+| Frozen lake drift arena (ice pad, banks, huts, bonfires, floodlight towers) | `src/game/DriftArena.ts` | Procedural geometry |
+| Engine, turbo, blow-off, exhaust pops, tyre/ice/snow skid, wind, impacts, UI clicks, ambience layer | `src/audio/AudioEngine.ts` | 100 % Web Audio API synthesis (oscillators, noise buffers, filters, convolution-free reverb via delay network). No samples. |
+| UI, HUD, menus, icons, Nivorun logo, favicon | `src/ui/UI.ts`, `src/style.css`, `public/favicon.svg` | Hand-written HTML/CSS/SVG |
+| Fonts | `src/style.css` | System font stack only (Bahnschrift / DIN Alternate / Segoe UI / system-ui). No webfont files are downloaded or bundled. |
+
+### Fictional names
+
+- **NIVORUN**, **Kaldvik Pass**, **Kaldvik Lake**, and the automotive brands
+  **Vargen**, **Fjelldal**, **Nordkapp** are fictional names invented for this game.
+- No real vehicle manufacturer, model, logo, trademark, sponsor or livery is reproduced.
+  All three vehicles are original stylised designs: a modern AWD rally sedan, a retro RWD
+  coupe and a compact FWD turbo hatch.
+- Driver names shown on the leaderboard/credits are fictional.
+
+## 2. Third-party runtime dependencies (installed via npm, not vendored as assets)
+
+| Package | Version | License | Use |
+| --- | --- | --- | --- |
+| [three](https://threejs.org/) | 0.188.x | MIT | WebGL2 renderer, scene graph, post-processing |
+| [@dimforge/rapier3d-compat](https://rapier.rs/) | 0.21.x | Apache-2.0 | Rigid-body dynamics, colliders, ray casts for suspension and wheels |
+| [vite](https://vite.dev/) | 7.3.x | MIT | Dev server and production bundler (build tool) |
+| [typescript](https://www.typescriptlang.org/) | 6.0.x | Apache-2.0 | Type checking (build tool) |
+| [vitest](https://vitest.dev/) | 4.1.x | MIT | Unit test runner (dev only) |
+| [playwright](https://playwright.dev/) | 1.66.x | Apache-2.0 | Browser smoke test driver (dev only, not bundled) |
+| [eslint](https://eslint.org/) 9.39.x, typescript-eslint 8.78.x | 9 / 8 | MIT | Linting (dev only) |
+
+Dependency licenses are also available in each package's `node_modules/<pkg>/LICENSE` file
+after `npm install`. Three.js and Rapier are bundled into the production JavaScript at build
+time; their license notices are reproduced here and remain with their respective authors.
+
+## 3. What is NOT used
+
+- No ripped or decompiled code, models, textures or audio from other games.
+- No real car manufacturer CAD/mesh data, logos, badges or brand names.
+- No externally hosted images, fonts, trackers, analytics or CDNs at runtime. The built game
+  runs entirely from static files and makes no network requests after loading.
+
+## 4. License of this repository
+
+The game source and original assets are released under the **MIT License** — see
+[`LICENSE`](../LICENSE). Third-party packages remain under their own licenses listed above.
