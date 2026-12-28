@@ -10,9 +10,9 @@
 //   CHROME_PATH=/path/to/chrome node e2e/smoke.mjs                      # force a browser binary
 import { chromium } from 'playwright';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { launchBrowser } from './chrome.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'shots');
@@ -51,42 +51,18 @@ if (!BASE) {
 }
 
 // ---------------------------------------------------------------- browser launch
-function findChrome() {
-  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
-  const cache = process.env.PLAYWRIGHT_BROWSERS_PATH || join(homedir(), '.cache', 'ms-playwright');
-  if (!existsSync(cache)) return undefined;
-  for (const dir of readdirSync(cache).filter((d) => d.startsWith('chromium')).sort().reverse()) {
-    for (const rel of ['chrome-linux64/chrome', 'chrome-linux/chrome', 'chrome-mac/Chromium.app/Contents/MacOS/Chromium', 'chrome-win/chrome.exe']) {
-      const p = join(cache, dir, rel);
-      if (existsSync(p)) return p;
-    }
-  }
-  return undefined;
-}
-
-const ARGS = ['--no-sandbox', '--disable-dev-shm-usage', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader',
-  '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required', '--disable-background-networking', '--mute-audio'];
-
-async function launchBrowser() {
-  const exe = findChrome();
-  if (exe) {
-    try { return await chromium.launch({ executablePath: exe, args: ARGS }); } catch (e) { console.log('custom chrome failed:', String(e).slice(0, 200)); }
-  }
-  return chromium.launch({ args: ARGS });
-}
-
-// On minimal Linux images the system Chromium libs live in these extracted folders.
-for (const [k, p] of [['LD_LIBRARY_PATH', '/tmp/clibs/usr/lib/x86_64-linux-gnu'], ['FONTCONFIG_FILE', '/tmp/fonts/fonts.conf']]) {
-  if (!process.env[k] && existsSync(p)) process.env[k] = p;
-}
-
 const browser = await launchBrowser();
 const errors = [];
-function attach(page, bag) {
+let warningCount = 0;
+function attach(page, bag, warnBag) {
   page.on('console', (m) => {
-    if (m.type() === 'error') { bag.push(m.text()); console.log('[console.error]', m.text().slice(0, 300)); }
+    const type = m.type();
+    if (type === 'error') { bag.push(m.text()); console.log('[console.error]', m.text().slice(0, 300)); }
+    else if (type === 'warning') { warnBag.push(m.text()); warningCount++; console.log('[console.warn]', m.text().slice(0, 300)); }
   });
   page.on('pageerror', (e) => { bag.push(String(e)); console.log('[pageerror]', String(e).slice(0, 300)); });
+  page.on('requestfailed', (r) => { bag.push(`requestfailed ${r.url()} ${r.failure()?.errorText ?? ''}`); console.log('[requestfailed]', r.url().slice(0, 200)); });
+  page.on('response', (r) => { if (r.status() >= 400) { bag.push(`http ${r.status()} ${r.url()}`); console.log('[http error]', r.status(), r.url().slice(0, 200)); } });
 }
 const waitState = (page, states, timeout = 90000) =>
   page.waitForFunction((st) => window.__nivorun && st.includes(window.__nivorun.state), states, { timeout });
@@ -96,6 +72,8 @@ try {
   // ============================================================ DESKTOP
   const ctx = await browser.newContext({ viewport: { width: 800, height: 500 } });
   await ctx.addInitScript(() => {
+    // Any unhandled promise rejection must surface as a console error for the test to catch.
+    window.addEventListener('unhandledrejection', (e) => { console.error('UNHANDLEDREJECTION ' + String(e.reason)); });
     // Deterministic gamepad stub for the test (no physical pad in CI).
     window.__pad = null;
     navigator.getGamepads = () => (window.__pad ? [window.__pad] : []);
@@ -107,7 +85,8 @@ try {
   });
   const page = await ctx.newPage();
   const derr = [];
-  attach(page, derr);
+  const dwarn = [];
+  attach(page, derr, dwarn);
   await page.goto(BASE + '?quality=low&adaptive=0', { waitUntil: 'domcontentloaded' });
   await waitState(page, ['menu']);
   await page.waitForTimeout(500);
@@ -115,64 +94,24 @@ try {
     const d = window.__nivorun.debugState();
     return d.state === 'menu' && d.car && d.car.id === 'vargen-r7' && d.car.onRoad;
   }));
-
-  // Inject fast-forward drivers (they call the real GameSession.update with fixed 1/60 steps).
-  await page.evaluate(() => {
-    window.__wrap = (a) => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
-    window.__autopilot = (session, maxSeconds, stopDist) => {
-      const v = session.vehicle, path = session.path;
-      const tmp = { x: 0, y: 0, z: 0, heading: 0, s: 0, tx: 0, tz: 0, rx: 0, rz: 0 };
-      const fo = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0, surface: 'packed_snow', s: 0, tx: 0, tz: 0, rx: 0, rz: 0 };
-      const startS = session.s;
-      let off = 0, maxLat = 0;
-      for (let i = 0; i < 160 && session.state === 'countdown'; i++) session.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
-      for (let i = 0; i < 60 * maxSeconds; i++) {
-        if (session.state !== 'running') break;
-        if (stopDist && session.s - startS >= stopDist) break;
-        const yaw = Math.atan2(-v.forward.x, -v.forward.z);
-        const sp = Math.max(0, v.speed);
-        path.frameAt(Math.min(path.length - 5, session.s + 6 + sp * 0.55), tmp);
-        let kmax = 0;
-        for (let d = 4; d < 14 + sp * 2.2; d += 6) { path.frameAt(Math.min(path.length - 5, session.s + d), fo); kmax = Math.max(kmax, Math.abs(fo.curvature)); }
-        const vt = Math.min(46, Math.sqrt(4.2 / Math.max(kmax, 0.0006)));
-        const delta = window.__wrap(tmp.heading - yaw) + Math.atan(1.6 * session.lateral / (sp + 3));
-        session.update(1 / 60, { throttle: sp < vt - 0.5 ? 1 : 0, brake: sp > vt + 1 ? Math.min(1, (sp - vt) / 5) : 0, steer: Math.max(-1, Math.min(1, delta / 0.24)), handbrake: 0 });
-        maxLat = Math.max(maxLat, Math.abs(session.lateral));
-        if (!v.onRoad) off++;
-      }
-      return { state: session.state, reason: session.finishReason, timer: +session.timer.toFixed(2), s: +session.s.toFixed(1), kmh: +v.speedKmh.toFixed(1), splits: session.splits.length, off, maxLat: +maxLat.toFixed(2) };
-    };
-    window.__driftRun = (session) => {
-      const s = session, v = s.vehicle;
-      const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-      for (let i = 0; i < 160 && s.state === 'countdown'; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
-      // Handbrake-initiated left donuts, a short acceleration to regain speed, then repeat.
-      let t = 0, peakSlip = 0, phase = 'accel', tAcc = 0, tDrift = 0;
-      while (s.state === 'running' && t < 30) {
-        let th = 1, st = 0, hb = 0;
-        if (phase === 'accel') {
-          tAcc += 1 / 60;
-          if (v.speedKmh > 45 || tAcc > 7) { phase = 'init'; tDrift = 0; }
-        } else if (phase === 'init') {
-          tDrift += 1 / 60;
-          th = 0.6; st = 0.8; hb = tDrift < 0.3 ? 1 : 0;
-          if (tDrift > 0.35) phase = 'hold';
-        } else {
-          tDrift += 1 / 60;
-          const d = v.driftAngle;
-          st = clamp(0.55 - 0.8 * d - 0.18 * v.yawRate, -0.65, 0.8);
-          th = d > 0.15 ? 0.7 : 1;
-          if (v.speedKmh < 24 || tDrift > 5.5) { phase = 'accel'; tAcc = 0; }
-        }
-        s.update(1 / 60, { throttle: th, brake: 0, steer: st, handbrake: hb });
-        peakSlip = Math.max(peakSlip, Math.abs(v.driftAngle) * 57.3);
-        t += 1 / 60;
-      }
-      // Let the 90-second clock run out.
-      for (let i = 0; i < 60 * 70 && s.state === 'running'; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
-      return { state: s.state, reason: s.finishReason, score: Math.round(s.score), driftCount: s.driftCount, peakSlip: +peakSlip.toFixed(1), timer: +s.timer.toFixed(1) };
+  const boot = await page.evaluate(() => {
+    const e = window.__nivorun;
+    const gl = e.renderer.getContext();
+    const assets = [...document.querySelectorAll('script[src],link[rel="stylesheet"][href]')].map((n) => n.getAttribute('src') || n.getAttribute('href'));
+    return {
+      webgl2: typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext,
+      canvas: [e.canvas.width, e.canvas.height],
+      assets,
+      basePath: location.pathname,
     };
   });
+  const basePath = new URL(BASE).pathname;
+  check('WebGL2 initialised and asset URLs are relative to the deployment base',
+    boot.webgl2 && boot.canvas[0] > 0 && boot.canvas[1] > 0 && boot.assets.length > 0 && boot.assets.every((p) => !p.startsWith('/') || p.startsWith(basePath)),
+    JSON.stringify({ webgl2: boot.webgl2, canvas: boot.canvas, assets: boot.assets }));
+
+  // Inject fast-forward drivers (they call the real GameSession.update with fixed 1/60 steps).
+  await page.addScriptTag({ path: join(ROOT, 'e2e', 'drivers.js') });
 
   // ---- GARAGE: switch car + paint, live 3D model follows
   await page.click('#screen-menu [data-action="screen"][data-screen="garage"]');
@@ -190,14 +129,51 @@ try {
   }));
   check('garage switches the real 3D car', g1.spec === 'fjelldal-240' && g1.oneRoot === 1, `spec=${g1.spec} roots=${g1.oneRoot}`);
   check('garage paint changes the body material', g1.hex !== paint0 && g1.hex === g1.cfg.color || g1.cfg.color !== 'racing-red', `hex ${paint0} -> ${g1.hex}, colour=${g1.cfg.color}`);
-  await page.evaluate(() => { const e = window.__nivorun; e.onGarageCarSelected('vargen-r7'); e.onCarConfigChange('vargen-r7', { color: 'glacier', finish: 'metallic', wheelStyle: 'aero', wheelColor: 'anthracite' }); });
+  // Finish, wheel style and wheel colour buttons must update the saved config and rebuild the model.
+  const custom0 = await page.evaluate(() => ({ ...window.__nivorun.carConfigs['fjelldal-240'] }));
+  await page.click('#screen-garage [data-action="finish"]:not(.active)');
+  await page.click('#screen-garage [data-action="wheel-style"]:not(.active)');
+  await page.click('#screen-garage [data-action="wheel-color"]:not(.active)');
+  await page.waitForTimeout(600);
+  const custom1 = await page.evaluate(() => {
+    const e = window.__nivorun; const car = e.session.car;
+    return { cfg: { ...e.carConfigs['fjelldal-240'] }, wheels: car.wheels.length, mats: car.materials.length, rootOk: e.session.spec.id === 'fjelldal-240' };
+  });
+  check('garage finish, wheel style and wheel colour update the 3D car', custom1.rootOk && custom1.wheels === 4 && custom1.mats > 10 &&
+    custom1.cfg.finish !== custom0.finish && custom1.cfg.wheelStyle !== custom0.wheelStyle && custom1.cfg.wheelColor !== custom0.wheelColor,
+    JSON.stringify({ before: custom0, after: custom1.cfg, mats: custom1.mats }));
+  // Every car in the garage can be selected and swaps the live model.
+  const carsSeen = [];
+  for (const cid of ['vargen-r7', 'nordkapp-s', 'fjelldal-240']) {
+    await page.click(`#screen-garage [data-car="${cid}"]`);
+    await page.waitForFunction((id) => window.__nivorun.session && window.__nivorun.session.spec.id === id, cid, { timeout: 30000 });
+    carsSeen.push(await page.evaluate(() => window.__nivorun.session.spec.id));
+  }
+  check('garage selects all three vehicles', carsSeen.join(',') === 'vargen-r7,nordkapp-s,fjelldal-240', carsSeen.join(','));
+  await page.evaluate(() => { const e = window.__nivorun; e.onGarageCarSelected('vargen-r7'); e.onCarConfigChange('vargen-r7', { color: 'glacier', finish: 'metallic', wheelStyle: 'aero', wheelColor: 'satin' }); });
   await page.waitForFunction(() => window.__nivorun.session && window.__nivorun.session.spec.id === 'vargen-r7', null, { timeout: 30000 });
   await page.waitForTimeout(400);
 
   // ---- SPRINT: start from the modes UI, finish, results + statistics
   await page.click('#screen-garage [data-action="screen"][data-screen="modes"]');
   await page.waitForTimeout(300);
+  // Every weather button switches the live preview weather (including Polar Night).
+  const weatherIds = ['clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+  const weatherSeen = [];
+  for (const wid of weatherIds) {
+    await page.click(`#screen-modes [data-action="weather"][data-weather="${wid}"]`);
+    await page.waitForFunction((id) => window.__nivorun.weather.id === id && window.__nivorun.settings.game.weather === id && window.__nivorun.session.weather.id === id, wid, { timeout: 20000 });
+    weatherSeen.push(wid);
+  }
+  const wNight = await page.evaluate(() => ({
+    sky: window.__nivorun.sky.weather,
+    name: document.querySelector('#screen-modes [data-weather="night"] .w-name')?.textContent?.trim(),
+    active: document.querySelectorAll('#screen-modes .weather-btn.active').length,
+    aurora: window.__nivorun.weather.aurora,
+  }));
+  check('weather switcher covers all six presets incl. Polar Night', weatherSeen.length === 6 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5, JSON.stringify(wNight));
   await page.click('#screen-modes [data-action="weather"][data-weather="overcast"]');
+  await page.waitForFunction(() => window.__nivorun.weather.id === 'overcast', null, { timeout: 15000 });
   await page.click('#screen-modes [data-action="start"][data-mode="sprint"]');
   await page.waitForFunction(() => window.__nivorun.state === 'playing', null, { timeout: 60000 });
   const sprint = await page.evaluate(() => window.__autopilot(window.__nivorun.session, 175, 0));
@@ -286,7 +262,14 @@ try {
   await page.waitForFunction((m) => window.__nivorun.rig.mode !== m, cam0, { timeout: 45000 });
   const cam1 = await page.evaluate(() => window.__nivorun.rig.mode);
   check('camera cycles with C (chase -> cockpit)', cam0 === 'chase' && cam1 === 'cockpit', `${cam0} -> ${cam1}`);
-  check('free drive runs on Kaldvik Pass', free.state === 'running' && free.s > 100 && free.off < 200, JSON.stringify(free));
+  const camSeq = [cam1];
+  for (let i = 0; i < 4; i++) {
+    await page.keyboard.press('KeyC');
+    await page.waitForFunction((m) => window.__nivorun.rig.mode !== m, camSeq[camSeq.length - 1], { timeout: 45000 });
+    camSeq.push(await page.evaluate(() => window.__nivorun.rig.mode));
+  }
+  check('all five camera modes cycle with C (cockpit, hood, bumper, orbit, chase)', camSeq.join('>') === 'cockpit>hood>bumper>free>chase', camSeq.join('>'));
+  check('free drive runs on Kaldvik Pass with a running stage timer', free.state === 'running' && free.s > 100 && free.off < 200 && free.timer > 0.5, JSON.stringify(free));
   // Real keyboard input across frames
   await page.evaluate(() => { const s = window.__nivorun.session; for (let i = 0; i < 220 && s.state === 'countdown'; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 }); });
   const kA = await page.evaluate(() => ({ kmh: window.__nivorun.session.vehicle.speedKmh, yaw: Math.atan2(-window.__nivorun.session.vehicle.forward.x, -window.__nivorun.session.vehicle.forward.z) }));
@@ -298,6 +281,23 @@ try {
   await page.keyboard.up('KeyW');
   const kB = await page.evaluate(() => ({ kmh: window.__nivorun.session.vehicle.speedKmh, yaw: Math.atan2(-window.__nivorun.session.vehicle.forward.x, -window.__nivorun.session.vehicle.forward.z) }));
   check('keyboard W/A accelerates and steers', kB.kmh > kA.kmh + 3 && kB.yaw > kA.yaw + 0.01, JSON.stringify({ kA, kB }));
+  // Browser resizing must keep the render canvas, camera aspect and layout in sync.
+  const measureView = () => page.evaluate(() => {
+    const e = window.__nivorun; const c = e.canvas;
+    return { cw: c.clientWidth, ch: c.clientHeight, iw: innerWidth, ih: innerHeight, aspect: +e.rig.camera.aspect.toFixed(3), want: +(innerWidth / innerHeight).toFixed(3), sw: document.documentElement.scrollWidth };
+  });
+  await page.setViewportSize({ width: 1024, height: 640 });
+  await page.waitForTimeout(800);
+  const rs1 = await measureView();
+  await page.setViewportSize({ width: 820, height: 560 });
+  await page.waitForTimeout(800);
+  const rs2 = await measureView();
+  await page.setViewportSize({ width: 800, height: 500 });
+  await page.waitForTimeout(600);
+  check('browser resize updates canvas, camera aspect and layout',
+    rs1.cw === rs1.iw && rs1.ch === rs1.ih && Math.abs(rs1.aspect - rs1.want) < 0.02 &&
+    rs2.cw === rs2.iw && rs2.ch === rs2.ih && Math.abs(rs2.aspect - rs2.want) < 0.02 && rs2.sw <= rs2.iw + 1,
+    JSON.stringify({ rs1, rs2 }));
   // Back onto the road, then gamepad (stub): RT throttle + left stick + Start pause
   await page.keyboard.press('KeyR');
   await page.waitForFunction(() => window.__nivorun.session.vehicle.speedKmh < 5 && Math.abs(window.__nivorun.session.lateral) < 0.2, null, { timeout: 45000 });
@@ -358,14 +358,19 @@ try {
   check('statistics screen lists records and clears them', /SPRINT|PERSONAL BEST/.test(statsText) && cleared, '');
   const timeoutDiag = await page.evaluate(() => typeof window.__nivorun.debugState === 'function' && window.__nivorun.settings.graphics.adaptiveQuality === false);
   check('diagnostics hook + URL quality override', timeoutDiag, '');
-  check('no console or page errors on desktop', derr.length === 0, derr.slice(0, 2).join(' | '));
+  check('no console errors, page errors, failed requests or HTTP errors on desktop', derr.length === 0, derr.slice(0, 3).join(' | '));
+  check('no console warnings on desktop', dwarn.length === 0, dwarn.slice(0, 3).join(' | '));
   await ctx.close();
 
   // ============================================================ MOBILE (touch)
   const mctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true });
+  await mctx.addInitScript(() => {
+    window.addEventListener('unhandledrejection', (e) => { console.error('UNHANDLEDREJECTION ' + String(e.reason)); });
+  });
   const mp = await mctx.newPage();
   const merr = [];
-  attach(mp, merr);
+  const mwarn = [];
+  attach(mp, merr, mwarn);
   await mp.goto(BASE + '?quality=low&adaptive=0', { waitUntil: 'domcontentloaded' });
   await waitState(mp, ['menu']);
   await mp.waitForTimeout(500);
@@ -394,7 +399,8 @@ try {
   const msw = await mp.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, btns: [...document.querySelectorAll('#touch-controls button')].every((b) => b.getBoundingClientRect().right <= innerWidth + 0.5) }));
   check('touch controls appear and drive (gas + steer)', touchIn.throttle === 1 && touchIn.steer === 1 && touchUp.throttle === 0 && touchUp.steer === 0 && kmhMobile > 5, `kmh=${kmhMobile.toFixed(1)}`);
   check('touch bar fits 390 px width without overflow', msw.sw <= msw.iw && msw.btns, JSON.stringify(msw));
-  check('no console or page errors on mobile', merr.length === 0, merr.slice(0, 2).join(' | '));
+  check('no console errors, page errors or failed requests on mobile', merr.length === 0, merr.slice(0, 3).join(' | '));
+  check('no console warnings on mobile', mwarn.length === 0, mwarn.slice(0, 3).join(' | '));
   await mctx.close();
 } catch (err) {
   failures++;
@@ -405,5 +411,5 @@ try {
 await browser.close();
 if (server) server.kill();
 const passed = results.filter((r) => r.ok).length;
-console.log(`\n${passed}/${results.length} checks passed, ${failures} failure(s), ${errors.length} page error(s)`);
+console.log(`\n${passed}/${results.length} checks passed, ${failures} failure(s), ${errors.length} page error(s), ${warningCount} console warning(s)`);
 process.exit(failures > 0 ? 1 : exitCode);
