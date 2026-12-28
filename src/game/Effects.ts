@@ -30,8 +30,8 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   float dist = -mv.z;
-  gl_PointSize = aSize * uPixelRatio * 240.0 / max(dist, 0.6);
-  vFade = smoothstep(0.4, 1.6, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
+  gl_PointSize = min(aSize * uPixelRatio * 150.0 / max(dist, 1.2), 22.0 * uPixelRatio);
+  vFade = smoothstep(1.0, 2.8, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
 }
 `;
 
@@ -63,7 +63,7 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   float dist = max(-mv.z, 0.5);
-  gl_PointSize = aSize * uPixelRatio * 210.0 / dist * (0.65 + 0.35 * aLife);
+  gl_PointSize = aSize * uPixelRatio * 150.0 / dist * (0.65 + 0.35 * aLife);
   vAlpha = aAlpha;
 }
 `;
@@ -353,7 +353,7 @@ export class Effects {
     this.spraySize[i] = size;
     this.sprayMaxLife[i] = life;
     this.sprayLife[i] = life;
-    this.sprayAlpha[i] = 0.75;
+    this.sprayAlpha[i] = 0.42;
   }
 
   update(dt: number, cameraPos: THREE.Vector3, weather: WeatherPreset, vehicle: VehiclePhysics | null, time: number, pixelRatio: number): void {
@@ -412,8 +412,8 @@ export class Effects {
         const dustFactor = surf.dust * clamp(slide + speed / 55, 0, 1) * this.effectsQuality;
         const emit = sprayFactor + dustFactor;
         if (emit > 0.04 && speed > 2.5) {
-          this.emitAcc[i] += emit * dt * 55;
-          const n = Math.min(6, Math.floor(this.emitAcc[i]));
+          this.emitAcc[i] += emit * dt * 46;
+          const n = Math.min(5, Math.floor(this.emitAcc[i]));
           this.emitAcc[i] -= n;
           for (let k = 0; k < n; k++) {
             // Spawn behind the wheel, thrown opposite to travel + upward.
@@ -426,7 +426,7 @@ export class Effects {
             const up = (isDust ? 1.0 : 1.8) + this.rng.next() * 2.2 * emit;
             const svx = -vx * 0.24 + (this.rng.next() - 0.5) * 2.4 + vehicle.angularVelocity.y * 0.4;
             const svz = -vz * 0.24 + (this.rng.next() - 0.5) * 2.4;
-            this.emitSpray(sx, sy, sz, svx, up, svz, (isDust ? 1.2 : 1.7) + this.rng.next() * 1.6, 0.55 + this.rng.next() * 0.55);
+            this.emitSpray(sx, sy, sz, svx, up, svz, (isDust ? 0.75 : 1.0) + this.rng.next() * 1.0, 0.55 + this.rng.next() * 0.5);
           }
         }
       }
@@ -457,9 +457,9 @@ export class Effects {
         this.sprayPos[o + 1] += this.sprayVel[o + 1] * dt;
         this.sprayPos[o + 2] += this.sprayVel[o + 2] * dt;
         // Grow and fade
-        this.spraySize[i] += dt * 2.6;
+        this.spraySize[i] += dt * 1.5;
         const k = clamp(this.sprayLife[i] / this.sprayMaxLife[i], 0, 1);
-        this.sprayAlpha[i] = Math.pow(k, 0.75) * 0.55;
+        this.sprayAlpha[i] = Math.pow(k, 0.85) * 0.34;
       } else if (this.sprayAlpha[i] !== 0) {
         this.sprayAlpha[i] = 0;
       }
