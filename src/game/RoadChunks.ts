@@ -113,34 +113,34 @@ export const terrainColor = (seed: number, s: number, d: number, rel: number, dh
   const slope = Math.hypot(dhds, dhdd);
   const n = fbm2(s * 0.045 + 2.1, d * 0.05 + 4.7, 3, seed + 61);
   const fine = valueNoise2(s * 0.22, d * 0.3, seed + 67);
-  let r = 0.80 + (n - 0.5) * 0.13 + (fine - 0.5) * 0.035;
-  let g = 0.86 + (n - 0.5) * 0.1;
-  let b = 0.96 - (n - 0.5) * 0.06;
+  let r = 0.73 + (n - 0.5) * 0.16 + (fine - 0.5) * 0.05;
+  let g = 0.80 + (n - 0.5) * 0.13;
+  let b = 0.93 - (n - 0.5) * 0.07;
   // Ploughed snowbank is slightly greyer near the road
   const bank = smoothstep(0, 0.7, u) * (1 - smoothstep(1.0, 3.4, u));
-  r = lerp(r, 0.76, bank * 0.32);
-  g = lerp(g, 0.82, bank * 0.32);
-  b = lerp(b, 0.91, bank * 0.32);
+  r = lerp(r, 0.66, bank * 0.34);
+  g = lerp(g, 0.73, bank * 0.34);
+  b = lerp(b, 0.83, bank * 0.34);
   // Exposed rock on steep slopes
   const rockNoise = valueNoise2(s * 0.085 + 6.3, d * 0.09 + 1.9, seed + 71);
-  const rock = smoothstep(0.5, 1.0, slope + (rockNoise - 0.5) * 0.42) * smoothstep(4.5, 13, a);
+  const rock = smoothstep(0.46, 0.96, slope + (rockNoise - 0.5) * 0.45) * smoothstep(4.5, 12, a);
   if (rock > 0.001) {
-    const rk = 0.19 + rockNoise * 0.07;
+    const rk = 0.17 + rockNoise * 0.08;
     r = lerp(r, rk * 1.08, rock);
     g = lerp(g, rk * 1.11, rock);
     b = lerp(b, rk * 1.2, rock);
   }
   // Frozen brush / dirt patches away from the road
-  const brush = smoothstep(0.66, 0.82, valueNoise2(s * 0.032 + 9.1, d * 0.045 + 3.3, seed + 73)) * smoothstep(7, 18, a) * (1 - rock * 0.5);
+  const brush = smoothstep(0.62, 0.8, valueNoise2(s * 0.032 + 9.1, d * 0.045 + 3.3, seed + 73)) * smoothstep(7, 18, a) * (1 - rock * 0.5);
   if (brush > 0.002) {
-    r = lerp(r, 0.46, brush * 0.7);
-    g = lerp(g, 0.42, brush * 0.7);
-    b = lerp(b, 0.37, brush * 0.7);
+    r = lerp(r, 0.4, brush * 0.72);
+    g = lerp(g, 0.37, brush * 0.72);
+    b = lerp(b, 0.33, brush * 0.72);
   }
   // Under the trees the snow is a little bluer / darker
   const forest = smoothstep(12, 34, a) * smoothstep(0.35, 0.65, valueNoise2(s * 0.025, d * 0.03, seed + 75));
-  r *= 1 - forest * 0.1;
-  g *= 1 - forest * 0.07;
+  r *= 1 - forest * 0.16;
+  g *= 1 - forest * 0.11;
   out.setRGB(clamp(r, 0, 1.3), clamp(g, 0, 1.3), clamp(b, 0, 1.3));
   void rel;
 };

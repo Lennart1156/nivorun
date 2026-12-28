@@ -138,7 +138,7 @@ export const defaultSettings = (): Settings => {
       touchControls: 'auto',
       vibration: true,
     },
-    game: { weather: 'overcast', driverName: 'DRIVER' },
+    game: { weather: 'clear', driverName: 'DRIVER' },
   };
 };
 
@@ -224,7 +224,7 @@ export const loadSettings = (): Settings => {
   if (!['auto', 'on', 'off'].includes(ctrl.touchControls)) ctrl.touchControls = 'auto';
   ctrl.steeringSensitivity = clamp(ctrl.steeringSensitivity, 0.5, 1.6);
   ctrl.steeringDeadzone = clamp(ctrl.steeringDeadzone, 0, 0.3);
-  if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'overcast';
+  if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'clear';
   return loaded;
 };
 
