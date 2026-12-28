@@ -5,6 +5,7 @@
 //   npm run build && node e2e/visual.mjs
 //   E2E_URL=https://lennart1156.github.io/nivorun/ node e2e/visual.mjs
 //   VISUAL_QUALITY=high node e2e/visual.mjs
+//   VISUAL_NO_METRICS=1 node e2e/visual.mjs   # screenshots only (fast)
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -86,7 +87,9 @@ const finishCountdown = async () => {
 };
 
 const metrics = {};
+const SKIP_METRICS = process.env.VISUAL_NO_METRICS === '1';
 const recordMetrics = async (label) => {
+  if (SKIP_METRICS) return;
   const m = await page.evaluate(async () => {
     const e = window.__nivorun;
     return await new Promise((resolveM) => {
@@ -133,6 +136,8 @@ try {
   await page.goto(BASE + `?quality=${QUALITY}&adaptive=0`, { waitUntil: 'domcontentloaded' });
   await waitState(['menu']);
   await page.waitForTimeout(1200);
+  // Real autopilot driver (fixed 1/60 steps through the real GameSession).
+  await page.addScriptTag({ path: join(ROOT, 'e2e', 'drivers.js') });
 
   // 1. Main menu
   await shot('01-main-menu');
@@ -144,26 +149,33 @@ try {
   await page.evaluate(() => window.__nivorun.ui.showScreen('modes'));
   await page.waitForTimeout(300);
 
-  // 3-6. Vehicle exterior + wheels + cockpit from a live session on the pass (clear weather)
+  // 3-6. Vehicle exterior + wheels + cockpit from a live session on the pass (clear weather).
+  // Drive a short distance with the autopilot, then brake to a stop so the inspection shots are
+  // sharp (the speed-based motion blur is off) and the car sits on the road, not against a rail.
   await startMode('free', 'clear');
   await page.evaluate(() => {
-    const s = window.__nivorun.session;
-    for (let i = 0; i < 240; i++) s.update(1 / 60, { throttle: i > 30 ? 0.55 : 0, brake: 0, steer: 0, handbrake: 0 });
+    const e = window.__nivorun, s = e.session;
+    window.__autopilot(s, 3.5, 0);
+    for (let i = 0; i < 400 && s.vehicle.speedKmh > 2; i++) s.update(1 / 60, { throttle: 0, brake: 0.8, steer: 0, handbrake: 0 });
+    for (let i = 0; i < 20; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    e.rig.snap(s.vehicle);
   });
   await setOrbit(Math.PI / 2, 0.07, 6.0, 0.3); await shot('03-exterior-full');
   await setOrbit(0.62, 0.15, 5.6, 0.35); await shot('04-front-three-quarter');
-  await setOrbit(-0.66, 0.16, 5.6, 0.35); await shot('05-rear-three-quarter');
-  await setOrbit(Math.PI / 2 - 0.5, 0.05, 3.0, 0.36); await shot('06-wheels');
+  await setOrbit(Math.PI - 0.66, 0.16, 5.6, 0.35); await shot('05-rear-three-quarter');
+  await setOrbit(0.61, 0.05, 2.6, 0.3); await shot('06-wheels');
   await page.evaluate(() => window.__nivorun.rig.setMode('cockpit'));
   await shot('07-cockpit');
   await page.evaluate(() => window.__nivorun.rig.setMode('chase'));
 
-  // 8. Kaldvik Pass clear weather - driving view
+  // 8. Kaldvik Pass clear weather - driving view. Follow the road with the autopilot to a scenic
+  // section, then slow to a stop so the view down the pass is stable for the weather comparisons.
   await page.evaluate(() => {
-    const s = window.__nivorun.session;
-    // Advance along the first straight to a scenic section.
-    for (let i = 0; i < 420; i++) s.update(1 / 60, { throttle: 1, brake: 0, steer: 0, handbrake: 0 });
-    window.__nivorun.rig.snap(s.vehicle);
+    const e = window.__nivorun, s = e.session;
+    window.__autopilot(s, 11, 0);
+    for (let i = 0; i < 500 && s.vehicle.speedKmh > 2; i++) s.update(1 / 60, { throttle: 0, brake: 0.8, steer: 0, handbrake: 0 });
+    for (let i = 0; i < 20; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    e.rig.snap(s.vehicle);
   });
   await shot('08-kaldvik-clear');
 
@@ -231,12 +243,23 @@ try {
   await waitState(['menu']);
   await page.waitForTimeout(600);
 
-  // 12. Road surface close-up: low camera behind the car looking along the packed-snow road
+  // 12. Road surface close-up: low three-quarter camera behind the stopped car, looking along the
+  // packed-snow road, plus a bumper-height view (12b) straight down the surface.
   await startMode('free', 'clear');
-  await page.evaluate(() => { const s = window.__nivorun.session; for (let i = 0; i < 120; i++) s.update(1 / 60, { throttle: 0.4, brake: 0, steer: 0, handbrake: 0 }); });
-  await setOrbit(-Math.PI + 0.22, 0.045, 4.0, 0.5);
+  await page.evaluate(() => {
+    const e = window.__nivorun, s = e.session;
+    window.__autopilot(s, 5, 0);
+    for (let i = 0; i < 400 && s.vehicle.speedKmh > 2; i++) s.update(1 / 60, { throttle: 0, brake: 0.8, steer: 0, handbrake: 0 });
+    for (let i = 0; i < 20; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    e.rig.snap(s.vehicle);
+  });
+  await setOrbit(Math.PI - 0.62, 0.1, 7.6, 0.4);
   await shot('12-road-surface');
+  await page.evaluate(() => { const e = window.__nivorun; e.rig.setMode('bumper'); e.rig.snap(e.session.vehicle); });
+  await shot('12b-road-bumper');
   await recordMetrics('high_road_clear');
+  await page.evaluate(() => { const e = window.__nivorun; e.rig.setMode('chase'); e.rig.snap(e.session.vehicle); });
+  await settle(700);
   await page.evaluate(() => { window.__nivorun.onWeatherSelect('fog', 'game'); window.__nivorun.sky.snap('fog'); });
   await settle(1400);
   await shot('13-fog');
@@ -244,14 +267,15 @@ try {
   await settle(1200);
   await shot('14-overcast');
 
-  // Other vehicles in the garage (for the report)
+  // Other vehicles in the garage (for the report): leave the session once, then switch cars in the menu.
+  await page.keyboard.press('Escape');
+  await waitState(['paused']);
+  await page.click('#pause-layer [data-action="quit-menu"]');
+  await waitState(['menu']);
   for (const id of ['fjelldal-240', 'nordkapp-s', 'vargen-r7']) {
-    await page.keyboard.press('Escape');
-    await waitState(['paused']);
-    await page.click('#pause-layer [data-action="quit-menu"]');
-    await waitState(['menu']);
     await page.evaluate((cid) => { window.__nivorun.onGarageCarSelected(cid); window.__nivorun.ui.showScreen('garage'); }, id);
-    await page.waitForTimeout(1200);
+    await page.waitForFunction((cid) => window.__nivorun.session && window.__nivorun.session.spec.id === cid && window.__nivorun.menuScreen === 'garage', id, { timeout: 40000 });
+    await page.waitForTimeout(1500);
     await shot(`car-${id}`);
   }
 
@@ -259,7 +283,9 @@ try {
   await settle(800);
   await recordMetrics('high_menu');
 
-  writeFileSync(join(SHOTS, 'visual-metrics.json'), JSON.stringify({ base: BASE, quality: QUALITY, metrics, consoleErrors, consoleWarnings }, null, 2));
+  if (!SKIP_METRICS) {
+    writeFileSync(join(SHOTS, 'visual-metrics.json'), JSON.stringify({ base: BASE, quality: QUALITY, metrics, consoleErrors, consoleWarnings }, null, 2));
+  }
   console.log(`\nvisual capture done: ${Object.keys(metrics).length} metric sets, ${consoleErrors.length} errors, ${consoleWarnings.length} warnings`);
 } catch (err) {
   console.error('VISUAL RUN FAILED:', err && err.stack ? err.stack : String(err));
