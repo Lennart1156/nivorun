@@ -5,57 +5,11 @@ import { PHYSICS, SURFACES, type SurfaceId } from '../config/physics';
 import { clamp, lerp, moveToward, smoothstep } from '../core/math';
 import type { GroundProvider, GroundSample } from './Ground';
 import { createGroundSample } from './Ground';
+import { magic, loadGripFactor, relax } from './TireMath';
+import type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
 
-export interface VehicleInput {
-  throttle: number;
-  brake: number;
-  steer: number; // +1 = left, -1 = right
-  handbrake: number;
-}
-
-export const neutralInput = (): VehicleInput => ({ throttle: 0, brake: 0, steer: 0, handbrake: 0 });
-
-export interface WheelState {
-  index: number;
-  front: boolean;
-  left: boolean;
-  side: number;
-  localX: number;
-  localZ: number;
-  grounded: boolean;
-  compression: number;
-  suspensionLength: number;
-  /** Normal load used for tire grip (N). */
-  load: number;
-  springForce: number;
-  /** Wheel angular velocity, rad/s, positive = rolling forward. */
-  omega: number;
-  spinAngle: number;
-  steerAngle: number;
-  slipRatio: number;
-  slipAngle: number;
-  slipSpeed: number;
-  wheelspin: number;
-  locked: boolean;
-  surface: SurfaceId;
-  onRoad: boolean;
-  centerX: number;
-  centerY: number;
-  centerZ: number;
-  contactX: number;
-  contactY: number;
-  contactZ: number;
-  contactNX: number;
-  contactNY: number;
-  contactNZ: number;
-}
-
-export interface SpawnPose {
-  x: number;
-  y: number;
-  z: number;
-  yaw: number;
-}
+export { neutralInput } from './VehicleTypes';
+export type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
 
 const _v1 = new Vector3();
 const _v2 = new Vector3();
@@ -73,10 +27,6 @@ const _force = new Vector3();
 const _up = new Vector3();
 
 const rap = (v: Vector3): { x: number; y: number; z: number } => ({ x: v.x, y: v.y, z: v.z });
-
-/** Pacejka-style magic formula, normalised so the peak is close to 1. */
-const magic = (x: number, B: number, C: number, E: number): number =>
-  Math.sin(C * Math.atan(B * x - E * (B * x - Math.atan(B * x))));
 
 const yawToQuat = (yaw: number): Quaternion => new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), yaw);
 
@@ -445,7 +395,7 @@ export class VehiclePhysics {
     if (inReverse && this.forwardSpeed < -12) crankTorque = 0;
     let engineBrake = 0;
     if (throttlePedal < 0.06 && !clutchOpen && Math.abs(this.drivenWheelOmega()) > 1.8) {
-      engineBrake = (10 + this.rpm * 0.012) * smoothstep(1200, 2600, this.rpm) * (1 - throttlePedal / 0.06);
+      engineBrake = (12 + this.rpm * 0.014) * smoothstep(1200, 2600, this.rpm) * (1 - throttlePedal / 0.06);
     }
     if (clutchOpen) {
       crankTorque = 0;
@@ -561,7 +511,9 @@ export class VehiclePhysics {
       _v1.copy(_wheelCenter).sub(this.position);
       _v2.copy(this.angularVelocity).cross(_v1).add(this.velocity);
       const compRate = -_v2.dot(up);
-      let fs = springs[i] * comp + dampers[i] * compRate;
+      // Digressive damping: softer in compression, firmer in rebound so the body settles after bumps.
+      const dampScale = compRate > 0 ? 0.84 : 1.16;
+      let fs = springs[i] * comp + dampers[i] * compRate * dampScale;
       if (comp > PHYSICS.bumpStopStart) {
         const b = comp - PHYSICS.bumpStopStart;
         fs += PHYSICS.bumpStopK * b * b;
@@ -667,10 +619,14 @@ export class VehiclePhysics {
 
       const prevOmega = w.omega;
       const sr = clamp((prevOmega * r - vLong) / Math.max(Math.abs(vLong), PHYSICS.slipRatioSpeedFloor), -4, 4);
-      const sa = Math.atan2(vLat, Math.abs(vLong) + PHYSICS.slipAngleSpeedFloor);
+      // Slip angle relaxes toward its kinematic value instead of snapping instantly.
+      const saRaw = Math.atan2(vLat, Math.abs(vLong) + PHYSICS.slipAngleSpeedFloor);
+      const sa = relax(w.slipAngle, saRaw, 18, dt);
 
       const load = w.load + (w.front ? dfFrontAxle : dfRearAxle) / 2;
-      const D = mu * load;
+      // Tire load sensitivity: the friction coefficient drops slightly as load rises,
+      // so the outside tire in a corner gives less grip than the lightly loaded inside tire.
+      const D = mu * loadGripFactor(load, (m * 9.81) / 4) * load;
       let fxN = magic(sr, surf.longB, surf.longC, surf.longE);
       let fyN = -magic(sa, surf.latB, surf.latC, surf.latE);
       if (!w.front && handbrake > 0.15) {
@@ -816,3 +772,4 @@ export class VehiclePhysics {
   manualShiftDownEdge = false;
   autoTransmission = true;
 }
+
