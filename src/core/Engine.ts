@@ -802,6 +802,6 @@ export class Engine {
   }
 }
 
-export const createEngine = (canvas: HTMLCanvasElement): Engine => createEngineImpl(canvas);
+export const createEngine = (canvas: HTMLCanvasElement): Engine => new Engine(canvas);
 export { WEATHER_ORDER, WEATHER_PRESETS, VEHICLES, getVehicle, vehiclePowerHp, vehiclePeakTorque, PHYSICS, formatTime };
 export type { Settings, GameStats, SessionState, CameraMode, InputFrame };
