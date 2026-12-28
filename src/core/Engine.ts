@@ -797,11 +797,11 @@ export class Engine {
   debugState(): Record<string, unknown> {
     return buildDebugState({
       state: this.state, screen: this.menuScreen, mode: this.mode, weatherId: this.weather.id, autoScale: this.autoScale,
-      cameraMode: this.rig.mode, screenW: this.screenW, screenH: this.screenH, pixelRatioEff: this.pixelRatioEff,
+      cameraMode: this.rig.mode, fps: this.fpsAvg, screenW: this.screenW, screenH: this.screenH, pixelRatioEff: this.pixelRatioEff,
     }, this.session);
   }
 }
 
-export const createEngine = (canvas: HTMLCanvasElement): Engine => new Engine(canvas);
+export const createEngine = (canvas: HTMLCanvasElement): Engine => createEngineImpl(canvas);
 export { WEATHER_ORDER, WEATHER_PRESETS, VEHICLES, getVehicle, vehiclePowerHp, vehiclePeakTorque, PHYSICS, formatTime };
 export type { Settings, GameStats, SessionState, CameraMode, InputFrame };
