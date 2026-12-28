@@ -82,7 +82,7 @@ export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: numbe
           const a1 = a0 + 1;
           const b0 = r * cols + c;
           const b1 = b0 + 1;
-          idx.push(a0, b0, a1, a1, b0, b1);
+          idx.push(a0, a1, b0, a1, b1, b0);
         }
       }
     }
@@ -180,7 +180,7 @@ export const buildTerrainMesh = (
         const a1 = a0 + 1;
         const b0 = r * cols + c;
         const b1 = b0 + 1;
-        idx.push(a0, b0, a1, a1, b0, b1);
+        idx.push(a0, a1, b0, a1, b1, b0);
       }
     }
   }
