@@ -1,0 +1,283 @@
+import * as THREE from 'three';
+import type { RoadPath } from './RoadPath';
+import type { WorldMaterials } from './Textures';
+import { box, makeBannerTexture, merge } from './PropKit';
+
+const _m = new THREE.Matrix4();
+const _q = new THREE.Quaternion();
+
+export interface GantryOptions {
+  title: string;
+  sub: string;
+  accent: string;
+  tertiary?: string;
+  height?: number;
+  width?: number;
+}
+
+/** Start / finish / checkpoint arch with original NIVORUN banners. Local +Z is the approach side. */
+export const buildGantry = (mats: WorldMaterials, opts: GantryOptions): THREE.Group => {
+  const group = new THREE.Group();
+  const H = opts.height ?? 5.8;
+  const W = opts.width ?? 12.6;
+  const halfW = W / 2;
+  const steel: THREE.BufferGeometry[] = [];
+  const accent: THREE.BufferGeometry[] = [];
+  const snow: THREE.BufferGeometry[] = [];
+  const dark: THREE.BufferGeometry[] = [];
+  const orangeMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(opts.accent), roughness: 0.45, metalness: 0.25, emissive: new THREE.Color(opts.accent), emissiveIntensity: 0.18 });
+  for (const sx of [-1, 1]) {
+    const x = sx * halfW;
+    for (const lx of [-0.18, 0.18]) {
+      for (const lz of [-0.18, 0.18]) {
+        steel.push(box(0.07, H + 0.5, 0.07, x + lx, (H + 0.5) / 2, lz));
+      }
+    }
+    const rungs = Math.floor((H + 0.3) / 0.75);
+    for (let i = 1; i <= rungs; i++) {
+      const y = (i / (rungs + 1)) * (H + 0.3);
+      steel.push(box(0.36, 0.05, 0.05, x, y, 0.18));
+      steel.push(box(0.36, 0.05, 0.05, x, y, -0.18));
+      steel.push(box(0.05, 0.05, 0.36, x - 0.18, y, 0));
+      steel.push(box(0.05, 0.05, 0.36, x + 0.18, y, 0));
+    }
+    accent.push(box(0.56, 1.0, 0.56, x, 0.5, 0));
+    dark.push(box(0.9, 0.22, 0.9, x, 0.11, 0));
+    snow.push(box(0.62, 0.07, 0.62, x, H + 0.55, 0));
+  }
+  // Crossbeam
+  steel.push(box(W + 0.7, 0.2, 0.22, 0, H + 0.32, 0.15));
+  steel.push(box(W + 0.7, 0.2, 0.22, 0, H + 0.32, -0.15));
+  steel.push(box(W + 0.7, 0.2, 0.22, 0, H - 0.3, 0.15));
+  steel.push(box(W + 0.7, 0.2, 0.22, 0, H - 0.3, -0.15));
+  for (let i = -5; i <= 5; i++) {
+    const x = (i / 5) * (halfW - 0.4);
+    steel.push(box(0.07, 0.62, 0.07, x, H + 0.01, 0.17));
+    steel.push(box(0.07, 0.62, 0.07, x, H + 0.01, -0.17));
+  }
+  dark.push(box(W - 0.5, 0.6, 0.12, 0, H + 0.01, 0));
+  snow.push(box(W + 0.4, 0.09, 0.42, 0, H + 0.46, 0));
+
+  const steelMat = new THREE.MeshStandardMaterial({ color: 0x2d353d, roughness: 0.5, metalness: 0.8, envMapIntensity: 0.8 });
+  const darkMat = new THREE.MeshStandardMaterial({ color: 0x0e1216, roughness: 0.55, metalness: 0.45 });
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xe9f2fa, roughness: 0.84, envMapIntensity: 0.5 });
+  const mk = (geoms: THREE.BufferGeometry[], mat: THREE.Material, shadow = true): void => {
+    if (!geoms.length) return;
+    const mesh = new THREE.Mesh(merge(geoms.map((g) => (g.index ? g.toNonIndexed() : g))), mat);
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  };
+  mk(steel, steelMat);
+  mk(accent, orangeMat);
+  mk(dark, darkMat);
+  mk(snow, snowMat);
+
+  // Banner planes on both sides
+  const tex = makeBannerTexture(opts.title, opts.sub, opts.accent, opts.tertiary);
+  const bmat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.6, metalness: 0.05, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.28, envMapIntensity: 0.4 });
+  const bg = new THREE.PlaneGeometry(W - 1.3, (W - 1.3) * (80 / 1024));
+  const front = new THREE.Mesh(bg, bmat);
+  front.position.set(0, H + 0.01, 0.13);
+  group.add(front);
+  const back = new THREE.Mesh(bg, bmat);
+  back.position.set(0, H + 0.01, -0.1);
+  back.rotation.y = Math.PI;
+  group.add(back);
+
+  // Timing light strip (emissive orange) under the banner
+  const lightBar = new THREE.Mesh(new THREE.BoxGeometry(W - 2.4, 0.06, 0.08), new THREE.MeshStandardMaterial({ color: 0x0a0a0a, emissive: 0xff7a2a, emissiveIntensity: 1.8 }));
+  lightBar.position.set(0, H - 0.2, 0.2);
+  group.add(lightBar);
+  return group;
+};
+
+/** Beam between two 3D points, used for bridge trusses. */
+const beam = (ax: number, ay: number, az: number, bx: number, by: number, bz: number, w: number, h: number): THREE.BufferGeometry => {
+  const dir = new THREE.Vector3(bx - ax, by - ay, bz - az);
+  const len = dir.length();
+  const g = new THREE.BoxGeometry(w, h, len);
+  _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.clone().normalize());
+  _m.compose(new THREE.Vector3((ax + bx) / 2, (ay + by) / 2, (az + bz) / 2), _q, new THREE.Vector3(1, 1, 1));
+  g.applyMatrix4(_m);
+  return g;
+};
+
+/** Steel pony-truss bridge, piers and the frozen stream underneath. Coordinates are world-space. */
+export const buildBridge = (path: RoadPath, start: number, end: number, riverY: number, mats: WorldMaterials): THREE.Group => {
+  const group = new THREE.Group();
+  const steel: THREE.BufferGeometry[] = [];
+  const snow: THREE.BufferGeometry[] = [];
+  const stone: THREE.BufferGeometry[] = [];
+  const frame = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0, surface: 'packed_snow' as const, s: 0, tx: 0, tz: -1, rx: 1, rz: 0 };
+  const pt = (s: number, d: number, yOff: number): [number, number, number] => {
+    path.frameAt(Math.max(0, Math.min(path.length - 0.01, s)), frame);
+    return [frame.x + frame.rx * d, frame.y + yOff, frame.z + frame.rz * d];
+  };
+  const step = 4;
+  const railD = 5.75;
+  const topOff = 2.25;
+  const side = 1;
+  for (const sgn of [-1, 1]) {
+    const d = sgn * railD;
+    for (let s = start; s < end - 0.5; s += step) {
+      const s2 = Math.min(end, s + step);
+      const [ax, ay, az] = pt(s, d, 0.35);
+      const [bx, by, bz] = pt(s2, d, 0.35);
+      steel.push(beam(ax, ay, az, bx, by, bz, 0.16 * side + 0.06, 0.2));
+      const [tx, ty, tz] = pt(s, d, topOff);
+      const [tx2, ty2, tz2] = pt(s2, d, topOff);
+      steel.push(beam(tx, ty, tz, tx2, ty2, tz2, 0.2, 0.2));
+      snow.push(beam(tx, ty + 0.13, tz, tx2, ty2 + 0.13, tz2, 0.24, 0.08));
+      const [mx, my, mz] = pt(s, d, 1.25);
+      steel.push(beam(mx, my, mz, tx2, ty2, tz2, 0.09, 0.09));
+      const [mx2, my2, mz2] = pt(s2, d, 1.25);
+      steel.push(beam(mx2, my2, mz2, tx, ty, tz, 0.09, 0.09));
+      const [px, py, pz] = pt(s, d, 0.3);
+      steel.push(box(0.2, topOff + 0.1, 0.2, px, py + topOff / 2 + 0.05, pz));
+    }
+    const last = pt(end, d, 0.3);
+    steel.push(box(0.2, topOff + 0.1, 0.2, last[0], last[1] + topOff / 2 + 0.05, last[2]));
+  }
+  // Cross-bracing under the deck edges
+  for (let s = start; s < end - 0.5; s += step * 2) {
+    const s2 = Math.min(end, s + step * 2);
+    for (const sgn of [-1, 1]) {
+      const [ax, ay, az] = pt(s, sgn * railD, -0.25);
+      const [bx, by, bz] = pt(s2, -sgn * railD * 0.9, -0.25);
+      steel.push(beam(ax, ay, az, bx, by, bz, 0.1, 0.14));
+    }
+  }
+  // Piers down to the frozen stream
+  for (let s = start + 14; s < end - 6; s += 18) {
+    for (const sgn of [-1, 1]) {
+      const [px, py, pz] = pt(s, sgn * 4.0, 0);
+      const bottom = riverY - 1.5;
+      const h = Math.max(1.5, py - 0.45 - bottom);
+      stone.push(box(1.15, h, 1.2, px, bottom + h / 2, pz));
+      const [sx, sy, sz] = pt(s, sgn * 4.0, -0.25);
+      steel.push(box(1.8, 0.22, 1.8, sx, sy, sz));
+    }
+    // Horizontal tie between piers
+    const [p1x, , p1z] = pt(s, -4.0, 0);
+    const [p2x, , p2z] = pt(s, 4.0, 0);
+    steel.push(beam(p1x, riverY + 1.4, p1z, p2x, riverY + 1.4, p2z, 0.35, 0.42));
+  }
+
+  const steelMesh = new THREE.Mesh(merge(steel.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0x4a5a55, roughness: 0.55, metalness: 0.72, envMapIntensity: 0.7 }));
+  steelMesh.castShadow = true; steelMesh.receiveShadow = true;
+  group.add(steelMesh);
+  const snowMesh = new THREE.Mesh(merge(snow.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0xe9f2fa, roughness: 0.85, envMapIntensity: 0.5 }));
+  snowMesh.castShadow = false;
+  group.add(snowMesh);
+  const stoneMesh = new THREE.Mesh(merge(stone.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0x646a70, roughness: 0.95, envMapIntensity: 0.4 }));
+  stoneMesh.castShadow = true; stoneMesh.receiveShadow = true;
+  group.add(stoneMesh);
+
+  // Frozen stream surface under the bridge
+  const riverPos: number[] = [];
+  const riverUv: number[] = [];
+  const riverIdx: number[] = [];
+  const halfW = 17;
+  const rows: number[] = [];
+  for (let s = start - 55; s <= end + 55; s += 5) rows.push(s);
+  rows.forEach((s, row) => {
+    path.frameAt(Math.max(0, Math.min(path.length - 0.01, s)), frame);
+    for (let k = 0; k < 5; k++) {
+      const d = -halfW + (k / 4) * halfW * 2;
+      riverPos.push(frame.x + frame.rx * d, riverY, frame.z + frame.rz * d);
+      riverUv.push((d + halfW) / (halfW * 2) * 2.2, s / 7);
+    }
+    if (row > 0) {
+      for (let k = 0; k < 4; k++) {
+        const a = (row - 1) * 5 + k;
+        const b = row * 5 + k;
+        riverIdx.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+  });
+  const rg = new THREE.BufferGeometry();
+  rg.setAttribute('position', new THREE.Float32BufferAttribute(riverPos, 3));
+  rg.setAttribute('uv', new THREE.Float32BufferAttribute(riverUv, 2));
+  rg.setIndex(riverIdx);
+  rg.computeVertexNormals();
+  const river = new THREE.Mesh(rg, mats.roadMats.ice);
+  river.receiveShadow = true;
+  group.add(river);
+  return group;
+};
+
+// ---------------------------------------------------------------------------------------------
+// Distant mountain backdrop (follows the camera; radial geometry gives alpine ridges on all sides)
+// ---------------------------------------------------------------------------------------------
+
+const ringNoise = (a: number, seed: number): number => {
+  return (
+    0.5 +
+    0.24 * Math.sin(a * 3 + seed * 0.7) +
+    0.15 * Math.sin(a * 7 + seed * 2.1 + 0.8) +
+    0.08 * Math.sin(a * 13 + seed * 3.3 + 2.2) +
+    0.04 * Math.sin(a * 23 + seed * 1.9 + 0.3) +
+    0.02 * Math.sin(a * 37 + seed * 4.4)
+  );
+};
+
+const smooth = (a: number, b: number, x: number): number => {
+  const t = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+
+export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
+  const angSegs = 200;
+  const radii = [140, 250, 380, 540, 730, 940, 1180, 1460, 1800, 2300, 2900];
+  const rings = radii.length;
+  const pos: number[] = [];
+  const col: number[] = [];
+  const idx: number[] = [];
+  const heights: number[][] = [];
+  for (let r = 0; r < rings; r++) {
+    heights.push([]);
+    const t = r / (rings - 1);
+    // Rise from below the near terrain to a dramatic mid ring, then fall away to the horizon.
+    const profile = t < 0.05 ? -35 : (() => {
+      const peakPos = 0.58;
+      const rise = smooth(0.02, peakPos, t);
+      const fall = 1 - smooth(peakPos, 1, t) * 0.58;
+      return -28 + rise * fall * 430;
+    })();
+    for (let a = 0; a <= angSegs; a++) {
+      const ang = (a / angSegs) * Math.PI * 2;
+      const n = ringNoise(ang, seed + 1);
+      const n2 = ringNoise(ang + r * 0.13, seed + 9);
+      const ridge = Math.pow(Math.max(0.05, n), 1.4);
+      const spur = Math.sin(ang * 17 + r * 0.9 + n2 * 4) * 14 * smooth(0.2, 0.6, t);
+      const h = profile * (0.35 + ridge * 1.15) + spur;
+      const rr = radii[r] * (1 + 0.045 * Math.sin(ang * 5 + r * 0.7 + seed));
+      const x = Math.cos(ang) * rr;
+      const z = Math.sin(ang) * rr;
+      pos.push(x, h, z);
+      // Snow on gentle / high faces, blue-grey rock on the steepest ridges.
+      const rockAmt = Math.max(0, Math.min(1, (n - 0.42) * 2.2)) * (0.38 + 0.4 * smooth(0.15, 0.5, t));
+      const shade = 0.86 + 0.2 * (n2 - 0.5);
+      const snow = [0.7 * shade, 0.79 * shade, 0.92 * shade];
+      const rock = [0.2 * shade, 0.24 * shade, 0.31 * shade];
+      const rk = rockAmt * (t > 0.2 && t < 0.8 ? 1 : 0.35);
+      col.push(snow[0] + (rock[0] - snow[0]) * rk, snow[1] + (rock[1] - snow[1]) * rk, snow[2] + (rock[2] - snow[2]) * rk);
+    }
+  }
+  for (let r = 0; r < rings - 1; r++) {
+    for (let a = 0; a < angSegs; a++) {
+      const i0 = r * (angSegs + 1) + a;
+      const i1 = i0 + 1;
+      const i2 = (r + 1) * (angSegs + 1) + a;
+      const i3 = i2 + 1;
+      idx.push(i0, i2, i1, i1, i2, i3);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+};
