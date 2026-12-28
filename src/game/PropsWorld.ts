@@ -257,10 +257,10 @@ export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
       const z = Math.sin(ang) * rr;
       pos.push(x, h, z);
       // Snow on gentle / high faces, blue-grey rock on the steepest ridges.
-      const rockAmt = Math.max(0, Math.min(1, (n - 0.42) * 2.2)) * (0.38 + 0.4 * smooth(0.15, 0.5, t));
-      const shade = 0.86 + 0.2 * (n2 - 0.5);
+      const rockAmt = Math.max(0, Math.min(1, (n - 0.36) * 2.3)) * (0.45 + 0.42 * smooth(0.15, 0.5, t));
+      const shade = 0.84 + 0.24 * (n2 - 0.5);
       const snow = [0.7 * shade, 0.79 * shade, 0.92 * shade];
-      const rock = [0.2 * shade, 0.24 * shade, 0.31 * shade];
+      const rock = [0.17 * shade, 0.21 * shade, 0.29 * shade];
       const rk = rockAmt * (t > 0.2 && t < 0.8 ? 1 : 0.35);
       col.push(snow[0] + (rock[0] - snow[0]) * rk, snow[1] + (rock[1] - snow[1]) * rk, snow[2] + (rock[2] - snow[2]) * rk);
     }
