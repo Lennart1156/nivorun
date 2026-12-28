@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import type { VehicleSpec, PaintFinish } from '../config/vehicles';
+import type { VehicleSpec } from '../config/vehicles';
 import type { CarConfig } from '../core/Settings';
 import { PHYSICS } from '../config/physics';
 
@@ -9,6 +9,7 @@ import { lerp, smoothstep } from '../core/math';
 import { BodyKey, styleOf, keyAt, Bucket, _m4, _e, _q, _v, prep, place, rb, bx, cyl, beam, finish, makePlate, buildWheel } from './CarBodyKit';
 import { buildStyleExterior } from './CarStyleExterior';
 import { installCarVisualParts } from './CarVisualParts';
+import { createCarMaterials } from './CarMaterials';
 
 export interface CarVisualOptions {
   shadows?: boolean;
@@ -25,6 +26,7 @@ export class CarVisual {
   readonly bodyOffsetZ: number;
 
   readonly steeringSpin: THREE.Group | null = null;
+  steeringPivot: THREE.Group | null = null;
   readonly tailMat: THREE.MeshStandardMaterial;
   readonly reverseMat: THREE.MeshStandardMaterial;
   readonly headMat: THREE.MeshStandardMaterial;
@@ -48,44 +50,25 @@ export class CarVisual {
     const Lh = spec.model.length / 2;
     const keys = style.keys;
     const { cabin } = style;
-    this.visualWheelX = spec.trackWidth / 2 + 0.06;
+    this.visualWheelX = spec.trackWidth / 2 + 0.015;
     this.bodyOffsetZ = (spec.frontWeightBias - 0.5) * spec.wheelbase;
     this.root.name = `car-${spec.id}`;
     this.root.add(this.body);
     this.body.position.set(0, -PHYSICS.comHeight, this.bodyOffsetZ);
 
     // -------------------------------------------------------------- materials
-    const colorEntry = spec.paints.find((p) => p.id === config.color) ?? spec.paints[0];
     const wheelColor = spec.wheelColors.find((c) => c.id === config.wheelColor) ?? spec.wheelColors[0];
-    const finishDefs: Record<PaintFinish, { metalness: number; roughness: number; clearcoat: number; clearcoatRoughness: number }> = {
-      metallic: { metalness: 0.78, roughness: 0.34, clearcoat: 1.0, clearcoatRoughness: 0.06 },
-      gloss: { metalness: 0.28, roughness: 0.2, clearcoat: 1.0, clearcoatRoughness: 0.035 },
-      matte: { metalness: 0.35, roughness: 0.62, clearcoat: 0.12, clearcoatRoughness: 0.5 },
-    };
-    const fp = finishDefs[config.finish] ?? finishDefs.metallic;
-    const paintMat = new THREE.MeshPhysicalMaterial({
-      color: colorEntry.hex, metalness: fp.metalness, roughness: fp.roughness, clearcoat: fp.clearcoat,
-      clearcoatRoughness: fp.clearcoatRoughness, envMapIntensity: 1.25,
-    });
-    const blackMat = new THREE.MeshStandardMaterial({ color: 0x121519, roughness: 0.68, metalness: 0.08, envMapIntensity: 0.5 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0x23272d, roughness: 0.42, metalness: 0.65, envMapIntensity: 0.8 });
-    const chromeMat = new THREE.MeshStandardMaterial({ color: 0xd4dae0, roughness: 0.1, metalness: 1.0, envMapIntensity: 1.3 });
-    const glassMat = new THREE.MeshPhysicalMaterial({ color: 0x0e1a25, roughness: 0.04, metalness: 0.25, transparent: true, opacity: 0.7, clearcoat: 1.0, clearcoatRoughness: 0.03, envMapIntensity: 2.1, side: THREE.DoubleSide, depthWrite: false });
-    const housingMat = new THREE.MeshStandardMaterial({ color: 0x0c0f13, roughness: 0.32, metalness: 0.55, envMapIntensity: 0.7 });
-    this.headMat = new THREE.MeshStandardMaterial({ color: 0xdfe9ff, emissive: 0xcfe0ff, emissiveIntensity: 3.2, roughness: 0.15, metalness: 0.1, toneMapped: true });
-    this.tailMat = new THREE.MeshStandardMaterial({ color: 0x3a0606, emissive: 0xff1c1c, emissiveIntensity: 5.0, roughness: 0.25 });
-    this.reverseMat = new THREE.MeshStandardMaterial({ color: 0x2a2c2b, emissive: 0xfff4dc, emissiveIntensity: 0.05, roughness: 0.3 });
-    const amberMat = new THREE.MeshStandardMaterial({ color: 0x3a2403, emissive: 0xff8a1a, emissiveIntensity: 3.0, roughness: 0.3 });
-    const mirrorMat = new THREE.MeshStandardMaterial({ color: 0xa9c2d6, roughness: 0.04, metalness: 1.0, envMapIntensity: 1.6 });
-    const interiorMat = new THREE.MeshStandardMaterial({ color: 0x16181b, roughness: 0.86, metalness: 0.04, envMapIntensity: 0.25, side: THREE.DoubleSide });
-    const seatMat = new THREE.MeshStandardMaterial({ color: 0x212428, roughness: 0.94, metalness: 0.0, envMapIntensity: 0.2, side: THREE.DoubleSide });
-    const seatAccentMat = new THREE.MeshStandardMaterial({ color: style.accentHex, roughness: 0.85, metalness: 0.0, envMapIntensity: 0.2, side: THREE.DoubleSide });
-    const aluMat = new THREE.MeshStandardMaterial({ color: 0x8d969f, roughness: 0.3, metalness: 0.9, envMapIntensity: 0.9 });
-    const exhaustMat = new THREE.MeshStandardMaterial({ color: 0x555b61, roughness: 0.3, metalness: 0.92, envMapIntensity: 1.0 });
-    this.materials.push(paintMat, blackMat, trimMat, chromeMat, glassMat, housingMat, this.headMat, this.tailMat, this.reverseMat, amberMat, mirrorMat, interiorMat, seatMat, seatAccentMat, aluMat, exhaustMat);
+    const mats = createCarMaterials(spec, config, style.accentHex);
+    const paintMat = mats.paint, blackMat = mats.black, glossMat = mats.gloss, trimMat = mats.trim, chromeMat = mats.chrome;
+    const glassMat = mats.glass, housingMat = mats.housing, amberMat = mats.amber, mirrorMat = mats.mirror;
+    const interiorMat = mats.interior, seatMat = mats.seat, seatAccentMat = mats.seatAccent, aluMat = mats.alu, exhaustMat = mats.exhaust;
+    this.headMat = mats.head;
+    this.tailMat = mats.tail;
+    this.reverseMat = mats.reverse;
+    this.materials.push(...Object.values(mats));
 
     // -------------------------------------------------------------- geometry buckets
-    const paint: Bucket = [], black: Bucket = [], trim: Bucket = [], chrome: Bucket = [], glass: Bucket = [];
+    const paint: Bucket = [], black: Bucket = [], gloss: Bucket = [], trim: Bucket = [], chrome: Bucket = [], glass: Bucket = [];
     const housing: Bucket = [], head: Bucket = [], tail: Bucket = [], reverse: Bucket = [], amber: Bucket = [];
     const mirrorB: Bucket = [], interior: Bucket = [], seats: Bucket = [], seatAccent: Bucket = [], alu: Bucket = [], exhaust: Bucket = [], wellB: Bucket = [];
 
@@ -94,23 +77,40 @@ export class CarVisual {
 
     // -------------------------------------------------------------- body shell loft
     {
-      const rowsN = 58;
+      const rowsN = 112;
       const z0 = keys[0].z, z1 = keys[keys.length - 1].z;
       const cols = 16;
+      const axF = -spec.wheelbase / 2, axR = spec.wheelbase / 2;
+      const archR = spec.wheelRadius + 0.05;
+      const wheelY = spec.wheelRadius;
+      const archAt = (z: number): number => {
+        let y = -Infinity;
+        for (const ax of [axF, axR]) {
+          const dz = Math.abs(z - ax);
+          if (dz < archR) y = Math.max(y, wheelY + Math.sqrt(archR * archR - dz * dz));
+        }
+        return y;
+      };
       const pos: number[] = [], uv: number[] = [], idx: number[] = [];
       for (let r = 0; r < rowsN; r++) {
         const z = lerp(z0, z1, r / (rowsN - 1));
         const k = kAt(z);
         const hw = halfW * k.ws;
-        const sideH = Math.max(0.06, k.yt - k.yb);
+        // Real wheel-arch cut-out: inside an arch the floor of the shell follows the wheel circle,
+        // so the wheels sit in open arches instead of behind a flat slab side.
+        const archY = archAt(z);
+        const cut = archY > k.yb + 0.005;
+        const yb = cut ? Math.min(archY, k.yt - 0.2) : k.yb;
+        const sideH = Math.max(0.1, k.yt - yb);
         const xb = hw * k.bs;
         const xt = hw * k.ti;
+        const tuck = cut ? 0.9 : 1;
         const pts: [number, number][] = [
-          [0, k.yb],
-          [xb * 0.68, k.yb],
-          [xb, k.yb + 0.055 * sideH + 0.015],
-          [hw * 0.985, k.yb + 0.3 * sideH],
-          [hw, k.yb + 0.58 * sideH],
+          [0, yb],
+          [xb * 0.66, yb],
+          [xb * tuck, yb + 0.045 * sideH + 0.012],
+          [hw * 0.985, yb + 0.3 * sideH],
+          [hw, yb + 0.58 * sideH],
           [hw * 0.975, k.yt - 0.075],
           [xt, k.yt],
           [xt * 0.55, k.yt + k.cr * 0.82],
@@ -118,10 +118,10 @@ export class CarVisual {
           [-xt * 0.55, k.yt + k.cr * 0.82],
           [-xt, k.yt],
           [-hw * 0.975, k.yt - 0.075],
-          [-hw, k.yb + 0.58 * sideH],
-          [-hw * 0.985, k.yb + 0.3 * sideH],
-          [-xb, k.yb + 0.055 * sideH + 0.015],
-          [-xb * 0.68, k.yb],
+          [-hw, yb + 0.58 * sideH],
+          [-hw * 0.985, yb + 0.3 * sideH],
+          [-xb * tuck, yb + 0.045 * sideH + 0.012],
+          [-xb * 0.66, yb],
         ];
         for (let c = 0; c < cols; c++) {
           pos.push(pts[c][0], pts[c][1], z);
@@ -142,8 +142,8 @@ export class CarVisual {
       g.setIndex(idx);
       g.computeVertexNormals();
       g.computeBoundingSphere();
+      // Convert after computing normals on the indexed mesh: toNonIndexed() keeps the smooth normals.
       const ng = g.toNonIndexed();
-      ng.computeVertexNormals();
       paint.push(ng);
       this.geometries.push(g, ng);
     }
@@ -231,8 +231,8 @@ export class CarVisual {
         bucket.push(prep(g));
         this.geometries.push(g);
       };
-      overlay(cabin.zRoofFront - 0.035, cabin.zRoofRear + 0.035, (tx, ty) => [
-        [tx + 0.045, ty - 0.025], [tx * 0.56 + 0.028, ty + 0.03], [0, ty + 0.052], [-tx * 0.56 - 0.028, ty + 0.03], [-tx - 0.045, ty - 0.025],
+      overlay(cabin.zRoofFront - 0.04, cabin.zRoofRear + 0.04, (tx, ty) => [
+        [tx + 0.022, ty - 0.02], [tx * 0.56 + 0.016, ty + 0.032], [0, ty + 0.054], [-tx * 0.56 - 0.016, ty + 0.032], [-tx - 0.022, ty - 0.02],
       ], paint, 10);
       overlay(cabin.zRoofFront + 0.08, cabin.zRoofRear - 0.05, (tx, ty) => [
         [tx * 0.92, ty - 0.07], [0, ty - 0.025], [-tx * 0.92, ty - 0.07],
@@ -242,69 +242,70 @@ export class CarVisual {
     // -------------------------------------------------------------- pillars, window trim, door seams, mirrors
     const baseWs = baseAtZ(cabin.zWsBase + 0.05);
     const baseRw = baseAtZ(cabin.zRwBase - 0.05);
-    const aBot = cabinAt(cabin.zWsBase + 0.05), aTop = cabinAt(cabin.zRoofFront + 0.03);
-    const cBot = cabinAt(cabin.zRwBase - 0.05), cTop = cabinAt(cabin.zRoofRear - 0.03);
+    const aBot = cabinAt(cabin.zWsBase + 0.05);
+    const cBot = cabinAt(cabin.zRwBase - 0.05);
     for (const side of [-1, 1]) {
-      // A pillar
-      beam(paint, side * aBot.bx * 0.97, aBot.by + 0.035, cabin.zWsBase + 0.05, side * Math.abs(aTop.tx) * 0.99, aTop.ty - 0.015, cabin.zRoofFront + 0.03, cabin.aPillarWidth, 0.07);
-      // C pillar
-      beam(paint, side * cBot.bx * 0.97, cBot.by + 0.035, cabin.zRwBase - 0.05, side * Math.abs(cTop.tx) * 0.99, cTop.ty - 0.02, cabin.zRoofRear - 0.03, cabin.cPillarWidth, 0.085);
-      // B pillars
+      // A pillar: slim body-colour strip hugging the windscreen edge
+      beam(paint, side * (aBot.bx * 0.955), aBot.by + 0.01, cabin.zWsBase + 0.04, side * (roofHalf + 0.018), cabin.roofH - 0.03, cabin.zRoofFront + 0.04, Math.min(0.07, cabin.aPillarWidth * 0.62), 0.05);
+      // C pillar: sail panel (wide on the coupe, slimmer on the saloon and hatch)
+      const cpw = spec.bodyStyle === 'coupe' ? cabin.cPillarWidth * 0.84 : Math.min(0.085, cabin.cPillarWidth * 0.52);
+      beam(paint, side * (cBot.bx * 0.955), cBot.by + 0.01, cabin.zRwBase - 0.04, side * (roofHalf + 0.018), cabin.roofH - 0.03, cabin.zRoofRear - 0.04, cpw, spec.bodyStyle === 'coupe' ? 0.07 : 0.05);
+      // B pillars (piano black)
       for (const bz of cabin.bPillars) {
         const cb = cabinAt(bz);
-        beam(black, side * (cb.bx * 1.012 + 0.004), cb.by + 0.02, bz, side * (Math.abs(cb.tx) * 1.008 + 0.006), cb.ty - 0.055, bz, 0.082, 0.04);
+        beam(gloss, side * (cb.bx * 1.008 + 0.002), cb.by + 0.015, bz, side * (Math.abs(cb.tx) * 1.004 + 0.003), cb.ty - 0.05, bz, 0.072, 0.034);
       }
       // beltline trim
-      beam(black, side * (baseWs.x + 0.006), baseWs.y + 0.035, cabin.zWsBase + 0.02, side * (baseRw.x + 0.006), baseRw.y + 0.035, cabin.zRwBase - 0.02, 0.028, 0.034);
+      beam(gloss, side * (baseWs.x + 0.004), baseWs.y + 0.03, cabin.zWsBase + 0.02, side * (baseRw.x + 0.004), baseRw.y + 0.03, cabin.zRwBase - 0.02, 0.022, 0.026);
       // roof edge drip rail
-      beam(black, side * (roofHalf + 0.03), cabin.roofH + 0.0, cabin.zRoofFront + 0.05, side * (roofHalf + 0.03), cabin.roofH + 0.0, cabin.zRoofRear - 0.05, 0.028, 0.03);
-      // door seams
+      beam(gloss, side * (roofHalf + 0.022), cabin.roofH - 0.012, cabin.zRoofFront + 0.07, side * (roofHalf + 0.022), cabin.roofH - 0.012, cabin.zRoofRear - 0.07, 0.018, 0.018);
+      // door seams: thin, flush dark lines
       for (const dz of style.doorSeams) {
         const k = kAt(dz);
         const hw = halfW * k.ws;
-        const yTop = k.yt - 0.04;
-        const yBot = 0.37;
-        bx(black, 0.012, yTop - yBot, 0.018, side * (hw + 0.003), (yTop + yBot) / 2, dz);
+        const yTop = k.yt - 0.045;
+        const yBot = Math.max(0.3, k.yb + 0.04);
+        bx(black, 0.004, yTop - yBot, 0.009, side * (hw - 0.001), (yTop + yBot) / 2, dz);
       }
-      // handles
+      // handles: body-colour pull with a dark recess behind
       for (const hz of style.handles) {
         const k = kAt(hz);
         const hw = halfW * k.ws;
-        rb(paint, 0.035, 0.036, 0.155, side * (hw + 0.012), k.yt - 0.16, hz, 0.014, 0, 0, 0, 2);
+        rb(black, 0.008, 0.036, 0.16, side * (hw - 0.001), k.yt - 0.17, hz, 0.004, 0, 0, 0, 1);
+        rb(paint, 0.02, 0.028, 0.14, side * (hw + 0.005), k.yt - 0.17, hz, 0.01, 0, 0, 0, 2);
       }
-      // mirrors
+      // mirrors: sculpted housing on a short arm
       {
         const mz = cabin.mirrorZ;
         const k = kAt(mz);
         const bxw = halfW * k.ws * k.ti;
-        const my = k.yt + 0.085;
-        bx(black, 0.12, 0.03, 0.06, side * (bxw + 0.055), my - 0.03, mz, 0, 0, side * 0.2);
-        const housingStyle = spec.bodyStyle === 'coupe' ? chrome : spec.id === 'nordkapp-s' ? black : paint;
-        rb(housingStyle, 0.2, 0.115, 0.105, side * (bxw + 0.15), my + 0.025, mz - 0.025, 0.042, 0, 0, 0, 2);
+        const my = k.yt + 0.075;
+        rb(black, 0.07, 0.024, 0.05, side * (bxw + 0.022), my - 0.03, mz, 0.01, 0, 0, side * 0.3);
+        const housingStyle = spec.bodyStyle === 'coupe' ? chrome : spec.id === 'nordkapp-s' ? gloss : paint;
+        rb(housingStyle, 0.16, 0.09, 0.086, side * (bxw + 0.078), my + 0.014, mz - 0.022, 0.036, 0, side * 0.14, 0, 3);
         // mirror glass facing rear (+Z)
-        const mg = new THREE.PlaneGeometry(0.155, 0.08);
-        mg.rotateY(0); // faces +Z
-        mirrorB.push(prep(place(mg, side * (bxw + 0.15), my + 0.025, mz + 0.031, 0, side * -0.12, 0)));
+        const mg = new THREE.PlaneGeometry(0.13, 0.06);
+        mirrorB.push(prep(place(mg, side * (bxw + 0.078), my + 0.014, mz + 0.023, 0, side * -0.14, 0)));
       }
-      // side skirts
-      rb(black, 0.065, 0.11, spec.wheelbase * 0.9, side * (halfW * 0.985), 0.255, 0.02, 0.028, 0, 0, 0, 2);
+      // side skirts below the doors
+      rb(black, 0.028, 0.055, spec.wheelbase * 0.8, side * (halfW * 0.992), 0.3, 0.02, 0.012, 0, 0, 0, 1);
     }
 
-    // -------------------------------------------------------------- wheel arches, wheel-well backing discs
+    // -------------------------------------------------------------- wheel arches, liners and mud flaps
     {
       const flareBucket = style.flares === 'paint' ? paint : black;
       const axF = -spec.wheelbase / 2, axR = spec.wheelbase / 2;
       for (const ax of [axF, axR]) {
         const k = kAt(ax);
         const hw = halfW * k.ws;
-        const outerX = this.visualWheelX + spec.tireWidth / 2 + 0.018;
-        const innerX = hw - 0.015;
-        const rIn = spec.wheelRadius + 0.028;
-        const rOut = spec.wheelRadius + 0.098;
+        const outerX = this.visualWheelX + spec.tireWidth / 2 + 0.02;
+        const innerX = hw - 0.02;
+        const rIn = spec.wheelRadius + 0.02;
+        const rOut = spec.wheelRadius + 0.078;
         for (const side of [-1, 1]) {
           // arch ring extruded in X
           const shape = new THREE.Shape();
-          const a0 = -0.22, a1 = Math.PI + 0.22, N = 20;
+          const a0 = 0, a1 = Math.PI, N = 28;
           for (let i = 0; i <= N; i++) {
             const a = lerp(a0, a1, i / N);
             const px = Math.cos(a) * rOut, py = Math.sin(a) * rOut;
@@ -322,14 +323,14 @@ export class CarVisual {
           g.translate(side > 0 ? innerX : -outerX, spec.wheelRadius, ax);
           flareBucket.push(prep(g));
           this.geometries.push(g);
-          // wheel-well backing disc (black, sits behind/around the wheel)
-          const wd = new THREE.CircleGeometry(spec.wheelRadius + 0.064, 26);
-          wd.rotateY(side > 0 ? Math.PI / 2 : -Math.PI / 2);
-          wellB.push(prep(place(wd, side * (hw + 0.006), spec.wheelRadius, ax)));
+          // dark inner wheel-arch liner (open tube just outside the tyre)
+          const liner = new THREE.CylinderGeometry(spec.wheelRadius + 0.038, spec.wheelRadius + 0.038, 0.34, 28, 1, true);
+          liner.rotateZ(Math.PI / 2);
+          wellB.push(prep(place(liner, side * (hw * 0.74), spec.wheelRadius, ax)));
           // small mud flap behind each wheel (rally style)
           if (spec.bodyStyle !== 'coupe') {
-            const mf = new RoundedBoxGeometry(0.03, 0.18, 0.22, 1, 0.012);
-            place(mf, side * (this.visualWheelX - 0.02), 0.22, ax + spec.wheelRadius + 0.15);
+            const mf = new RoundedBoxGeometry(0.03, 0.17, 0.2, 1, 0.012);
+            place(mf, side * (this.visualWheelX - 0.03), 0.24, ax + spec.wheelRadius + 0.2);
             black.push(prep(mf));
           }
         }
@@ -354,9 +355,9 @@ export class CarVisual {
       this.body.add(m);
       this.geometries.push(pg);
     };
-    if (spec.id === 'vargen-r7') { addPlate(plateMatF, 0, 0.335, frontTip - 0.112, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.085, 'rear'); }
-    else if (spec.id === 'fjelldal-240') { addPlate(plateMatF, 0, 0.48, frontTip - 0.11, 'front'); addPlate(plateMatR, 0, 0.79, rearTip + 0.06, 'rear'); }
-    else { addPlate(plateMatF, 0, 0.33, frontTip - 0.1, 'front'); addPlate(plateMatR, 0, 0.62, rearTip + 0.072, 'rear'); }
+    if (spec.id === 'vargen-r7') { addPlate(plateMatF, 0, 0.52, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.016, 'rear'); }
+    else if (spec.id === 'fjelldal-240') { addPlate(plateMatF, 0, 0.478, frontTip - 0.066, 'front'); addPlate(plateMatR, 0, 0.625, rearTip + 0.062, 'rear'); }
+    else { addPlate(plateMatF, 0, 0.5, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.018, 'rear'); }
 
     // -------------------------------------------------------------- interior
     const belt = kAt(0.2).yt;
@@ -383,7 +384,7 @@ export class CarVisual {
       rb(interior, cabMidBase.x * 1.8, 0.04, 0.34, 0, belt + 0.075, dashZ - 0.025, 0.03, -0.05, 0, 0, 2);
       bx(alu, cabMidBase.x * 1.5, 0.018, 0.022, 0, belt + 0.0, dashZ + 0.205);
       // instrument binnacle
-      rb(interior, 0.46, 0.1, 0.2, driverX, belt + 0.135, dashZ + 0.09, 0.035, 0, 0, 0, 2);
+      rb(interior, 0.5, 0.11, 0.2, driverX, belt + 0.16, dashZ + 0.09, 0.035, 0, 0, 0, 2);
       // center console + shifter + handbrake
       rb(interior, 0.24, 0.34, cabLen * 0.52, 0, floorY + 0.19, dashZ + 0.5, 0.05, 0, 0, 0, 2);
       cyl(alu, 0.017, 0.022, 0.11, 10, 0, floorY + 0.41, dashZ + 0.34, 0, 0, 0);
@@ -430,16 +431,16 @@ export class CarVisual {
     // -------------------------------------------------------------- steering wheel (separate moving group)
     {
       const pivot = new THREE.Group();
-      pivot.position.set(driverX, belt + 0.025, dashZ + 0.37);
-      pivot.rotation.x = -0.38;
+      pivot.position.set(driverX, belt - 0.065, dashZ + 0.33);
+      pivot.rotation.x = -0.42;
       const spin = new THREE.Group();
       pivot.add(spin);
       const swMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.72, metalness: 0.04 });
       this.materials.push(swMat);
-      const swRim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.021, 10, 30), swMat);
+      const swRim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.019, 12, 32), swMat);
       swRim.castShadow = false;
       spin.add(swRim);
-      const spokeGeo = new THREE.BoxGeometry(0.135, 0.028, 0.03);
+      const spokeGeo = new THREE.BoxGeometry(0.125, 0.024, 0.026);
       for (const sx of [-1, 1]) {
         const sp = new THREE.Mesh(spokeGeo, aluMat);
         sp.position.set(sx * 0.075, -0.012, 0);
@@ -456,8 +457,7 @@ export class CarVisual {
       spin.add(marker);
       this.body.add(pivot);
       this.steeringSpin = spin;
-      // stash pivot reference for animation
-      (this as unknown as { steeringPivot?: THREE.Group }).steeringPivot = pivot;
+      this.steeringPivot = pivot;
     }
 
     // -------------------------------------------------------------- dashboard cluster screen
@@ -475,8 +475,8 @@ export class CarVisual {
       this.materials.push(mat);
       const sg = new THREE.PlaneGeometry(0.3, 0.112);
       const screen = new THREE.Mesh(sg, mat);
-      screen.position.set(driverX, belt + 0.125, dashZ + 0.197);
-      screen.rotation.x = -0.2;
+      screen.position.set(driverX, belt + 0.15, dashZ + 0.196);
+      screen.rotation.x = -0.16;
       this.body.add(screen);
       this.geometries.push(sg);
       this.drawDash(0, 950, 0, 'N', 0, 7000);
@@ -508,6 +508,7 @@ export class CarVisual {
     // -------------------------------------------------------------- merge buckets into meshes
     finish(paint, paintMat, this.body, true, true, 'paint');
     finish(black, blackMat, this.body, true, true, 'black');
+    finish(gloss, glossMat, this.body, true, true, 'gloss');
     finish(trim, trimMat, this.body, true, true, 'trim');
     finish(chrome, chromeMat, this.body, true, true, 'chrome');
     const glassMesh = finish(glass, glassMat, this.body, false, false, 'glass');
@@ -523,7 +524,7 @@ export class CarVisual {
     finish(seatAccent, seatAccentMat, this.body, false, true, 'seatAccent');
     finish(alu, aluMat, this.body, false, true, 'aluTrim');
     finish(exhaust, exhaustMat, this.body, false, true, 'exhaust');
-    finish(wellB, new THREE.MeshStandardMaterial({ color: 0x08090b, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide }), this.body, false, false, 'wheelWells');
+    finish(wellB, mats.well, this.body, false, true, 'wheelWells');
 
     // -------------------------------------------------------------- wheels
     const axlesZ = [-spec.wheelbase / 2, spec.wheelbase / 2];
@@ -540,9 +541,9 @@ export class CarVisual {
     // -------------------------------------------------------------- headlights
     if (opts.spotlights) {
       for (const sx of [-1, 1]) {
-        const spot = new THREE.SpotLight(0xfff1dc, 165, 58, 0.52, 0.65, 1.5);
-        spot.position.set(sx * 0.55, 0.82, frontTip - 0.12);
-        spot.target.position.set(sx * 0.8, 0.15, frontTip - 24);
+        const spot = new THREE.SpotLight(0xfff3e2, 120, 72, 0.56, 0.6, 1.35);
+        spot.position.set(sx * 0.55, 0.78, frontTip - 0.06);
+        spot.target.position.set(sx * 0.85, 0.05, frontTip - 26);
         spot.castShadow = false;
         this.body.add(spot);
         this.body.add(spot.target);
