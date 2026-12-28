@@ -1,0 +1,356 @@
+import * as THREE from 'three';
+import { WEATHER_PRESETS, type WeatherId, type WeatherPreset } from '../config/weather';
+import { clamp, damp, lerp } from '../core/math';
+
+const SKY_VERT = /* glsl */ `
+varying vec3 vDir;
+void main() {
+  vDir = normalize(position);
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  gl_Position = projectionMatrix * mv;
+  gl_Position.z = gl_Position.w; // always at far plane
+}
+`;
+
+const SKY_FRAG = /* glsl */ `
+precision highp float;
+varying vec3 vDir;
+uniform vec3 uZenith;
+uniform vec3 uHorizon;
+uniform vec3 uGround;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform float uSunIntensity;
+uniform float uCloudCover;
+uniform float uCloudSoftness;
+uniform float uTime;
+uniform float uAurora;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash(i);
+  float b = hash(i + vec2(1.0, 0.0));
+  float c = hash(i + vec2(0.0, 1.0));
+  float d = hash(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+float fbm(vec2 p) {
+  float v = 0.0;
+  float a = 0.5;
+  for (int i = 0; i < 5; i++) {
+    v += a * noise(p);
+    p = p * 2.03 + vec2(17.1, 9.2);
+    a *= 0.5;
+  }
+  return v;
+}
+
+void main() {
+  vec3 d = normalize(vDir);
+  float h = d.y;
+  // Sky gradient: horizon haze to zenith.
+  float t = pow(clamp(h, 0.0, 1.0), 0.55);
+  vec3 col = mix(uHorizon, uZenith, t);
+  // Warm scattering toward the sun near the horizon.
+  float sunAmount = max(dot(d, uSunDir), 0.0);
+  float lowSun = pow(1.0 - clamp(abs(h), 0.0, 1.0), 5.0);
+  col += uSunColor * pow(sunAmount, 6.0) * lowSun * 0.32 * clamp(uSunIntensity, 0.0, 4.0);
+
+  // Sun disc + soft halo.
+  float disc = smoothstep(0.99955, 0.99985, sunAmount);
+  col += uSunColor * disc * 9.0 * clamp(uSunIntensity * 0.5, 0.0, 1.6);
+  col += uSunColor * pow(sunAmount, 128.0) * 0.9 * clamp(uSunIntensity * 0.4, 0.0, 1.2);
+
+  // Clouds projected on a virtual dome plane.
+  if (h > 0.015) {
+    vec2 cp = d.xz / (h + 0.12) * 0.62;
+    vec2 wind = vec2(uTime * 0.008, uTime * 0.004);
+    float n = fbm(cp * 2.1 + wind);
+    float n2 = fbm(cp * 5.6 - wind * 1.7 + 4.2);
+    float shape = n * 0.72 + n2 * 0.28;
+    float cover = mix(1.0, 0.22, uCloudCover);
+    float cloud = smoothstep(cover - 0.18, cover + 0.28 - uCloudSoftness * 0.12, shape);
+    cloud *= smoothstep(0.015, 0.16, h);
+    // Cloud colour: darker bases, brighter silver edges.
+    float lit = smoothstep(0.2, 0.85, shape) * (0.35 + 0.4 * uCloudSoftness);
+    vec3 cloudDark = mix(uHorizon, uZenith, 0.25) * 0.72;
+    vec3 cloudLight = mix(uHorizon, vec3(1.0), 0.55) + uSunColor * 0.12 * uSunIntensity;
+    vec3 ccol = mix(cloudDark, cloudLight, clamp(lit + pow(sunAmount, 4.0) * 0.35, 0.0, 1.0));
+    col = mix(col, ccol, cloud * 0.92);
+  }
+
+  // Aurora ribbons (optional, enabled only by presets that ask for it).
+  if (uAurora > 0.001 && h > 0.05) {
+    float band = sin(d.x * 9.0 + d.z * 4.0 + uTime * 0.15 + fbm(d.xz * 3.0) * 5.0);
+    float curtain = smoothstep(0.55, 0.95, band) * smoothstep(0.08, 0.35, h) * (1.0 - smoothstep(0.45, 0.8, h));
+    col += vec3(0.15, 0.95, 0.55) * curtain * uAurora * 0.55;
+  }
+
+  // Below the horizon: fade into a dim ground haze so the dome reads as distant terrain.
+  if (h < 0.0) {
+    float gt = smoothstep(0.0, -0.22, h);
+    col = mix(col, mix(uHorizon, uGround, 0.75) * 0.8, gt);
+  }
+  gl_FragColor = vec4(col, 1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}
+`;
+
+export interface SkyState {
+  preset: WeatherPreset;
+  fogDensity: number;
+  windStrength: number;
+}
+
+const _c1 = new THREE.Color();
+const _c2 = new THREE.Color();
+
+export class Sky {
+  readonly sunDir = new THREE.Vector3(0.3, 0.5, -0.8);
+  readonly sun: THREE.DirectionalLight;
+  readonly hemi: THREE.HemisphereLight;
+  readonly ambient: THREE.AmbientLight;
+  readonly fog: THREE.FogExp2;
+  readonly dome: THREE.Mesh;
+  readonly wind = new THREE.Vector3(1, 0, 0.3);
+
+  private readonly scene: THREE.Scene;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly pmrem: THREE.PMREMGenerator;
+  private readonly material: THREE.ShaderMaterial;
+  private readonly envScene = new THREE.Scene();
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envDirty = false;
+  private envTimer = 0;
+
+  private readonly cur = {
+    zenith: new THREE.Color(), horizon: new THREE.Color(), ground: new THREE.Color(),
+    sunColor: new THREE.Color(), sunIntensity: 3, sunDir: new THREE.Vector3(0.3, 0.5, -0.8),
+    hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), hemiIntensity: 1, ambientIntensity: 0.4,
+    fogColor: new THREE.Color(), fogDensity: 0.002, cloudCover: 0.5, cloudSoftness: 0.5,
+    exposure: 1, envIntensity: 1, aurora: 0, sunElevation: 20, sunAzimuth: 45,
+  };
+  private target: WeatherPreset;
+  private weatherId: WeatherId;
+  private time = 0;
+  private envIntensity = 1;
+
+  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, weather: WeatherId) {
+    this.scene = scene;
+    this.renderer = renderer;
+    this.target = WEATHER_PRESETS[weather];
+    this.weatherId = weather;
+    scene.fog = this.fog = new THREE.FogExp2(0xbfc9d3, 0.002);
+    this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.camera.near = 1;
+    this.sun.shadow.camera.far = 260;
+    this.sun.shadow.camera.left = -46;
+    this.sun.shadow.camera.right = 46;
+    this.sun.shadow.camera.top = 46;
+    this.sun.shadow.camera.bottom = -46;
+    this.sun.shadow.bias = -0.00035;
+    this.sun.shadow.normalBias = 0.035;
+    scene.add(this.sun.target);
+    scene.add(this.sun);
+    this.hemi = new THREE.HemisphereLight(0xcfe0ff, 0x7d8fa8, 1.0);
+    scene.add(this.hemi);
+    this.ambient = new THREE.AmbientLight(0x9fb6cc, 0.35);
+    scene.add(this.ambient);
+
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT,
+      fragmentShader: SKY_FRAG,
+      side: THREE.BackSide,
+      depthWrite: false,
+      depthTest: true,
+      fog: false,
+      uniforms: {
+        uZenith: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() }, uGround: { value: new THREE.Color() },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() },
+        uSunIntensity: { value: 1 }, uCloudCover: { value: 0.5 }, uCloudSoftness: { value: 0.5 },
+        uTime: { value: 0 }, uAurora: { value: 0 },
+      },
+    });
+    this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), this.material);
+    this.dome.scale.setScalar(1);
+    this.dome.frustumCulled = false;
+    this.dome.renderOrder = -10;
+    this.dome.name = 'sky-dome';
+    // The dome follows the camera and is drawn as an infinite sphere in view space (see onBeforeRender).
+    this.dome.onBeforeRender = (r, _s, camera) => {
+      this.dome.matrixWorld.makeScale(50, 50, 50).setPosition(camera.position);
+      this.dome.modelViewMatrix.multiplyMatrices(camera.matrixWorldInverse, this.dome.matrixWorld);
+      this.dome.normalMatrix.getNormalMatrix(this.dome.modelViewMatrix);
+      void r;
+    };
+    scene.add(this.dome);
+
+    // Environment source scene uses the same shader but ignores tonemapping/output chunks.
+    const envMat = new THREE.ShaderMaterial({
+      vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false,
+      uniforms: this.material.uniforms,
+    });
+    const envDome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), envMat);
+    envDome.frustumCulled = false;
+    this.envScene.add(envDome);
+    this.pmrem = new THREE.PMREMGenerator(renderer);
+    this.pmrem.compileEquirectangularShader();
+
+    this.snap(weather);
+  }
+
+  get weather(): WeatherId {
+    return this.weatherId;
+  }
+
+  private computeSunDir(elDeg: number, azDeg: number, out: THREE.Vector3): THREE.Vector3 {
+    const el = (elDeg * Math.PI) / 180;
+    const az = (azDeg * Math.PI) / 180;
+    return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
+  }
+
+  private snap(weather: WeatherId): void {
+    const p = WEATHER_PRESETS[weather];
+    const c = this.cur;
+    c.zenith.set(p.zenith); c.horizon.set(p.horizon); c.ground.set(p.ground);
+    c.sunColor.set(p.sunColor); c.sunIntensity = p.sunIntensity;
+    c.hemiSky.set(p.hemiSky); c.hemiGround.set(p.hemiGround); c.hemiIntensity = p.hemiIntensity;
+    c.ambientIntensity = p.ambientIntensity; c.fogColor.set(p.fogColor); c.fogDensity = p.fogDensity;
+    c.cloudCover = p.cloudCover; c.cloudSoftness = p.cloudSoftness; c.exposure = p.exposure;
+    c.envIntensity = p.envIntensity; c.aurora = p.aurora;
+    c.sunElevation = p.sunElevationDeg; c.sunAzimuth = p.sunAzimuthDeg;
+    this.computeSunDir(c.sunElevation, c.sunAzimuth, c.sunDir);
+    this.apply();
+    this.envDirty = true;
+    this.envTimer = 0;
+  }
+
+  setWeather(weather: WeatherId, instant = false): void {
+    this.weatherId = weather;
+    this.target = WEATHER_PRESETS[weather];
+    if (instant) this.snap(weather);
+  }
+
+  /** Call after quality changes so shadow resolution follows settings. */
+  setShadowSize(size: number): void {
+    if (this.sun.shadow.mapSize.x === size) return;
+    this.sun.shadow.mapSize.set(size, size);
+    if (this.sun.shadow.map) {
+      this.sun.shadow.map.dispose();
+      this.sun.shadow.map = null;
+    }
+  }
+
+  setShadowsEnabled(enabled: boolean): void {
+    this.sun.castShadow = enabled;
+  }
+
+  private apply(): void {
+    const c = this.cur;
+    const u = this.material.uniforms;
+    (u.uZenith.value as THREE.Color).copy(c.zenith);
+    (u.uHorizon.value as THREE.Color).copy(c.horizon);
+    (u.uGround.value as THREE.Color).copy(c.ground);
+    (u.uSunDir.value as THREE.Vector3).copy(c.sunDir);
+    (u.uSunColor.value as THREE.Color).copy(c.sunColor);
+    u.uSunIntensity.value = c.sunIntensity;
+    u.uCloudCover.value = c.cloudCover;
+    u.uCloudSoftness.value = c.cloudSoftness;
+    u.uTime.value = this.time;
+    u.uAurora.value = c.aurora;
+
+    this.sun.color.copy(c.sunColor);
+    this.sun.intensity = c.sunIntensity;
+    this.hemi.color.copy(c.hemiSky);
+    this.hemi.groundColor.copy(c.hemiGround);
+    this.hemi.intensity = c.hemiIntensity;
+    this.ambient.intensity = c.ambientIntensity;
+    this.fog.color.copy(c.fogColor);
+    this.fog.density = c.fogDensity;
+    this.scene.environmentIntensity = c.envIntensity;
+    this.scene.background = null;
+    this.renderer.toneMappingExposure = c.exposure;
+    const ws = this.target.windStrength;
+    this.wind.set(0.85 + ws * 1.3, 0, 0.35 + ws * 0.5);
+  }
+
+  private rebuildEnv(): void {
+    if (!this.envDirty) return;
+    this.envDirty = false;
+    try {
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 100);
+      this.scene.environment = this.envRT.texture;
+    } catch {
+      // If PMREM fails on an exotic context the analytic lights still work.
+    }
+  }
+
+  /** Advance transitions and follow the focus point with the shadow frustum. */
+  update(dt: number, cameraPosition: THREE.Vector3, focus: THREE.Vector3): void {
+    this.time += dt;
+    const t = this.target;
+    const c = this.cur;
+    const k = clamp(dt * 1.1, 0, 1);
+    c.zenith.lerp(_c1.set(t.zenith), k);
+    c.horizon.lerp(_c1.set(t.horizon), k);
+    c.ground.lerp(_c1.set(t.ground), k);
+    c.sunColor.lerp(_c1.set(t.sunColor), k);
+    c.sunIntensity = lerp(c.sunIntensity, t.sunIntensity, k);
+    c.hemiSky.lerp(_c1.set(t.hemiSky), k);
+    c.hemiGround.lerp(_c1.set(t.hemiGround), k);
+    c.hemiIntensity = lerp(c.hemiIntensity, t.hemiIntensity, k);
+    c.ambientIntensity = lerp(c.ambientIntensity, t.ambientIntensity, k);
+    c.fogColor.lerp(_c1.set(t.fogColor), k);
+    c.fogDensity = lerp(c.fogDensity, t.fogDensity, k);
+    c.cloudCover = lerp(c.cloudCover, t.cloudCover, k);
+    c.cloudSoftness = lerp(c.cloudSoftness, t.cloudSoftness, k);
+    c.exposure = lerp(c.exposure, t.exposure, k);
+    c.envIntensity = lerp(c.envIntensity, t.envIntensity, k);
+    c.aurora = lerp(c.aurora, t.aurora, k);
+    c.sunElevation = lerp(c.sunElevation, t.sunElevationDeg, k);
+    c.sunAzimuth = lerp(c.sunAzimuth, t.sunAzimuthDeg, k);
+    this.computeSunDir(c.sunElevation, c.sunAzimuth, c.sunDir);
+    this.apply();
+
+    // Keep the dome near the camera and the shadow frustum on the car.
+    this.sun.target.position.copy(focus);
+    this.sun.position.copy(focus).addScaledVector(c.sunDir, 110);
+    this.sun.target.updateMatrixWorld();
+
+    this.envTimer += dt;
+    if (this.envDirty && this.envTimer > 0.12) this.rebuildEnv();
+    void cameraPosition;
+    void _c2;
+    void damp;
+  }
+
+  dispose(): void {
+    this.scene.remove(this.dome);
+    this.scene.remove(this.sun);
+    this.scene.remove(this.sun.target);
+    this.scene.remove(this.hemi);
+    this.scene.remove(this.ambient);
+    this.dome.geometry.dispose();
+    this.material.dispose();
+    this.envScene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.isMesh) {
+        m.geometry.dispose();
+        (m.material as THREE.Material).dispose();
+      }
+    });
+    if (this.envRT) this.envRT.dispose();
+    this.pmrem.dispose();
+  }
+}
