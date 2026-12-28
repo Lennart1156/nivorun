@@ -13,17 +13,17 @@ reuse them freely; no attribution is required.
 
 | Asset group | Where it lives | How it is made |
 | --- | --- | --- |
-| Vehicle models — Vargen R-7, Fjelldal 240 RS, Nordkapp S (body, glass, lights, wheels, interior, cage, wing, livery plates) | `src/vehicles/CarModel.ts`, `CarBodyKit.ts`, `CarStyleExterior.ts`, `CarVisualParts.ts` | Procedural `THREE.BufferGeometry` / primitives built in code |
-| Car paints, finishes, wheel styles and colours | `src/config/vehicles.ts`, `src/vehicles/CarModel.ts` | Data + PBR material generation |
-| Kaldvik Pass road, terrain, snowbanks, bridge, guardrails | `src/game/RoadPath.ts`, `src/game/RoadWorld.ts`, `src/physics/Ground.ts` | Procedural spline + chunked mesh generation |
-| Pines, rocks, snow poles, road signs, marker gantries, cabins, floodlights, start/finish arches | `src/game/Props.ts` | Procedural geometry + `InstancedMesh` |
+| Vehicle models — Vargen R-7, Fjelldal 240 RS, Nordkapp S (lofted body shells with wheel-arch cut-outs, glass greenhouse, bumpers, grilles, lights, exhausts, mirrors, wings, interior, roll cage, plates) | `src/vehicles/CarModel.ts`, `src/vehicles/CarStyleExterior.ts`, `src/vehicles/CarBodyKit.ts` | Procedural `THREE.BufferGeometry` / primitives built in code |
+| Car paints, finishes, wheel styles and colours, wheel assemblies (tyre lathe profile, rim spokes, centre caps, lug nuts, brake discs, calipers) | `src/config/vehicles.ts`, `src/vehicles/CarMaterials.ts`, `src/vehicles/CarBodyKit.ts` | Data + PBR material and geometry generation; flake / grain normal maps and winter tread bump drawn on canvas |
+| Kaldvik Pass road, terrain, snowbanks, bridge, guardrails | `src/game/RoadPath.ts`, `src/game/RoadWorld.ts`, `src/game/RoadChunks.ts`, `src/game/Ground.ts` | Procedural spline + chunked mesh generation |
+| Pines (layered, snow-laden, per-instance tint variation), rocks, snow poles, road signs, marker gantries, cabins, floodlights, start/finish arches | `src/game/Props.ts`, `src/game/PropsWorld.ts` | Procedural geometry + `InstancedMesh` |
 | Surface textures (dry/wet asphalt, packed/loose/deep snow, ice, gravel, rock, wood, fabric, decals, plates, banners, skid marks) | `src/game/Textures.ts` | Canvas 2D generated, packed into data textures at load |
 | Sky, sun, aurora, stars, mountain silhouettes, fog | `src/game/Sky.ts`, `src/config/weather.ts` | Procedural shaders and meshes |
 | Particle effects — snow spray, exhaust, tire smoke, sparks, speed streaks | `src/game/Effects.ts` | Procedural particle systems |
 | Frozen lake drift arena (ice pad, banks, huts, bonfires, floodlight towers) | `src/game/DriftArena.ts` | Procedural geometry |
 | Engine, turbo, blow-off, exhaust pops, tyre/ice/snow skid, wind, impacts, UI clicks, ambience layer | `src/audio/AudioEngine.ts` | 100 % Web Audio API synthesis (oscillators, noise buffers, filters, convolution-free reverb via delay network). No samples. |
-| UI, HUD, menus, icons, Nivorun logo, favicon | `src/ui/UI.ts`, `src/ui/UiScreens.ts`, `src/ui/UiFlow.ts`, `src/style.css`, `src/styles/`, `public/favicon.svg` | Hand-written HTML/CSS/SVG |
-| Fonts | `src/styles/shell.css` | System font stack only (Bahnschrift / DIN Alternate / Segoe UI / system-ui). No webfont files are downloaded or bundled. |
+| UI, HUD, menus, icons, Nivorun logo, favicon | `src/ui/UI.ts`, `src/style.css`, `public/favicon.svg` | Hand-written HTML/CSS/SVG |
+| Fonts | `src/style.css` | System font stack only (Bahnschrift / DIN Alternate / Segoe UI / system-ui). No webfont files are downloaded or bundled. |
 
 ### Fictional names
 
@@ -60,4 +60,4 @@ time; their license notices are reproduced here and remain with their respective
 ## 4. License of this repository
 
 The game source and original assets are released under the **MIT License** — see
-[`LICENSE`](../LICENSE). Third-party terms remain under their own licenses listed above.
+[`LICENSE`](../LICENSE). Third-party packages remain under their own licenses listed above.
