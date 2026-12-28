@@ -192,7 +192,7 @@ export const buildBridge = (path: RoadPath, start: number, end: number, riverY: 
       for (let k = 0; k < 4; k++) {
         const a = (row - 1) * 5 + k;
         const b = row * 5 + k;
-        riverIdx.push(a, b, a + 1, a + 1, b, b + 1);
+        riverIdx.push(a, a + 1, b, a + 1, b + 1, b);
       }
     }
   });
