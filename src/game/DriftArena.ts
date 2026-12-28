@@ -346,8 +346,8 @@ export class DriftArena implements GroundProvider {
     const rng = new Rng(this.seed + 77);
     const nearGeo = colorize(buildPineGeometry('near'), 0x2f4a3c, { vary: 0.12, seed: 3 });
     const farGeo = buildPineGeometry('far');
-    const nearMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, flatShading: true, envMapIntensity: 0.3 });
-    const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, flatShading: true, envMapIntensity: 0.25 });
+    const nearMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, envMapIntensity: 0.3, side: THREE.DoubleSide });
+    const farMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.24, side: THREE.DoubleSide });
     this.geometries.push(nearGeo, farGeo);
     this.materials.push(nearMat, farMat);
     const nearCount = 150, farCount = 190;
