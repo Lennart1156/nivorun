@@ -26,7 +26,7 @@ const KALDVIK_RAILS: RailRange[] = [
   { side: 1, start: 1014, end: 1108 },
   { side: 1, start: 1108, end: 1384 },
   { side: -1, start: 1202, end: 1298 },
-  { side: 1, start: 1384, end: 1528 },
+  { side: -1, start: 1384, end: 1528 },
   { side: 1, start: 1558, end: 1782 },
 ];
 

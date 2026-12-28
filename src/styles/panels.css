@@ -1,0 +1,113 @@
+/* ============================================================ garage */
+
+.garage-layout {
+  flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(250px, 300px) 1fr minmax(270px, 320px);
+  grid-template-rows: 1fr; gap: 14px;
+}
+.garage-panel {
+  background: linear-gradient(170deg, rgba(13, 20, 29, 0.88), rgba(7, 11, 17, 0.84));
+  border: 1px solid var(--line); padding: 14px 14px 12px; display: flex; flex-direction: column; gap: 8px;
+  overflow-y: auto; min-height: 0;
+}
+.panel-label { font-family: var(--display); font-size: 10px; font-weight: 700; letter-spacing: 0.28em; color: var(--orange); margin-bottom: 2px; }
+.garage-space { grid-column: 2; grid-row: 1; position: relative; pointer-events: none; min-height: 260px; }
+.garage-space-tag {
+  position: absolute; left: 4px; bottom: 4px; font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.16em;
+  color: rgba(226, 238, 248, 0.45); text-transform: uppercase;
+}
+.garage-left { grid-column: 1; grid-row: 1; }
+.garage-right { grid-column: 3; grid-row: 1; }
+.garage-left, .garage-right { align-self: stretch; }
+
+.car-choice {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 9px 10px;
+  background: rgba(255, 255, 255, 0.035); border: 1px solid var(--line); border-left: 2px solid transparent;
+  transition: all 0.15s ease; pointer-events: auto;
+}
+.car-choice:hover { background: rgba(255, 255, 255, 0.08); }
+.car-choice.active { border-color: rgba(255, 90, 26, 0.55); border-left-color: var(--orange); background: linear-gradient(90deg, rgba(255, 90, 26, 0.18), rgba(255, 255, 255, 0.04)); }
+.car-choice-num { font-family: var(--mono); font-size: 9.5px; color: var(--ice); }
+.car-choice-txt { display: flex; flex-direction: column; line-height: 1.2; flex: 1; min-width: 0; }
+.car-choice-txt b { font-family: var(--display); font-style: italic; font-size: 15px; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.car-choice-txt small { font-size: 10px; color: var(--faint); letter-spacing: 0.1em; }
+.car-choice-tag { font-family: var(--mono); font-size: 8.5px; padding: 2px 5px; border: 1px solid var(--line); color: var(--muted); white-space: nowrap; }
+
+.car-stats { display: flex; flex-direction: column; gap: 5px; margin-top: 4px; }
+.stat-row { display: grid; grid-template-columns: 74px 1fr 36px; align-items: center; gap: 8px; }
+.stat-row span { font-family: var(--display); font-size: 9.5px; letter-spacing: 0.16em; color: var(--muted); }
+.stat-row .bar { height: 5px; background: rgba(255, 255, 255, 0.09); overflow: hidden; }
+.stat-row .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ice-dim), var(--ice)); }
+.stat-row b { font-family: var(--mono); font-size: 10.5px; text-align: right; color: var(--ink); font-weight: 600; }
+
+.spec-line { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.spec-pill { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.08em; padding: 3px 6px; border: 1px solid var(--line); color: var(--muted); text-transform: uppercase; }
+.engine-code { font-family: var(--mono); font-size: 9px; color: var(--faint); letter-spacing: 0.06em; line-height: 1.5; }
+
+.paint-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.paint-swatch {
+  aspect-ratio: 1 / 1; border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 50%; position: relative;
+  box-shadow: inset 0 3px 5px rgba(255, 255, 255, 0.32), inset 0 -4px 6px rgba(0, 0, 0, 0.4); transition: transform 0.12s ease;
+  pointer-events: auto;
+}
+.paint-swatch:hover { transform: scale(1.12); }
+.paint-swatch.active { outline: 2px solid var(--orange); outline-offset: 2px; }
+.paint-name { font-size: 11.5px; color: var(--muted); letter-spacing: 0.05em; min-height: 15px; }
+.paint-row { display: flex; flex-direction: column; gap: 7px; }
+
+.hint-line { font-size: 11px; line-height: 1.5; color: var(--faint); margin-top: 2px; }
+.garage-actions { display: flex; gap: 8px; margin-top: auto; padding-top: 8px; }
+.garage-actions .btn-primary { flex: 1; font-size: 15px; padding: 12px 14px; }
+
+/* ============================================================ settings */
+
+.settings-layout { display: flex; flex-direction: column; gap: 14px; flex: 1; min-height: 0; }
+.settings-tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+.set-tab {
+  padding: 8px 16px; font-family: var(--display); font-weight: 800; font-size: 12px; letter-spacing: 0.16em;
+  color: var(--muted); border: 1px solid var(--line); background: rgba(255, 255, 255, 0.035); pointer-events: auto; transition: all 0.15s ease;
+}
+.set-tab:hover { color: var(--ink); }
+.set-tab.active { color: #0a0d11; background: var(--orange); border-color: var(--orange); }
+.settings-panel { background: rgba(8, 13, 19, 0.8); border: 1px solid var(--line); padding: 6px 16px 10px; max-width: 900px; }
+.set-row { display: flex; align-items: center; gap: 16px; padding: 10px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.07); }
+.set-row:last-child { border-bottom: none; }
+.set-row label { flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.set-row label b { font-family: var(--display); font-size: 13px; letter-spacing: 0.1em; font-weight: 700; }
+.set-row label small { font-size: 11px; color: var(--muted); }
+.set-row input[type="range"] { width: 190px; accent-color: var(--orange); pointer-events: auto; cursor: pointer; }
+.set-row select {
+  background: #0c131c; border: 1px solid var(--line); padding: 7px 10px; font-size: 12px; letter-spacing: 0.04em;
+  color: var(--ink); min-width: 190px; pointer-events: auto; cursor: pointer;
+}
+.set-val { font-family: var(--mono); font-size: 11px; color: var(--ice); min-width: 26px; text-align: right; }
+.set-toggle { min-width: 64px; text-align: center; padding: 6px 12px; font-family: var(--display); font-weight: 800; font-size: 11px; letter-spacing: 0.14em; border: 1px solid var(--line); color: var(--muted); background: rgba(255, 255, 255, 0.04); pointer-events: auto; }
+.set-toggle.on { background: rgba(126, 240, 162, 0.16); border-color: rgba(126, 240, 162, 0.5); color: var(--green); }
+.settings-foot { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.settings-foot small { font-family: var(--mono); font-size: 9px; color: var(--faint); letter-spacing: 0.06em; line-height: 1.6; }
+
+/* ============================================================ stats */
+
+.stats-layout { display: flex; flex-direction: column; gap: 14px; max-width: 980px; }
+.stats-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.stat-card { background: rgba(8, 13, 19, 0.78); border: 1px solid var(--line); border-top: 2px solid var(--orange); padding: 14px 16px; display: flex; flex-direction: column; gap: 4px; }
+.stat-card small { font-family: var(--display); font-size: 9px; letter-spacing: 0.24em; color: var(--faint); }
+.stat-card b { font-family: var(--display); font-style: italic; font-weight: 900; font-size: 26px; letter-spacing: 0.03em; }
+.stat-card span { font-size: 11px; color: var(--muted); }
+.best-table { display: flex; flex-direction: column; border: 1px solid var(--line); background: rgba(8, 13, 19, 0.7); }
+.best-row { display: grid; grid-template-columns: 1.1fr 1.2fr 1.4fr 0.8fr 0.7fr; gap: 8px; padding: 10px 14px; border-bottom: 1px solid rgba(255, 255, 255, 0.06); align-items: baseline; }
+.best-row:last-child { border-bottom: none; }
+.best-row.head { font-family: var(--display); font-size: 9.5px; letter-spacing: 0.22em; color: var(--orange); }
+.best-row span { font-size: 12px; color: var(--muted); }
+.best-row b { font-family: var(--mono); font-size: 12px; color: var(--ink); }
+.best-row strong { font-family: var(--display); font-style: italic; font-size: 17px; letter-spacing: 0.04em; }
+
+/* ============================================================ credits */
+
+.credits-layout { max-width: 860px; display: flex; flex-direction: column; gap: 14px; }
+.credits-list { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.credit-item { background: rgba(8, 13, 19, 0.74); border: 1px solid var(--line); padding: 12px 14px; }
+.credit-item h4 { margin: 0 0 4px; font-family: var(--display); font-size: 12px; letter-spacing: 0.18em; color: var(--ice); }
+.credit-item p { margin: 0; font-size: 12px; line-height: 1.55; color: rgba(230, 240, 248, 0.78); }
+.credit-item code { font-family: var(--mono); font-size: 10.5px; color: var(--gold); }
+.credits-note { font-size: 11.5px; line-height: 1.6; color: var(--muted); border-left: 2px solid var(--orange); padding: 6px 0 6px 12px; }
+
