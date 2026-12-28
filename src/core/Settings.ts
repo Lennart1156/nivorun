@@ -1,0 +1,292 @@
+import { WEATHER_ORDER, type WeatherId } from '../config/weather';
+import { VEHICLES, type PaintFinish } from '../config/vehicles';
+import { clamp } from './math';
+
+export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
+export type TextureQuality = 'low' | 'medium' | 'high';
+
+export interface GraphicsSettings {
+  preset: QualityPreset;
+  shadows: boolean;
+  shadowSize: 512 | 1024 | 2048 | 4096;
+  reflections: number;
+  antialias: boolean;
+  renderScale: number;
+  pixelRatioCap: number;
+  textureQuality: TextureQuality;
+  viewDistance: number;
+  effects: number;
+  bloom: boolean;
+  motionBlur: boolean;
+  colorGrading: boolean;
+  adaptiveQuality: boolean;
+  showFps: boolean;
+}
+
+export interface CameraSettings {
+  distance: number;
+  height: number;
+  fov: number;
+  shake: number;
+}
+
+export interface AudioSettings {
+  master: number;
+  engine: number;
+  tires: number;
+  wind: number;
+  ambience: number;
+  sfx: number;
+  muted: boolean;
+}
+
+export type ActionName =
+  | 'throttle'
+  | 'brake'
+  | 'left'
+  | 'right'
+  | 'handbrake'
+  | 'shiftUp'
+  | 'shiftDown'
+  | 'camera'
+  | 'reset'
+  | 'pause';
+
+export interface ControlSettings {
+  bindings: Record<ActionName, string>;
+  transmission: 'auto' | 'manual';
+  steeringSensitivity: number;
+  steeringDeadzone: number;
+  touchControls: 'auto' | 'on' | 'off';
+  vibration: boolean;
+}
+
+export interface GameSettings {
+  weather: WeatherId;
+  driverName: string;
+}
+
+export interface Settings {
+  graphics: GraphicsSettings;
+  camera: CameraSettings;
+  audio: AudioSettings;
+  controls: ControlSettings;
+  game: GameSettings;
+}
+
+export interface CarConfig {
+  color: string;
+  finish: PaintFinish;
+  wheelStyle: string;
+  wheelColor: string;
+}
+
+export type CarConfigs = Record<string, CarConfig>;
+
+export interface GameStats {
+  sprintBest: number | null;
+  sprintBestWeather: string | null;
+  endlessBest: number;
+  driftBest: number;
+  totalDistanceKm: number;
+  topSpeedKmh: number;
+  totalDrifts: number;
+  runs: number;
+  lastUpdated: number;
+}
+
+export const QUALITY_PRESETS: Record<Exclude<QualityPreset, 'custom'>, GraphicsSettings> = {
+  low: {
+    preset: 'low', shadows: false, shadowSize: 512, reflections: 0.4, antialias: false, renderScale: 0.72,
+    pixelRatioCap: 1, textureQuality: 'low', viewDistance: 0.62, effects: 0.25, bloom: false,
+    motionBlur: false, colorGrading: false, adaptiveQuality: true, showFps: false,
+  },
+  medium: {
+    preset: 'medium', shadows: true, shadowSize: 1024, reflections: 0.65, antialias: true, renderScale: 0.86,
+    pixelRatioCap: 1.25, textureQuality: 'medium', viewDistance: 0.84, effects: 0.55, bloom: true,
+    motionBlur: false, colorGrading: true, adaptiveQuality: true, showFps: false,
+  },
+  high: {
+    preset: 'high', shadows: true, shadowSize: 2048, reflections: 0.9, antialias: true, renderScale: 1,
+    pixelRatioCap: 1.5, textureQuality: 'high', viewDistance: 1.0, effects: 0.85, bloom: true,
+    motionBlur: true, colorGrading: true, adaptiveQuality: true, showFps: false,
+  },
+  ultra: {
+    preset: 'ultra', shadows: true, shadowSize: 4096, reflections: 1, antialias: true, renderScale: 1,
+    pixelRatioCap: 2, textureQuality: 'high', viewDistance: 1.3, effects: 1, bloom: true,
+    motionBlur: true, colorGrading: true, adaptiveQuality: true, showFps: false,
+  },
+};
+
+const defaultIsMobile = (): boolean =>
+  typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+
+export const defaultSettings = (): Settings => {
+  const basePreset = typeof navigator !== 'undefined' && defaultIsMobile() ? 'medium' : 'high';
+  return {
+    graphics: { ...QUALITY_PRESETS[basePreset] },
+    camera: { distance: 1.0, height: 1.0, fov: 1.0, shake: 1.0 },
+    audio: { master: 0.8, engine: 0.8, tires: 0.75, wind: 0.55, ambience: 0.55, sfx: 0.8, muted: false },
+    controls: {
+      bindings: {
+        throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space',
+        shiftUp: 'ShiftLeft', shiftDown: 'ControlLeft', camera: 'KeyC', reset: 'KeyR', pause: 'Escape',
+      },
+      transmission: 'auto',
+      steeringSensitivity: 1.0,
+      steeringDeadzone: 0.08,
+      touchControls: 'auto',
+      vibration: true,
+    },
+    game: { weather: 'overcast', driverName: 'DRIVER' },
+  };
+};
+
+export const defaultCarConfigs = (): CarConfigs => {
+  const out: CarConfigs = {};
+  for (const v of VEHICLES) {
+    out[v.id] = {
+      color: v.paints[0].id,
+      finish: v.finishes[0],
+      wheelStyle: v.wheelStyles[0].id,
+      wheelColor: v.wheelColors[0].id,
+    };
+  }
+  return out;
+};
+
+export const defaultStats = (): GameStats => ({
+  sprintBest: null, sprintBestWeather: null, endlessBest: 0, driftBest: 0, totalDistanceKm: 0,
+  topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: 0,
+});
+
+const SETTINGS_KEY = 'nivorun.settings.v1';
+const CARS_KEY = 'nivorun.cars.v1';
+const STATS_KEY = 'nivorun.stats.v1';
+const ACTIVE_CAR_KEY = 'nivorun.activeCar.v1';
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/** Deep merge stored values only over matching keys so old saves stay valid. */
+const mergeKnown = <T extends object>(target: T, source: unknown): T => {
+  if (!isRecord(source)) return target;
+  const out: Record<string, unknown> = { ...(target as Record<string, unknown>) };
+  for (const key of Object.keys(out)) {
+    const sv = source[key];
+    const tv = out[key];
+    if (sv === undefined) continue;
+    if (isRecord(tv) && isRecord(sv)) out[key] = mergeKnown(tv, sv);
+    else if (typeof sv === typeof tv) out[key] = sv;
+  }
+  return out as T;
+};
+
+const readJson = <T>(key: string, fallback: T): T => {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+const writeJson = (key: string, value: unknown): void => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // Storage can be unavailable (private browsing). The game still runs.
+  }
+};
+
+export const loadSettings = (): Settings => {
+  const def = defaultSettings();
+  const loaded = mergeKnown(def, readJson<unknown>(SETTINGS_KEY, null));
+  // Sanitise numeric ranges and enums.
+  const g = loaded.graphics;
+  g.renderScale = clamp(g.renderScale, 0.5, 1);
+  g.reflections = clamp(g.reflections, 0, 1);
+  g.viewDistance = clamp(g.viewDistance, 0.5, 1.4);
+  g.effects = clamp(g.effects, 0, 1);
+  g.pixelRatioCap = clamp(g.pixelRatioCap, 0.75, 2);
+  if (![512, 1024, 2048, 4096].includes(g.shadowSize)) g.shadowSize = 2048;
+  if (!['low', 'medium', 'high', 'ultra', 'custom'].includes(g.preset)) g.preset = 'high';
+  if (!['low', 'medium', 'high'].includes(g.textureQuality)) g.textureQuality = 'high';
+  const c = loaded.camera;
+  c.distance = clamp(c.distance, 0.7, 1.4);
+  c.height = clamp(c.height, 0.6, 1.6);
+  c.fov = clamp(c.fov, 0.8, 1.3);
+  c.shake = clamp(c.shake, 0, 1.5);
+  const a = loaded.audio;
+  for (const k of ['master', 'engine', 'tires', 'wind', 'ambience', 'sfx'] as const) a[k] = clamp(a[k], 0, 1);
+  const ctrl = loaded.controls;
+  if (ctrl.transmission !== 'manual') ctrl.transmission = 'auto';
+  if (!['auto', 'on', 'off'].includes(ctrl.touchControls)) ctrl.touchControls = 'auto';
+  ctrl.steeringSensitivity = clamp(ctrl.steeringSensitivity, 0.5, 1.6);
+  ctrl.steeringDeadzone = clamp(ctrl.steeringDeadzone, 0, 0.3);
+  if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'overcast';
+  return loaded;
+};
+
+export const saveSettings = (s: Settings): void => writeJson(SETTINGS_KEY, s);
+
+export const loadCarConfigs = (): CarConfigs => {
+  const def = defaultCarConfigs();
+  const raw = readJson<unknown>(CARS_KEY, null);
+  if (!isRecord(raw)) return def;
+  for (const v of VEHICLES) {
+    const stored = raw[v.id];
+    if (!isRecord(stored)) continue;
+    const c = def[v.id];
+    if (typeof stored.color === 'string' && v.paints.some((p) => p.id === stored.color)) c.color = stored.color;
+    if (typeof stored.finish === 'string' && v.finishes.includes(stored.finish as PaintFinish)) c.finish = stored.finish as PaintFinish;
+    if (typeof stored.wheelStyle === 'string' && v.wheelStyles.some((w) => w.id === stored.wheelStyle)) c.wheelStyle = stored.wheelStyle;
+    if (typeof stored.wheelColor === 'string' && v.wheelColors.some((w) => w.id === stored.wheelColor)) c.wheelColor = stored.wheelColor;
+  }
+  return def;
+};
+
+export const saveCarConfigs = (c: CarConfigs): void => writeJson(CARS_KEY, c);
+
+export const loadActiveCar = (): string => {
+  const stored = readJson<string>(ACTIVE_CAR_KEY, VEHICLES[0].id);
+  return VEHICLES.some((v) => v.id === stored) ? stored : VEHICLES[0].id;
+};
+
+export const saveActiveCar = (id: string): void => writeJson(ACTIVE_CAR_KEY, id);
+
+export const loadStats = (): GameStats => {
+  const def = defaultStats();
+  const raw = readJson<unknown>(STATS_KEY, null);
+  if (!isRecord(raw)) return def;
+  for (const k of Object.keys(def) as (keyof GameStats)[]) {
+    const v = raw[k];
+    if (typeof v === typeof def[k] && v !== null) (def as unknown as Record<string, unknown>)[k] = v;
+  }
+  return def;
+};
+
+export const saveStats = (s: GameStats): void => {
+  s.lastUpdated = Date.now();
+  writeJson(STATS_KEY, s);
+};
+
+export const applyPreset = (s: Settings, preset: Exclude<QualityPreset, 'custom'>): void => {
+  const keepFps = s.graphics.showFps;
+  s.graphics = { ...QUALITY_PRESETS[preset], showFps: keepFps };
+};
+
+/** Apply URL overrides for QA / low-power devices (?quality=low). */
+export const applyUrlOverrides = (s: Settings): void => {
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const q = params.get('quality');
+    if (q === 'low' || q === 'medium' || q === 'high' || q === 'ultra') applyPreset(s, q);
+    if (params.get('adaptive') === '0') s.graphics.adaptiveQuality = false;
+    if (params.get('fps') === '1') s.graphics.showFps = true;
+  } catch {
+    // ignore malformed URL
+  }
+};
+
+export const resetSettings = (): Settings => defaultSettings();
