@@ -7,23 +7,24 @@ export { colorize, box, makeBannerTexture, makeSignTexture } from './PropKit';
 export type { SignKind } from './PropKit';
 export { buildGantry, buildBridge, buildMountainsGeometry, type GantryOptions } from './PropsWorld';
 
-const _v = new THREE.Vector3();
-
-/** Add a triangle directly into flat arrays (used by the pine generator). */
+/** Add one triangle to flat arrays, winding it so the normal faces `ref` (radial outward or up). */
 const pushTri = (
   pos: number[], col: number[], nrm: number[],
   ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number,
-  r: number, g: number, b: number,
+  r: number, g: number, b: number, refX = 0, refY = 1, refZ = 0,
 ): void => {
-  pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-  _v.set(bx - ax, by - ay, bz - az);
-  const ux = bx - ax, uy = by - ay, uz = bz - az;
-  const vx = cx - ax, vy = cy - ay, vz = cz - az;
-  let nx = uy * vz - uz * vy;
-  let ny = uz * vx - ux * vz;
-  let nz = ux * vy - uy * vx;
+  let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
+  let ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
+  let nz = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+  if (nx * refX + ny * refY + nz * refZ < 0) {
+    // Swap B and C so the face points along the reference direction.
+    const tx = bx, ty = by, tz = bz;
+    bx = cx; by = cy; bz = cz; cx = tx; cy = ty; cz = tz;
+    nx = -nx; ny = -ny; nz = -nz;
+  }
   const l = Math.hypot(nx, ny, nz) || 1;
   nx /= l; ny /= l; nz /= l;
+  pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
   for (let k = 0; k < 3; k++) nrm.push(nx, ny, nz);
   for (let k = 0; k < 3; k++) col.push(r, g, b);
 };
@@ -34,77 +35,93 @@ export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry 
   const col: number[] = [];
   const nrm: number[] = [];
   const near = detail === 'near';
-  const tiers = near ? 7 : 3;
-  const segs = near ? 10 : 6;
+  const tiers = near ? 9 : 4;
+  const segs = near ? 9 : 6;
+  const H = 11.4;
+  const baseY = near ? 1.65 : 2.1;
 
-  // Trunk
-  const tr = near ? 0.2 : 0.18;
-  const th = near ? 4.6 : 6.0;
+  // Tapered trunk with a root flare, dark cold bark.
+  const trunkR = near ? 0.155 : 0.16;
+  const trunkH = H * 0.5;
   const tsegs = near ? 6 : 4;
-  const brown = [0.16, 0.105, 0.07];
+  const bark = [0.095, 0.075, 0.062];
   for (let i = 0; i < tsegs; i++) {
     const a0 = (i / tsegs) * Math.PI * 2;
     const a1 = ((i + 1) / tsegs) * Math.PI * 2;
-    const x0 = Math.cos(a0) * tr, z0 = Math.sin(a0) * tr;
-    const x1 = Math.cos(a1) * tr, z1 = Math.sin(a1) * tr;
-    const x0b = x0 * 1.35, z0b = z0 * 1.35, x1b = x1 * 1.35, z1b = z1 * 1.35;
-    pushTri(pos, col, nrm, x0, 0, z0, x0b, th * 0.05, z0b, x1, 0, z1, brown[0], brown[1], brown[2]);
-    pushTri(pos, col, nrm, x1, 0, z1, x0b, th * 0.05, z0b, x1b, th * 0.05, z1b, brown[0], brown[1], brown[2]);
-    pushTri(pos, col, nrm, x0b, th * 0.05, z0b, x0, th, z0, x1b, th * 0.05, z1b, brown[0] * 1.1, brown[1] * 1.1, brown[2] * 1.1);
-    pushTri(pos, col, nrm, x1b, th * 0.05, z1b, x0, th, z0, x1, th, z1, brown[0] * 1.1, brown[1] * 1.1, brown[2] * 1.1);
+    const sh = 0.78 + 0.3 * (0.5 + 0.5 * Math.cos(a0 + 0.7));
+    const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    const r0 = trunkR * 1.55, r1 = trunkR * 0.3;
+    const mx = c0 + c1, mz = s0 + s1;
+    // root flare
+    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * r0, 0, s1 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz);
+    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c0 * trunkR, trunkH * 0.09, s0 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz);
+    // trunk
+    const sh2 = 0.86 + 0.24 * (0.5 + 0.5 * Math.cos(a0 + 0.7));
+    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c1 * r1, trunkH, s1 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz);
+    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * r1, trunkH, s1 * r1, c0 * r1, trunkH, s0 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz);
   }
 
-  // Bough tiers, bottom to top. Each tier is a jagged conical skirt with a snow layer on top.
-  const baseY = near ? 1.85 : 2.2;
-  const totalH = near ? 11.2 : 11.0;
+  // Bough tiers, bottom to top: drooping jagged skirts with a broken snow load on top.
   for (let t = 0; t < tiers; t++) {
-    const f = t / tiers;
-    const yB = baseY + (t / tiers) * (totalH - baseY - 2.2);
-    const tierH = (totalH - baseY) / tiers * (near ? 1.55 : 1.9);
+    const f = t / Math.max(1, tiers - 1);
+    const yB = baseY + (t / tiers) * (H - baseY - 1.2);
+    const tierH = ((H - baseY) / tiers) * (near ? 1.8 : 2.15);
     const yT = yB + tierH;
-    const rB = (near ? 2.75 : 2.85) * (1 - f * 0.86) + 0.16;
-    const rT = 0.12;
-    const dark = 0.72 + 0.28 * (1 - f);
-    const cr = 0.085 * dark, cg = 0.24 * dark, cb = 0.165 * dark;
-    // Green boughs
+    const rB = (near ? 2.35 : 2.5) * Math.pow(1 - f * 0.92, 1.1) + 0.1;
+    const rT = 0.07;
+    const dark = 0.62 + 0.38 * f;
+    const cA = [0.04 * dark, 0.135 * dark, 0.098 * dark];
+    const cB = [0.058 * dark, 0.175 * dark, 0.125 * dark];
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
-      const jag = i % 2 === 0 ? 1.12 : 0.86;
-      const dr0 = rB * jag * (0.94 + 0.12 * Math.sin(t * 3.1 + i * 2.2));
-      const dr1 = rB * (i % 2 === 0 ? 0.86 : 1.12) * (0.94 + 0.12 * Math.sin(t * 2.3 + i * 1.9 + 1));
-      const yb0 = yB - (i % 2 === 0 ? 0.22 : -0.08) - 0.12 * Math.sin(i * 1.7 + t);
-      const yb1 = yB - (i % 2 === 0 ? -0.08 : 0.2) - 0.12 * Math.sin((i + 1) * 1.7 + t);
-      const x0 = Math.cos(a0) * dr0, z0 = Math.sin(a0) * dr0;
-      const x1 = Math.cos(a1) * dr1, z1 = Math.sin(a1) * dr1;
-      const xT = Math.cos(a0) * rT, zT = Math.sin(a0) * rT;
+      const r0 = rB * (1 + 0.11 * Math.sin(t * 3.3 + i * 1.9));
+      const r1 = rB * (1 + 0.11 * Math.sin(t * 3.3 + (i + 1) * 1.9));
+      const x0 = Math.cos(a0) * r0, z0 = Math.sin(a0) * r0;
+      const x1 = Math.cos(a1) * r1, z1 = Math.sin(a1) * r1;
+      const droop0 = 0.26 + 0.2 * Math.sin(t * 2.7 + i * 2.1);
+      const droop1 = 0.26 + 0.2 * Math.sin(t * 2.7 + (i + 1) * 2.1);
+      const tipY0 = yB - droop0, tipY1 = yB - droop1;
+      const xT0 = Math.cos(a0) * rT, zT0 = Math.sin(a0) * rT;
       const xT1 = Math.cos(a1) * rT, zT1 = Math.sin(a1) * rT;
-      pushTri(pos, col, nrm, xT, yT, zT, x0, yb0, z0, x1, yb1, z1, cr * 1.15, cg * 1.15, cb * 1.15);
-      pushTri(pos, col, nrm, xT, yT, zT, x1, yb1, z1, xT1, yT, zT1, cr * 1.05, cg * 1.05, cb * 1.05);
+      const cc = i % 2 ? cA : cB;
+      const mx = Math.cos((a0 + a1) / 2), mz = Math.sin((a0 + a1) / 2);
+      pushTri(pos, col, nrm, xT0, yT, zT0, x0, tipY0, z0, x1, tipY1, z1, cc[0] * 1.1, cc[1] * 1.1, cc[2] * 1.1, mx, 0.35, mz);
+      pushTri(pos, col, nrm, xT0, yT, zT0, x1, tipY1, z1, xT1, yT, zT1, cc[0], cc[1], cc[2], mx, 0.35, mz);
+      if (near) {
+        // Dark inner underside, as if shaded by the boughs above.
+        const ix0 = Math.cos(a0) * r0 * 0.45, iz0 = Math.sin(a0) * r0 * 0.45;
+        const ix1 = Math.cos(a1) * r1 * 0.45, iz1 = Math.sin(a1) * r1 * 0.45;
+        const iy = yB + tierH * 0.4;
+        pushTri(pos, col, nrm, x0, tipY0 + 0.05, z0, ix0, iy, iz0, ix1, iy, iz1, cc[0] * 0.42, cc[1] * 0.42, cc[2] * 0.42, mx, -1, mz);
+        pushTri(pos, col, nrm, x0, tipY0 + 0.05, z0, ix1, iy, iz1, x1, tipY1 + 0.05, z1, cc[0] * 0.42, cc[1] * 0.42, cc[2] * 0.42, mx, -1, mz);
+      }
     }
-    // Snow sitting on the upper half of the tier
-    const snowSegs = near ? 8 : 5;
-    const yS = yT + 0.1;
-    const ySB = yB + tierH * 0.44;
-    const rSB = rB * 0.78;
+    // Snow load: upper part only, with gaps so green needles show between the snow patches.
+    const snowSegs = near ? 7 : 4;
+    const rSB = rB * 0.7;
+    const ySnowBase = yB + tierH * 0.46;
     for (let i = 0; i < snowSegs; i++) {
+      if (near && (i * 2 + t) % 7 === 6) continue;
       const a0 = (i / snowSegs) * Math.PI * 2;
       const a1 = ((i + 1) / snowSegs) * Math.PI * 2;
-      const jagg0 = (i % 2 === 0 ? 1.08 : 0.9);
-      const jagg1 = (i % 2 === 0 ? 0.9 : 1.08);
-      const x0 = Math.cos(a0) * rSB * jagg0, z0 = Math.sin(a0) * rSB * jagg0;
-      const x1 = Math.cos(a1) * rSB * jagg1, z1 = Math.sin(a1) * rSB * jagg1;
-      const xT = Math.cos(a0) * 0.05, zT = Math.sin(a0) * 0.05;
+      const j0 = 0.84 + 0.22 * Math.abs(Math.sin(t * 1.9 + i * 2.3));
+      const j1 = 0.84 + 0.22 * Math.abs(Math.sin(t * 1.9 + (i + 1) * 2.3));
+      const x0 = Math.cos(a0) * rSB * j0, z0 = Math.sin(a0) * rSB * j0;
+      const x1 = Math.cos(a1) * rSB * j1, z1 = Math.sin(a1) * rSB * j1;
+      const xT0 = Math.cos(a0) * 0.05, zT0 = Math.sin(a0) * 0.05;
       const xT1 = Math.cos(a1) * 0.05, zT1 = Math.sin(a1) * 0.05;
-      const sr = 0.78 + f * 0.08, sg = 0.84 + f * 0.06, sb = 0.93;
-      pushTri(pos, col, nrm, xT, yS, zT, x0, ySB - 0.1 * (i % 2), z0, x1, ySB - 0.1 * ((i + 1) % 2), z1, sr, sg, sb);
-      pushTri(pos, col, nrm, xT, yS, zT, x1, ySB - 0.1 * ((i + 1) % 2), z1, xT1, yS, zT1, sr * 0.94, sg * 0.96, sb);
+      const yS = yT + 0.09;
+      const sr = 0.7 + 0.1 * f, sg = 0.77 + 0.08 * f, sb = 0.88;
+      pushTri(pos, col, nrm, xT0, yS, zT0, x0, ySnowBase + 0.05, z0, x1, ySnowBase + 0.05, z1, sr, sg, sb, 0, 1, 0);
+      pushTri(pos, col, nrm, xT0, yS, zT0, x1, ySnowBase + 0.05, z1, xT1, yS, zT1, sr * 0.9, sg * 0.93, sb, 0, 1, 0);
     }
   }
-  // Tip
-  pushTri(pos, col, nrm, 0, totalH + 0.25, 0, 0.22, totalH - 0.55, 0.06, -0.2, totalH - 0.6, 0.1, 0.86, 0.9, 0.96);
-  pushTri(pos, col, nrm, 0, totalH + 0.25, 0, -0.2, totalH - 0.6, 0.1, 0.02, totalH - 0.6, -0.22, 0.86, 0.9, 0.96);
-  pushTri(pos, col, nrm, 0, totalH + 0.25, 0, 0.02, totalH - 0.6, -0.22, 0.22, totalH - 0.55, 0.06, 0.86, 0.9, 0.96);
+  // Snow-capped tip.
+  for (let i = 0; i < 4; i++) {
+    const a0 = (i / 4) * Math.PI * 2, a1 = ((i + 1) / 4) * Math.PI * 2;
+    pushTri(pos, col, nrm, 0, H + 0.35, 0, Math.cos(a0) * 0.2, H - 0.5, Math.sin(a0) * 0.2, Math.cos(a1) * 0.2, H - 0.5, Math.sin(a1) * 0.2, 0.8, 0.85, 0.93, Math.cos((a0 + a1) / 2), 0.3, Math.sin((a0 + a1) / 2));
+  }
 
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
@@ -116,7 +133,8 @@ export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry 
 
 /** Irregular boulder with snow on its upward-facing polygons. */
 export const buildRockGeometry = (seed = 1): THREE.BufferGeometry => {
-  const base = new THREE.IcosahedronGeometry(1, 1).toNonIndexed();
+  const ico = new THREE.IcosahedronGeometry(1, 1);
+  const base = ico.index ? ico.toNonIndexed() : ico;
   const pos = base.getAttribute('position');
   const rng = new Rng(seed * 7919 + 13);
   const jitter = new Map<string, number[]>();
