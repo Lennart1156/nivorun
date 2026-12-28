@@ -180,14 +180,16 @@ src/
   config/                 physics.ts (surfaces, tyres, assists), vehicles.ts (3 cars), weather.ts
   physics/                rapier.ts (WASM init), Ground.ts (collider terrain), VehiclePhysics.ts
   game/                   RoadPath, Textures, Props, RoadWorld, Sky, Effects, DriftArena, GameSession
-  vehicles/CarModel.ts    procedural car meshes, paints, wheels, interior, lights
+  vehicles/               CarModel, CarBodyKit, CarStyleExterior, CarVisualParts (procedural car meshes)
   cameras/CameraRig.ts    chase / cockpit / hood / bumper / orbit cameras
   audio/AudioEngine.ts    synthesized engine, tyres, wind, impacts, music
-  ui/UI.ts + style.css    HUD, menus, garage, settings, stats, credits, results, touch
-tests/                    Vitest unit tests
-e2e/smoke.mjs             Playwright browser smoke test
-public/                   favicon.svg, ASSET_LICENSES.md
-.github/workflows/        deploy.yml (GitHub Pages)
+  ui/                     UI, UiScreens, UiFlow: HUD, menus, garage, settings, stats, credits, results
+  styles/                 shell.css, panels.css, hud.css (imported by style.css)
+  style.css               stylesheet entry point
+ tests/                   Vitest unit tests
+ e2e/smoke.mjs            Playwright browser smoke test
+ public/                  favicon.svg, ASSET_LICENSES.md
+ .github/workflows/       deploy.yml (GitHub Pages)
 ```
 
 ## Assets & licenses
@@ -198,8 +200,9 @@ License (see [`LICENSE`](LICENSE)).
 
 ## Deployment (GitHub Pages)
 Pushing to `main` (or running the workflow manually) triggers **Deploy NIVORUN to GitHub Pages**:
-installs with `npm ci`, runs typecheck, unit tests and production build, then publishes `dist/`
-with `actions/deploy-pages`. The Vite `base` is `./`, so the build works under the
+installs dependencies with `npm install`, runs typecheck, unit tests and production build, then
+publishes `dist/` with `actions/deploy-pages`. No lockfile is committed, so CI resolves the
+ranges declared in `package.json`. The Vite `base` is `./`, so the build works under the
 `/nivorun/` project subpath.
 
 ## Known limitations
