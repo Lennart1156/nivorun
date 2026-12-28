@@ -1,242 +1,308 @@
-// Vehicle catalogue for NIVORUN. All three cars are fictional designs.
-// Each entry bundles the physical parameters used by the Rapier-backed simulation,
-// the drivetrain layout and the visual description consumed by the procedural body kit.
+import type { Drivetrain } from './physics';
 
-import type { PaintFinish } from '../core/Settings';
-
-export type DriveLayout = 'AWD' | 'RWD' | 'FWD';
-
-export type PaintId =
-  | 'fjord'
-  | 'glacier'
-  | 'ember'
-  | 'aurora'
-  | 'moss'
-  | 'graphite'
-  | 'ivory'
-  | 'taxi'
-  | 'sunburst'
-  | 'pine'
-  | 'cream'
-  | 'midnight'
-  | 'copper'
-  | 'silver';
-
-export type WheelStyle = 'five' | 'mesh' | 'aero' | 'dish' | 'steel';
-export type WheelColor = 'silver' | 'gunmetal' | 'white' | 'gold' | 'black';
-
-export interface PaintDef {
-  id: PaintId;
-  name: string;
-  hex: string;
-  /** Secondary flake / pearl tint used by the clearcoat flake layer. */
-  flake?: string;
-}
-
-export interface WheelStyleDef {
-  id: WheelStyle;
-  name: string;
-  description: string;
-}
-
-export interface WheelColorDef {
-  id: WheelColor;
+export interface PaintColor {
+  id: string;
   name: string;
   hex: number;
-  roughness: number;
+}
+
+export type PaintFinish = 'metallic' | 'gloss' | 'matte';
+
+export interface WheelStyle {
+  id: 'aero' | 'mesh' | 'five' | 'dish' | 'steel';
+  name: string;
 }
 
 export interface VehicleSpec {
   id: string;
+  brand: string;
   name: string;
+  year: string;
   tagline: string;
+  description: string;
   country: string;
-  year: number;
-  /** 'AWD' | 'RWD' | 'FWD' */
-  layout: DriveLayout;
-  /** Front torque share for AWD cars (0..1). */
-  awdFrontShare?: number;
+  drivetrain: Drivetrain;
+  /** Set by the model builder: 'rally_sedan' | 'coupe' | 'hatch'. */
+  bodyStyle: 'rally_sedan' | 'coupe' | 'hatch';
   mass: number;
-  /** Centre of mass height above the ground at rest (m). */
-  comHeight: number;
+  /** Fraction of static weight on the front axle. */
+  frontWeightBias: number;
   wheelbase: number;
   trackWidth: number;
-  frontWeight: number;
-  engine: {
-    /** Peak torque (Nm). */
-    peakTorque: number;
-    /** RPM at which peak torque is reached. */
-    peakRpm: number;
-    redline: number;
-    idle: number;
-    /** Electronic rev-limiter (RPM). */
-    limiter: number;
-    /** Final drive ratio. */
-    finalDrive: number;
-    /** Gear ratios (forward gears). */
-    gears: number[];
-    /** Turbo boost threshold (RPM) and peak boost pressure (bar). */
-    turboRpm?: number;
-    turboBar?: number;
-    /** Torque curve control points: [rpm, torqueFraction][]. */
-    torqueCurve: [number, number][];
-  };
-  /** Peak per-wheel braking torque (Nm). */
-  brakeTorque: number;
-  /** Fraction of braking torque sent to the front axle (0..1). */
-  brakeBias: number;
-  /** Manual handbrake torque on the rear wheels (Nm). */
-  handbrakeTorque: number;
-  suspension: {
-    /** Spring rate (N/m) per wheel. */
-    spring: number;
-    /** Bump / rebound damper rate (Ns/m) per wheel. */
-    damper: number;
-    /** Anti-roll bar rate (N/m). */
-    antiRoll: number;
-    /** Maximum suspension travel up / down from rest (m). */
-    travel: number;
-    /** Rest compression at static load (m). */
-    restCompression: number;
-  };
-  steering: {
-    maxAngle: number;
-    speedFalloff: number;
-    rate: number;
-  };
-  aero: {
-    drag: number;
-    downforce: number;
-  };
-  /** Tire dimensions (m). */
   wheelRadius: number;
-  wheelWidth: number;
-  /** Tire model scaling factors (B, C, E are shared in PHYSICS). */
-  tirePeakSlip: number;
-  /** Rolling resistance multiplier on the tire. */
-  rollingResistance: number;
-  /** Anti-lock brake modulation (true = ABS on). */
-  abs: boolean;
-  /** Steering assist strength (0 = none, 1 = max) for keyboard / gamepad countersteer help. */
-  steerAssist: number;
-  description: string;
-  /** Visual description consumed by the procedural body kit. */
-  visual: VehicleVisual;
-  /** Optional default paint (first entry of `paints` is used otherwise). */
-  defaultPaint?: PaintId;
-  /** Default wheel style (first entry of `wheelStyles` is used otherwise). */
-  defaultWheelStyle?: WheelStyle;
-  paints: PaintId[];
+  tireWidth: number;
+  /** Visual wheel radius differs slightly from physics radius only by tyre profile. */
+  rimRadius: number;
+  gearRatios: number[];
+  reverseRatio: number;
+  finalDrive: number;
+  drivetrainEfficiency: number;
+  /** Front/rear torque split for AWD (fraction to front axle). */
+  awdFrontSplit: number;
+  brakeTorqueFront: number;
+  brakeTorqueRear: number;
+  handbrakeTorque: number;
+  maxSteerAngle: number;
+  steerRate: number;
+  /** Multiplier on surface grip. */
+  gripScale: number;
+  /** Suspension stiffness multipliers relative to a critically supported spring. */
+  suspensionFront: number;
+  suspensionRear: number;
+  dampingFront: number;
+  dampingRear: number;
+  arbFront: number;
+  arbRear: number;
+  /** Aerodynamic downforce coefficient (N per m/s^2 at speed). */
+  downforce: number;
+  /** Engine sound character. */
+  engine: {
+    cylinders: number;
+    idleRpm: number;
+    redlineRpm: number;
+    maxRpm: number;
+    /** [rpm, Nm] naturally-aspirated base curve. */
+    torqueCurve: [number, number][];
+    turbo: boolean;
+    boostGain: number;
+    spoolRpm: number;
+    boostLag: number;
+    tone: number;
+    exhaustPop: boolean;
+  };
+  paints: PaintColor[];
+  finishes: PaintFinish[];
   wheelStyles: WheelStyle[];
-  wheelColors: WheelColor[];
+  wheelColors: { id: string; name: string; hex: number; metalness: number; roughness: number }[];
+  stats: { power: number; grip: number; drift: number; stability: number };
+  /** Visual dimensions used by the procedural model builder. */
+  model: {
+    length: number;
+    width: number;
+    height: number;
+    /** Wheelbase in model coordinates (front axle at -wheelbase/2). */
+    wheelbase: number;
+  };
 }
 
-export interface VehicleVisual {
-  /** Body style archetype. */
-  form: 'hatch' | 'sedan' | 'coupe';
-  length: number;
-  width: number;
-  height: number;
-  wheelbase: number;
-  /** Ground clearance under the sills (m). */
-  clearance: number;
-  /** Body colour zone shapes are driven by the body shell; these tune the kit. */
-  spoiler: 'none' | 'lip' | 'wing' | 'roof';
-  hoodVents: boolean;
-  fogLights: boolean;
-  roofRails: boolean;
-  /** Number of doors (visual). */
-  doors: 2 | 4;
-  /** Front grille style. */
-  grille: 'mesh' | 'slats' | 'bar';
-  /** Extra body cladding for the rally look. */
-  cladding: boolean;
-  /** Extra spot lamps on the front bumper / bonnet. */
-  lampPod: boolean;
-}
-
-export const VEHICLE_ORDER = ['vargen-r7', 'nordkapp-s', 'fjelldal-240'] as const;
-
-export const VEHICLES: Record<string, VehicleSpec> = {
-  'vargen-r7': {
-    id: 'vargen-r7', name: 'Vargen R-7', tagline: 'Turbo AWD rally weapon', country: 'Sweden', year: 2019, layout: 'AWD', awdFrontShare: 0.42,
-    mass: 1320, comHeight: 0.43, wheelbase: 2.62, trackWidth: 1.6, frontWeight: 0.57,
-    engine: { peakTorque: 480, peakRpm: 4100, redline: 7200, idle: 950, limiter: 7450, finalDrive: 4.15, gears: [3.05, 1.95, 1.42, 1.1, 0.88, 0.72], turboRpm: 2400, turboBar: 1.35,
-      torqueCurve: [[800, 0.38], [1500, 0.55], [2400, 0.72], [3400, 0.94], [4100, 1.0], [5200, 0.95], [6200, 0.83], [7200, 0.68]] },
-    brakeTorque: 3100, brakeBias: 0.63, handbrakeTorque: 4200,
-    suspension: { spring: 36500, damper: 4400, antiRoll: 17500, travel: 0.2, restCompression: 0.1 },
-    steering: { maxAngle: 0.55, speedFalloff: 0.045, rate: 4.6 }, aero: { drag: 0.5, downforce: 0.52 },
-    wheelRadius: 0.335, wheelWidth: 0.235, tirePeakSlip: 0.115, rollingResistance: 0.014, abs: true, steerAssist: 0.18,
-    description: 'Turbocharged AWD hatch built for snow stages. Neutral on entry, drives out of corners with boost.',
-    visual: { form: 'hatch', length: 4.22, width: 1.74, height: 1.4, wheelbase: 2.62, clearance: 0.19, spoiler: 'wing', hoodVents: true, fogLights: true, roofRails: false, doors: 4, grille: 'mesh', cladding: true, lampPod: true },
-    defaultPaint: 'fjord', defaultWheelStyle: 'five', paints: ['fjord', 'glacier', 'ember', 'aurora', 'moss', 'graphite', 'ivory'], wheelStyles: ['five', 'mesh', 'aero'], wheelColors: ['silver', 'gunmetal', 'white', 'gold', 'black'],
+export const VEHICLES: VehicleSpec[] = [
+  {
+    id: 'vargen-r7',
+    brand: 'VARGEN',
+    name: 'R-7',
+    year: '2026',
+    tagline: 'Nordic Rally Works',
+    description:
+      'A purpose-built AWD rally saloon. Turbocharged five-cylinder, closely stacked six-speed and a chassis that bites into snow. The flagship of the NIVORUN garage.',
+    country: 'Kaldvik, Nordland',
+    drivetrain: 'AWD',
+    bodyStyle: 'rally_sedan',
+    mass: 1385,
+    frontWeightBias: 0.58,
+    wheelbase: 2.64,
+    trackWidth: 1.60,
+    wheelRadius: 0.34,
+    tireWidth: 0.245,
+    rimRadius: 0.225,
+    gearRatios: [3.36, 2.18, 1.6, 1.23, 0.98, 0.8],
+    reverseRatio: 3.2,
+    finalDrive: 4.11,
+    drivetrainEfficiency: 0.88,
+    awdFrontSplit: 0.42,
+    brakeTorqueFront: 2500,
+    brakeTorqueRear: 1650,
+    handbrakeTorque: 4200,
+    maxSteerAngle: 0.56,
+    steerRate: 3.5,
+    gripScale: 1.0,
+    suspensionFront: 1.02,
+    suspensionRear: 1.0,
+    dampingFront: 0.44,
+    dampingRear: 0.4,
+    arbFront: 8500,
+    arbRear: 6800,
+    downforce: 0.95,
+    engine: {
+      cylinders: 5, idleRpm: 950, redlineRpm: 7000, maxRpm: 7600,
+      torqueCurve: [
+        [800, 205], [1500, 270], [2500, 345], [3500, 378], [4500, 385],
+        [5500, 372], [6300, 338], [6900, 280], [7300, 180], [7600, 70],
+      ],
+      turbo: true, boostGain: 0.22, spoolRpm: 2600, boostLag: 2.6, tone: 1.0, exhaustPop: true,
+    },
+    paints: [
+      { id: 'fjord', name: 'Fjord Blue', hex: 0x1e4f8f },
+      { id: 'glacier', name: 'Glacier White', hex: 0xe6ecf0 },
+      { id: 'ember', name: 'Ember Orange', hex: 0xd6491b },
+      { id: 'pine', name: 'Black Pine', hex: 0x1f4438 },
+      { id: 'graphite', name: 'Storm Graphite', hex: 0x2b3037 },
+      { id: 'gold', name: 'Midnight Gold', hex: 0xa77a2c },
+    ],
+    finishes: ['metallic', 'gloss', 'matte'],
+    wheelStyles: [
+      { id: 'five', name: 'Five Spoke' },
+      { id: 'mesh', name: 'Rally Mesh' },
+      { id: 'aero', name: 'Turbofan Aero' },
+    ],
+    wheelColors: [
+      { id: 'satin', name: 'Satin Anthracite', hex: 0x4a4f57, metalness: 0.85, roughness: 0.36 },
+      { id: 'white', name: 'Rally White', hex: 0xe9ecef, metalness: 0.4, roughness: 0.32 },
+      { id: 'bronze', name: 'Nordic Bronze', hex: 0x9a6a2f, metalness: 0.9, roughness: 0.3 },
+      { id: 'silver', name: 'Machined Silver', hex: 0xb9bec5, metalness: 0.95, roughness: 0.22 },
+    ],
+    stats: { power: 0.93, grip: 0.9, drift: 0.84, stability: 0.9 },
+    model: { length: 4.56, width: 1.86, height: 1.42, wheelbase: 2.66 },
   },
-  'nordkapp-s': {
-    id: 'nordkapp-s', name: 'Nordkapp S', tagline: 'RWD sports coupe', country: 'Norway', year: 1996, layout: 'RWD',
-    mass: 1280, comHeight: 0.42, wheelbase: 2.76, trackWidth: 1.62, frontWeight: 0.5,
-    engine: { peakTorque: 385, peakRpm: 5600, redline: 7400, idle: 900, limiter: 7650, finalDrive: 3.9, gears: [3.15, 2.05, 1.45, 1.1, 0.86],
-      torqueCurve: [[900, 0.42], [1800, 0.62], [3000, 0.8], [4200, 0.94], [5600, 1.0], [6600, 0.9], [7400, 0.74]] },
-    brakeTorque: 3200, brakeBias: 0.66, handbrakeTorque: 4500,
-    suspension: { spring: 34000, damper: 3850, antiRoll: 15500, travel: 0.19, restCompression: 0.1 },
-    steering: { maxAngle: 0.55, speedFalloff: 0.042, rate: 4.4 }, aero: { drag: 0.47, downforce: 0.34 },
-    wheelRadius: 0.33, wheelWidth: 0.245, tirePeakSlip: 0.125, rollingResistance: 0.013, abs: true, steerAssist: 0.14,
-    description: 'Balanced rear-drive coupe. Progressive breakaway, easy to hold a slide with the throttle.',
-    visual: { form: 'coupe', length: 4.3, width: 1.74, height: 1.26, wheelbase: 2.76, clearance: 0.15, spoiler: 'lip', hoodVents: false, fogLights: false, roofRails: false, doors: 2, grille: 'slats', cladding: false, lampPod: false },
-    defaultWheelStyle: 'mesh', paints: ['ember', 'glacier', 'fjord', 'moss', 'graphite', 'ivory'], wheelStyles: ['mesh', 'five', 'aero'], wheelColors: ['silver', 'gunmetal', 'black', 'gold'],
+  {
+    id: 'fjelldal-240',
+    brand: 'FJELLDAL',
+    name: '240 RS',
+    year: '1984',
+    tagline: 'Scandinavian Six',
+    description:
+      'A rear-driven cult coupe with a naturally aspirated inline-six. Light, talkative and endlessly willing to rotate. Lift, steer, hold the throttle and let the rear axle write the line.',
+    country: 'Fjelldal, Nordland',
+    drivetrain: 'RWD',
+    bodyStyle: 'coupe',
+    mass: 1235,
+    frontWeightBias: 0.53,
+    wheelbase: 2.52,
+    trackWidth: 1.52,
+    wheelRadius: 0.33,
+    tireWidth: 0.235,
+    rimRadius: 0.215,
+    gearRatios: [3.32, 2.1, 1.48, 1.12, 0.88],
+    reverseRatio: 3.1,
+    finalDrive: 3.92,
+    drivetrainEfficiency: 0.89,
+    awdFrontSplit: 0,
+    brakeTorqueFront: 2200,
+    brakeTorqueRear: 1500,
+    handbrakeTorque: 3900,
+    maxSteerAngle: 0.62,
+    steerRate: 3.7,
+    gripScale: 0.97,
+    suspensionFront: 0.9,
+    suspensionRear: 0.86,
+    dampingFront: 0.38,
+    dampingRear: 0.36,
+    arbFront: 6800,
+    arbRear: 5200,
+    downforce: 0.3,
+    engine: {
+      cylinders: 6, idleRpm: 850, redlineRpm: 7200, maxRpm: 7800,
+      torqueCurve: [
+        [700, 165], [2000, 240], [3200, 300], [4200, 332], [5200, 340],
+        [6000, 324], [6800, 275], [7400, 190], [7800, 95],
+      ],
+      turbo: false, boostGain: 0, spoolRpm: 0, boostLag: 0, tone: 0.78, exhaustPop: true,
+    },
+    paints: [
+      { id: 'racing-red', name: 'Racing Red', hex: 0xb01f2a },
+      { id: 'cream', name: 'Fjord Cream', hex: 0xe4dcc8 },
+      { id: 'midnight', name: 'Midnight Blue', hex: 0x15233e },
+      { id: 'olive', name: 'Forest Olive', hex: 0x536343 },
+      { id: 'silver', name: 'Polar Silver', hex: 0xb6bcc2 },
+      { id: 'black', name: 'Onyx Black', hex: 0x17191c },
+    ],
+    finishes: ['gloss', 'metallic', 'matte'],
+    wheelStyles: [
+      { id: 'dish', name: 'Deep Dish' },
+      { id: 'steel', name: 'Classic Steel' },
+      { id: 'mesh', name: 'Rally Mesh' },
+    ],
+    wheelColors: [
+      { id: 'silver', name: 'Machined Silver', hex: 0xbfc4ca, metalness: 0.95, roughness: 0.24 },
+      { id: 'gunmetal', name: 'Gunmetal', hex: 0x3c4047, metalness: 0.85, roughness: 0.34 },
+      { id: 'gold', name: 'Rally Gold', hex: 0xb48a3c, metalness: 0.92, roughness: 0.28 },
+      { id: 'white', name: 'Rally White', hex: 0xe8ebee, metalness: 0.35, roughness: 0.35 },
+    ],
+    stats: { power: 0.78, grip: 0.78, drift: 0.95, stability: 0.74 },
+    model: { length: 4.34, width: 1.76, height: 1.33, wheelbase: 2.54 },
   },
-  'fjelldal-240': {
-    id: 'fjelldal-240', name: 'Fjelldal 240', tagline: 'Front-drive classic rally', country: 'Norway', year: 1984, layout: 'FWD',
-    mass: 1090, comHeight: 0.45, wheelbase: 2.4, trackWidth: 1.5, frontWeight: 0.61,
-    engine: { peakTorque: 228, peakRpm: 4700, redline: 6800, idle: 850, limiter: 7050, finalDrive: 4.3, gears: [3.25, 1.95, 1.38, 1.02, 0.8],
-      torqueCurve: [[800, 0.48], [1600, 0.68], [2800, 0.85], [3800, 0.96], [4700, 1.0], [5800, 0.88], [6800, 0.7]] },
-    brakeTorque: 2500, brakeBias: 0.6, handbrakeTorque: 3600,
-    suspension: { spring: 29000, damper: 3200, antiRoll: 12500, travel: 0.21, restCompression: 0.1 },
-    steering: { maxAngle: 0.58, speedFalloff: 0.046, rate: 4.9 }, aero: { drag: 0.56, downforce: 0.2 },
-    wheelRadius: 0.31, wheelWidth: 0.195, tirePeakSlip: 0.135, rollingResistance: 0.015, abs: false, steerAssist: 0.2,
-    description: 'Light, rev-happy front-drive saloon. Lifts a rear wheel under hard trail braking.',
-    visual: { form: 'sedan', length: 4.26, width: 1.64, height: 1.36, wheelbase: 2.4, clearance: 0.2, spoiler: 'lip', hoodVents: false, fogLights: true, roofRails: true, doors: 4, grille: 'bar', cladding: true, lampPod: false },
-    defaultWheelStyle: 'steel', paints: ['cream', 'taxi', 'sunburst', 'pine', 'fjord', 'graphite'], wheelStyles: ['steel', 'dish', 'five'], wheelColors: ['silver', 'gunmetal', 'white', 'black'],
+  {
+    id: 'nordkapp-s',
+    brand: 'NORDKAPP',
+    name: 'S',
+    year: '2025',
+    tagline: 'Front-Driven Fury',
+    description:
+      'A compact turbocharged hot hatch with a mechanical front differential. Scrubs wide, pulls hard out of hairpins and rewards a patient right foot on packed snow.',
+    country: 'Nordkapp, Finnmark',
+    drivetrain: 'FWD',
+    bodyStyle: 'hatch',
+    mass: 1310,
+    frontWeightBias: 0.62,
+    wheelbase: 2.56,
+    trackWidth: 1.58,
+    wheelRadius: 0.335,
+    tireWidth: 0.24,
+    rimRadius: 0.225,
+    gearRatios: [3.4, 2.24, 1.6, 1.22, 0.98, 0.8],
+    reverseRatio: 3.3,
+    finalDrive: 3.95,
+    drivetrainEfficiency: 0.88,
+    awdFrontSplit: 1,
+    brakeTorqueFront: 2550,
+    brakeTorqueRear: 1400,
+    handbrakeTorque: 4100,
+    maxSteerAngle: 0.58,
+    steerRate: 3.6,
+    gripScale: 1.0,
+    suspensionFront: 1.1,
+    suspensionRear: 0.96,
+    dampingFront: 0.46,
+    dampingRear: 0.42,
+    arbFront: 7200,
+    arbRear: 9000,
+    downforce: 0.55,
+    engine: {
+      cylinders: 4, idleRpm: 900, redlineRpm: 6800, maxRpm: 7200,
+      torqueCurve: [
+        [800, 140], [1800, 225], [2800, 320], [3600, 348], [4500, 342],
+        [5500, 320], [6300, 280], [6800, 220], [7200, 115],
+      ],
+      turbo: true, boostGain: 0.22, spoolRpm: 2300, boostLag: 2.2, tone: 1.18, exhaustPop: true,
+    },
+    paints: [
+      { id: 'polar', name: 'Polar White', hex: 0xedf0f2 },
+      { id: 'signal', name: 'Signal Yellow', hex: 0xe3ad1c },
+      { id: 'cobalt', name: 'Cobalt Blue', hex: 0x1b4b9c },
+      { id: 'crystal', name: 'Crystal Red', hex: 0x9f1d2b },
+      { id: 'moss', name: 'Moss Green', hex: 0x46573e },
+      { id: 'storm', name: 'Storm Grey', hex: 0x555d66 },
+    ],
+    finishes: ['gloss', 'metallic', 'matte'],
+    wheelStyles: [
+      { id: 'mesh', name: 'Rally Mesh' },
+      { id: 'five', name: 'Five Spoke' },
+      { id: 'aero', name: 'Turbofan Aero' },
+    ],
+    wheelColors: [
+      { id: 'black', name: 'Gloss Black', hex: 0x17191c, metalness: 0.7, roughness: 0.25 },
+      { id: 'silver', name: 'Machined Silver', hex: 0xc0c5cb, metalness: 0.95, roughness: 0.22 },
+      { id: 'white', name: 'Rally White', hex: 0xe9ecef, metalness: 0.4, roughness: 0.32 },
+      { id: 'bronze', name: 'Nordic Bronze', hex: 0x9a6a2f, metalness: 0.9, roughness: 0.3 },
+    ],
+    stats: { power: 0.87, grip: 0.86, drift: 0.72, stability: 0.82 },
+    model: { length: 4.06, width: 1.8, height: 1.45, wheelbase: 2.58 },
   },
+];
+
+export const getVehicle = (id: string): VehicleSpec => VEHICLES.find((v) => v.id === id) ?? VEHICLES[0];
+
+/** Peak crank power in hp, accounting for turbo boost. */
+export const vehiclePowerHp = (s: VehicleSpec): number => {
+  let best = 0;
+  for (const [rpm, torque] of s.engine.torqueCurve) {
+    const t = torque * (1 + (s.engine.turbo ? s.engine.boostGain : 0));
+    const hp = (t * rpm) / 7127; // Nm * rpm / 9549 = kW; kW * 1.341 = hp
+    if (hp > best) best = hp;
+  }
+  return Math.round(best);
 };
 
-/** Shared paint palette (original colour names). */
-export const PAINTS: Record<PaintId, PaintDef> = {
-  fjord: { id: 'fjord', name: 'Fjord Blue', hex: '#1b44a8', flake: '#4c7ce0' },
-  glacier: { id: 'glacier', name: 'Glacier White', hex: '#e8edf2', flake: '#ffffff' },
-  ember: { id: 'ember', name: 'Ember Red', hex: '#a8141c', flake: '#e04a3a' },
-  aurora: { id: 'aurora', name: 'Aurora Green', hex: '#14805a', flake: '#56d9a6' },
-  moss: { id: 'moss', name: 'Moss Olive', hex: '#4d5c28', flake: '#9ab05a' },
-  graphite: { id: 'graphite', name: 'Graphite', hex: '#23272e', flake: '#5d6470' },
-  ivory: { id: 'ivory', name: 'Ivory', hex: '#ddd6c4', flake: '#fff6e2' },
-  taxi: { id: 'taxi', name: 'Taxi Amber', hex: '#d7861a', flake: '#ffc15c' },
-  sunburst: { id: 'sunburst', name: 'Sunburst Yellow', hex: '#d8a11c', flake: '#ffe272' },
-  pine: { id: 'pine', name: 'Pine Green', hex: '#1d4b32', flake: '#4f9d72' },
-  cream: { id: 'cream', name: 'Cream', hex: '#e4dcc8', flake: '#fff8e6' },
-  midnight: { id: 'midnight', name: 'Midnight', hex: '#10141c', flake: '#38445c' },
-  copper: { id: 'copper', name: 'Copper', hex: '#9a4a22', flake: '#e08a55' },
-  silver: { id: 'silver', name: 'Silver', hex: '#b5bcc3', flake: '#f0f4f8' },
-};
-
-/** Paint finish presets (clearcoat strength and roughness). */
-export const FINISHES: Record<PaintFinish, { roughness: number; clearcoat: number; clearcoatRoughness: number; metalness?: number }> = {
-  gloss: { roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.05 },
-  metallic: { roughness: 0.3, clearcoat: 0.9, clearcoatRoughness: 0.14, metalness: 0.62 },
-  satin: { roughness: 0.48, clearcoat: 0.45, clearcoatRoughness: 0.3 },
-  matte: { roughness: 0.78, clearcoat: 0.06, clearcoatRoughness: 0.6 },
-};
-
-export const WHEEL_STYLES: Record<WheelStyle, WheelStyleDef> = {
-  five: { id: 'five', name: '5-Spoke', description: 'Five chunky motorsport spokes with a deep lip.' },
-  mesh: { id: 'mesh', name: 'Mesh', description: 'Dense multi-spoke mesh wheel.' },
-  aero: { id: 'aero', name: 'Aero', description: 'Smooth turbine-style aero disc wheel.' },
-  dish: { id: 'dish', name: 'Dish', description: 'Classic deep-dish steel wheel.' },
-  steel: { id: 'steel', name: 'Steel', description: 'Pressed steel wheel with a centre cap.' },
-};
-
-export const WHEEL_COLORS: Record<WheelColor, WheelColorDef> = {
-  silver: { id: 'silver', name: 'Silver', hex: 0xc2c8cf, roughness: 0.24 },
-  gunmetal: { id: 'gunmetal', name: 'Gunmetal', hex: 0x4a4f57, roughness: 0.3 },
-  white: { id: 'white', name: 'White', hex: 0xeceff2, roughness: 0.3 },
-  gold: { id: 'gold', name: 'Gold', hex: 0xb58a3c, roughness: 0.26 },
-  black: { id: 'black', name: 'Black', hex: 0x14161a, roughness: 0.36 },
+export const vehiclePeakTorque = (s: VehicleSpec): number => {
+  const peak = Math.max(...s.engine.torqueCurve.map((p) => p[1]));
+  return Math.round(peak * (1 + (s.engine.turbo ? s.engine.boostGain : 0)));
 };
