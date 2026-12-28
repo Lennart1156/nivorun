@@ -32,6 +32,8 @@ export class CameraRig {
   private freeYaw = 0.6;
   private freePitch = 0.32;
   private freeDist = 9.5;
+  /** Orbit-camera look-at height above the car origin (adjustable for close-ups). */
+  freeHeight = 0.25;
   private lastMode: CameraMode = 'chase';
   private shakeVec = new THREE.Vector3();
 
@@ -143,7 +145,7 @@ export class CameraRig {
       fovBase = 46;
       // Orbit around the car. The car keeps driving; the camera stays on it.
       this.freePitch = clamp(this.freePitch, 0.04, 1.35);
-      _target.set(carPos.x, carPos.y + 0.25, carPos.z);
+      _target.set(carPos.x, carPos.y + this.freeHeight, carPos.z);
       const cp = Math.cos(this.freePitch);
       _p.set(
         _target.x + Math.sin(this.freeYaw) * cp * this.freeDist,
@@ -151,7 +153,7 @@ export class CameraRig {
         _target.z + Math.cos(this.freeYaw) * cp * this.freeDist,
       );
       if (groundAt) {
-        const g = groundAt(_p.x, _p.z) + 0.5;
+        const g = groundAt(_p.x, _p.z) + 0.32;
         if (_p.y < g) _p.y = g;
       }
       cam.position.copy(_p);
@@ -161,12 +163,22 @@ export class CameraRig {
     } else {
       // Chase camera
       if (!this.initialized) this.yaw = carYaw;
-      // Blend yaw toward the car's heading, with a touch of travel direction to show slides.
-      const targetYaw = carYaw;
+      // Follow the car's heading, blending toward the travel direction during a slide so the
+      // drift stays in frame instead of snapping sideways with the nose.
+      let targetYaw = carYaw;
+      const hs = Math.hypot(vehicle.velocity.x, vehicle.velocity.z);
+      if (hs > 3 && Math.abs(vehicle.forwardSpeed) > 1) {
+        const velYaw = Math.atan2(-vehicle.velocity.x, -vehicle.velocity.z);
+        let dv = velYaw - carYaw;
+        while (dv > Math.PI) dv -= Math.PI * 2;
+        while (dv < -Math.PI) dv += Math.PI * 2;
+        const w = clamp(Math.abs(vehicle.driftAngle) * 0.9, 0, 0.52) * clamp(hs / 12, 0, 1);
+        targetYaw = carYaw + dv * w;
+      }
       let d = targetYaw - this.yaw;
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
-      this.yaw += d * (1 - Math.exp(-dt * 4.6));
+      this.yaw += d * (1 - Math.exp(-dt * 5.0));
       const speedPull = clamp(speedNorm, 0, 1);
       const dist = (6.7 + speedPull * 1.45) * distMul;
       const height = (1.78 + speedPull * 0.22) * heightMul + 0.28;
@@ -184,8 +196,8 @@ export class CameraRig {
         this.look.copy(_target);
         this.initialized = true;
       } else {
-        const kp = 1 - Math.exp(-dt * 7.5);
-        const kl = 1 - Math.exp(-dt * 9);
+        const kp = 1 - Math.exp(-dt * 8.5);
+        const kl = 1 - Math.exp(-dt * 10);
         this.pos.lerp(_p, kp);
         this.look.lerp(_target, kl);
       }
@@ -196,7 +208,7 @@ export class CameraRig {
 
     // Camera shake: speed rumble, slide, impacts.
     this.shakeImpulse = Math.max(0, this.shakeImpulse - dt * 2.2);
-    const shakeAmt = shakeMul * (this.shakeImpulse * 0.35 + slip * 0.03 * Math.min(1, speedNorm * 2) + (vehicle.surface === 'gravel' ? 0.02 * speedNorm * (vehicle.onRoad ? 1 : 0) : 0));
+    const shakeAmt = shakeMul * (this.shakeImpulse * 0.26 + slip * 0.016 * Math.min(1, speedNorm * 2) + (vehicle.surface === 'gravel' ? 0.014 * speedNorm * (vehicle.onRoad ? 1 : 0) : 0));
     if (this.mode !== 'free' && shakeAmt > 0.0005) {
       const t = this.time * 37;
       this.shakeVec.set(Math.sin(t * 1.13) + Math.sin(t * 2.7) * 0.5, Math.sin(t * 1.71 + 1.3) + Math.sin(t * 3.1) * 0.4, 0);
@@ -222,6 +234,7 @@ export class CameraRig {
     this.freeYaw = 0.6;
     this.freePitch = 0.32;
     this.freeDist = 9.5;
+    this.freeHeight = 0.25;
   }
 
   /** World-space camera transform for saving or testing. */
