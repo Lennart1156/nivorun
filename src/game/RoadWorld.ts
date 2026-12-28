@@ -77,6 +77,7 @@ export class RoadWorld implements GroundProvider {
   private riverY = 0;
   private disposed = false;
   private readonly tempPos = new THREE.Vector3();
+  private readonly tintColor = new THREE.Color();
   private readonly tempQuat = new THREE.Quaternion();
   private readonly tempScale = new THREE.Vector3();
   private readonly tempMat = new THREE.Matrix4();
@@ -98,9 +99,9 @@ export class RoadWorld implements GroundProvider {
     this.treeFarGeo = buildPineGeometry('far');
     this.rockGeo = buildRockGeometry(7);
     this.poleGeo = buildSnowPoleGeometry();
-    this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.88, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
-    this.farTreeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true, envMapIntensity: 0.25 });
-    this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
+    this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, envMapIntensity: 0.32, side: THREE.DoubleSide });
+    this.farTreeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.22, side: THREE.DoubleSide });
+    this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
     this.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.5 });
     this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });
     this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
@@ -492,6 +493,7 @@ export class RoadWorld implements GroundProvider {
     const rng = new Rng(this.seed + index * 7919 + 101);
     const nearMats: THREE.Matrix4[] = [];
     const farMats: THREE.Matrix4[] = [];
+    const treeTints: [number, number, number][] = [];
     const target = 118;
     const frame = this.frameTmp2;
     const ravine = (s: number) => (this.features ? (s > this.features.bridgeStart - 22 && s < this.features.bridgeEnd + 22) : false);
@@ -525,10 +527,14 @@ export class RoadWorld implements GroundProvider {
       const m = new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale);
       nearMats.push(m);
       farMats.push(m.clone());
+      // Subtle per-tree tint/height variation so the forest does not look cloned.
+      treeTints.push([0.82 + rng.next() * 0.3, 0.86 + rng.next() * 0.24, 0.86 + rng.next() * 0.24]);
     }
     if (nearMats.length === 0) return;
     const near = new THREE.InstancedMesh(this.treeNearGeo, this.treeMat, nearMats.length);
     nearMats.forEach((m, i) => near.setMatrixAt(i, m));
+    treeTints.forEach((c, i) => near.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
+    if (near.instanceColor) near.instanceColor.needsUpdate = true;
     near.instanceMatrix.needsUpdate = true;
     near.castShadow = true;
     near.receiveShadow = true;
