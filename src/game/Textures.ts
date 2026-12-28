@@ -204,9 +204,9 @@ export class WorldMaterials {
       albedo: (u, v) => {
         const n = tileFbm(u, v, 6, 4, 11);
         const fine = tileValue(u, v, 96, 23);
-        const sparkle = fine > 0.965 ? 14 : 0;
-        const base = 214 + (n - 0.5) * 30 + sparkle;
-        return [base + 4, base + 10, base + 24];
+        const sparkle = fine > 0.955 ? 20 : 0;
+        const base = 198 + (n - 0.5) * 38 + sparkle;
+        return [base + 2, base + 10, base + 28];
       },
       height: (u, v) => tileFbm(u, v, 9, 4, 31) * 0.7 + tileValue(u, v, 48, 7) * 0.3,
       roughness: (u, v) => 0.78 + tileFbm(u, v, 14, 3, 41) * 0.14,
@@ -366,11 +366,11 @@ export class WorldMaterials {
     this.roadMats = {
       dry_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, roughness: 0.95, envMapIntensity: 0.8 }),
       wet_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8c97a3), roughness: 0.42, envMapIntensity: 1.25 }),
-      packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xc7d5e3), roughness: 1.0, envMapIntensity: 0.8 }),
-      loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.8, 0.8), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xd2dde8), roughness: 1.0, envMapIntensity: 0.7 }),
+      packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.85, 0.85), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8fa3b8), roughness: 1.0, envMapIntensity: 0.85 }),
+      loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xafc0d2), roughness: 1.0, envMapIntensity: 0.7 }),
       gravel: mkRoad(this.gravel, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, roughness: 1.0, envMapIntensity: 0.65 }),
       ice: mkRoad(this.iceCracked, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xa8c9e4), roughness: 0.5, envMapIntensity: 1.35 }),
-      deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xc2d0de), roughness: 1.0, envMapIntensity: 0.65 }),
+      deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x9fb2c6), roughness: 1.0, envMapIntensity: 0.65 }),
     };
 
     // Terrain snow: vertex colours carry rock / dirt variation, the texture adds grain and normals.
@@ -385,8 +385,8 @@ export class WorldMaterials {
       vertexColors: true,
       roughness: 1.0,
       metalness: 0.0,
-      normalScale: new THREE.Vector2(0.65, 0.65),
-      envMapIntensity: 0.55,
+      normalScale: new THREE.Vector2(0.95, 0.95),
+      envMapIntensity: 0.42,
     });
   }
 
