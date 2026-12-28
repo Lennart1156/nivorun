@@ -23,6 +23,7 @@ import { Effects } from '../game/Effects';
 import { CameraRig, CAMERA_LABELS, type CameraMode } from '../cameras/CameraRig';
 import { GameSession, MODE_INFO, type GameMode, type RunResult, type SessionState } from '../game/GameSession';
 import { UI, type DiagData, type HudData } from '../ui/UI';
+
 import { GRADE_SHADER } from './GradeShader';
 import { buildDebugState, buildDiagData, buildHudData } from './Telemetry';
 import { applyRunResult, dispatchSessionEvent } from './EngineEvents';
@@ -147,7 +148,7 @@ export class Engine {
     const composer = new EffectComposer(this.renderer);
     composer.setPixelRatio(1);
     this.renderPass = new RenderPass(this.scene, this.rig.camera);
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.screenW, this.screenH), 0.3, 0.45, 1.75);
+    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(this.screenW, this.screenH), 0.26, 0.32, 2.3);
     this.outputPass = new OutputPass();
     this.gradePass = new ShaderPass(GRADE_SHADER);
     this.smaaPass = new SMAAPass();
@@ -261,10 +262,10 @@ export class Engine {
     this.sky.setShadowSize(g.shadowSize);
     this.sky.setShadowsEnabled(g.shadows);
     this.bloomPass.enabled = g.bloom;
-    const baseBloom = this.weather.bloom || 0.26;
-    this.bloomPass.strength = baseBloom * 1.25 * (0.55 + 0.45 * g.effects);
-    this.bloomPass.radius = 0.45;
-    this.bloomPass.threshold = 1.75;
+    const baseBloom = this.weather.bloom || 0.24;
+    this.bloomPass.strength = baseBloom * 0.85 * (0.55 + 0.45 * g.effects);
+    this.bloomPass.radius = 0.32;
+    this.bloomPass.threshold = 2.35;
     this.gradePass.enabled = g.colorGrading || g.motionBlur;
     this.gradePass.uniforms.uSaturation.value = 1.08;
     if (this.smaaPass) this.smaaPass.enabled = g.antialias;
@@ -796,7 +797,7 @@ export class Engine {
   debugState(): Record<string, unknown> {
     return buildDebugState({
       state: this.state, screen: this.menuScreen, mode: this.mode, weatherId: this.weather.id, autoScale: this.autoScale,
-      cameraMode: this.rig.mode, fps: this.fpsAvg, screenW: this.screenW, screenH: this.screenH, pixelRatioEff: this.pixelRatioEff,
+      cameraMode: this.rig.mode, screenW: this.screenW, screenH: this.screenH, pixelRatioEff: this.pixelRatioEff,
     }, this.session);
   }
 }
