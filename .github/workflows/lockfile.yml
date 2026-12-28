@@ -25,6 +25,9 @@ jobs:
 
       - name: Generate package-lock.json
         run: |
+          # npm 10.9 (bundled with Node 22) crashes with "Cannot read properties of null (reading 'edgesOut')"
+          # when resolving a fresh tree without a lockfile. npm 11 resolves it; npm 10 can still run `npm ci`.
+          npm install -g npm@11.19.1
           npm --version
           node --version
           npm install --package-lock-only --no-audit --no-fund
