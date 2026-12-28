@@ -1,0 +1,406 @@
+import * as THREE from 'three';
+import type { SurfaceId } from '../config/physics';
+
+/** Fast integer lattice hash in [0, 1). */
+const hash = (x: number, y: number, seed: number): number => {
+  let h = Math.imul(x | 0, 374761393) ^ Math.imul(y | 0, 668265263) ^ Math.imul(seed | 0, 1442695041);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+};
+
+/** Tileable value noise on a lattice of `period` cells. */
+const tileValue = (u: number, v: number, period: number, seed: number): number => {
+  const x = u * period;
+  const y = v * period;
+  const xi = Math.floor(x);
+  const yi = Math.floor(y);
+  const xf = x - xi;
+  const yf = y - yi;
+  const sx = xf * xf * (3 - 2 * xf);
+  const sy = yf * yf * (3 - 2 * yf);
+  const m = (n: number) => ((n % period) + period) % period;
+  const a = hash(m(xi), m(yi), seed);
+  const b = hash(m(xi + 1), m(yi), seed);
+  const c = hash(m(xi), m(yi + 1), seed);
+  const d = hash(m(xi + 1), m(yi + 1), seed);
+  const top = a + (b - a) * sx;
+  const bot = c + (d - c) * sx;
+  return top + (bot - top) * sy;
+};
+
+/** Tileable fractal noise in [0, 1]. */
+const tileFbm = (u: number, v: number, basePeriod: number, octaves: number, seed: number): number => {
+  let amp = 0.5;
+  let sum = 0;
+  let norm = 0;
+  let p = basePeriod;
+  for (let o = 0; o < octaves; o++) {
+    sum += amp * tileValue(u, v, p, seed + o * 79);
+    norm += amp;
+    amp *= 0.5;
+    p *= 2;
+  }
+  return sum / norm;
+};
+
+interface TexOpts {
+  size: number;
+  albedo: (u: number, v: number, px: number, py: number) => [number, number, number];
+  /** Height function for the normal map, in [0, 1]. */
+  height: (u: number, v: number) => number;
+  roughness?: (u: number, v: number) => number;
+  normalStrength?: number;
+  repeatX?: number;
+  repeatY?: number;
+  anisotropy: number;
+  transparent?: boolean;
+}
+
+const makeTexture = (canvas: HTMLCanvasElement, srgb: boolean, repeatX: number, repeatY: number, anisotropy: number): THREE.CanvasTexture => {
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  tex.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+  tex.anisotropy = anisotropy;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.generateMipmaps = true;
+  tex.needsUpdate = true;
+  return tex;
+};
+
+export interface ProceduralSet {
+  map: THREE.CanvasTexture;
+  normalMap: THREE.CanvasTexture;
+  roughnessMap?: THREE.CanvasTexture;
+  dispose: () => void;
+}
+
+/** Builds a tileable albedo + normal + roughness texture set on the CPU. */
+export const proceduralSet = (o: TexOpts): ProceduralSet => {
+  const n = o.size;
+  const albedoCanvas = document.createElement('canvas');
+  const normalCanvas = document.createElement('canvas');
+  const roughCanvas = document.createElement('canvas');
+  albedoCanvas.width = albedoCanvas.height = n;
+  normalCanvas.width = normalCanvas.height = n;
+  roughCanvas.width = roughCanvas.height = n;
+  const actx = albedoCanvas.getContext('2d')!;
+  const nctx = normalCanvas.getContext('2d')!;
+  const rctx = roughCanvas.getContext('2d')!;
+  const aimg = actx.createImageData(n, n);
+  const nimg = nctx.createImageData(n, n);
+  const rimg = rctx.createImageData(n, n);
+  const strength = o.normalStrength ?? 2.0;
+  const eps = 1 / n;
+  for (let y = 0; y < n; y++) {
+    const v = y / n;
+    for (let x = 0; x < n; x++) {
+      const u = x / n;
+      const i = (y * n + x) * 4;
+      const [r, g, b] = o.albedo(u, v, x, y);
+      aimg.data[i] = r; aimg.data[i + 1] = g; aimg.data[i + 2] = b; aimg.data[i + 3] = 255;
+      // normal from height derivatives
+      const hL = o.height((u - eps + 1) % 1, v);
+      const hR = o.height((u + eps) % 1, v);
+      const hD = o.height(u, (v - eps + 1) % 1);
+      const hU = o.height(u, (v + eps) % 1);
+      const dx = (hR - hL) * strength * n * 0.05;
+      const dy = (hU - hD) * strength * n * 0.05;
+      let nx = -dx, ny = -dy, nz = 1;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      nx /= len; ny /= len; nz /= len;
+      nimg.data[i] = Math.round((nx * 0.5 + 0.5) * 255);
+      nimg.data[i + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+      nimg.data[i + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+      nimg.data[i + 3] = 255;
+      const ro = o.roughness ? Math.max(0, Math.min(1, o.roughness(u, v))) : 0.85;
+      const rb = Math.round(ro * 255);
+      rimg.data[i] = rb; rimg.data[i + 1] = rb; rimg.data[i + 2] = rb; rimg.data[i + 3] = 255;
+    }
+  }
+  actx.putImageData(aimg, 0, 0);
+  nctx.putImageData(nimg, 0, 0);
+  rctx.putImageData(rimg, 0, 0);
+  const map = makeTexture(albedoCanvas, true, o.repeatX ?? 1, o.repeatY ?? 1, o.anisotropy);
+  const normalMap = makeTexture(normalCanvas, false, o.repeatX ?? 1, o.repeatY ?? 1, o.anisotropy);
+  const roughnessMap = makeTexture(roughCanvas, false, o.repeatX ?? 1, o.repeatY ?? 1, o.anisotropy);
+  return {
+    map, normalMap, roughnessMap,
+    dispose: () => { map.dispose(); normalMap.dispose(); roughnessMap.dispose(); },
+  };
+};
+
+/** Draws crack lines into an existing canvas to add frozen-lake detail. */
+const addIceCracks = (canvas: HTMLCanvasElement, seed: number, scale = 1): void => {
+  const ctx = canvas.getContext('2d')!;
+  const n = canvas.width;
+  let s = seed >>> 0;
+  const rnd = (): number => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  ctx.lineCap = 'round';
+  for (let c = 0; c < 26; c++) {
+    let x = rnd() * n;
+    let y = rnd() * n;
+    let ang = rnd() * Math.PI * 2;
+    ctx.strokeStyle = `rgba(245, 252, 255, ${0.16 + rnd() * 0.24})`;
+    ctx.lineWidth = (0.6 + rnd() * 1.3) * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    const segs = 4 + Math.floor(rnd() * 9);
+    for (let k = 0; k < segs; k++) {
+      ang += (rnd() - 0.5) * 1.15;
+      const len = (8 + rnd() * 26) * scale;
+      x += Math.cos(ang) * len;
+      y += Math.sin(ang) * len;
+      ctx.lineTo(x, y);
+      if (rnd() < 0.22) {
+        // small branch
+        const bx = x + Math.cos(ang + 0.9) * len * 0.5;
+        const by = y + Math.sin(ang + 0.9) * len * 0.5;
+        ctx.moveTo(x, y);
+        ctx.lineTo(bx, by);
+        ctx.moveTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+};
+
+export const ROAD_REPEAT_V = 1 / 7; // one texture tile every 7 m along the road
+
+export class WorldMaterials {
+  readonly quality: 'low' | 'medium' | 'high';
+  readonly anisotropy: number;
+  private readonly owned: ProceduralSet[] = [];
+  private readonly textures: THREE.Texture[] = [];
+
+  readonly snow: ProceduralSet;
+  readonly asphalt: ProceduralSet;
+  readonly packedSnow: ProceduralSet;
+  readonly looseSnow: ProceduralSet;
+  readonly gravel: ProceduralSet;
+  readonly ice: ProceduralSet;
+  readonly iceCracked: ProceduralSet;
+  readonly wood: ProceduralSet;
+  readonly stone: ProceduralSet;
+
+  readonly roadMats: Record<SurfaceId, THREE.MeshStandardMaterial>;
+  readonly snowRunoffMat: THREE.MeshStandardMaterial;
+
+  constructor(anisotropy: number, quality: 'low' | 'medium' | 'high') {
+    this.anisotropy = Math.min(8, Math.max(1, anisotropy));
+    this.quality = quality;
+    const size = quality === 'low' ? 128 : quality === 'medium' ? 256 : 512;
+    const an = this.anisotropy;
+    const track = (set: ProceduralSet) => { this.owned.push(set); return set; };
+
+    this.snow = track(proceduralSet({
+      size, anisotropy: an, repeatX: 1, repeatY: 1, normalStrength: 1.6,
+      albedo: (u, v) => {
+        const n = tileFbm(u, v, 6, 4, 11);
+        const fine = tileValue(u, v, 96, 23);
+        const sparkle = fine > 0.965 ? 14 : 0;
+        const base = 214 + (n - 0.5) * 30 + sparkle;
+        return [base + 4, base + 10, base + 24];
+      },
+      height: (u, v) => tileFbm(u, v, 9, 4, 31) * 0.7 + tileValue(u, v, 48, 7) * 0.3,
+      roughness: (u, v) => 0.78 + tileFbm(u, v, 14, 3, 41) * 0.14,
+    }));
+
+    this.asphalt = track(proceduralSet({
+      size, anisotropy: an, normalStrength: 1.9,
+      albedo: (u, v) => {
+        const big = tileFbm(u, v, 4, 3, 51);
+        const fine = hash(Math.floor(u * size), Math.floor(v * size), 9);
+        const g = 50 + (big - 0.5) * 16 + (fine - 0.5) * 26;
+        return [g + 2, g + 2, g + 5];
+      },
+      height: (u, v) => hash(Math.floor(u * 256), Math.floor(v * 256), 17) * 0.6 + tileFbm(u, v, 26, 3, 71) * 0.4,
+      roughness: (u, v) => 0.78 + tileFbm(u, v, 20, 3, 81) * 0.14,
+    }));
+
+    this.packedSnow = track(proceduralSet({
+      size, anisotropy: an, normalStrength: 1.25,
+      albedo: (u, v) => {
+        const n = tileFbm(u, v, 5, 4, 101);
+        const streak = tileValue(u, v, 60, 0);
+        // Two wheel ruts polished into the packed snow, with a wavy periodic centre.
+        const wave = 0.022 * Math.sin(v * Math.PI * 4 + 0.7) + 0.01 * Math.sin(v * Math.PI * 10 + 1.3);
+        const l1 = Math.exp(-Math.pow((u - 0.405 - wave) / 0.052, 2));
+        const l2 = Math.exp(-Math.pow((u - 0.595 + wave) / 0.052, 2));
+        const lane = Math.min(1, l1 + l2);
+        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.6 ? 0.4 : 0;
+        let r = 226 + (n - 0.5) * 26;
+        let g = 236 + (n - 0.5) * 24;
+        let b = 248 + (n - 0.5) * 18;
+        const d = Math.min(1, lane * (0.35 + streak * 0.3) + icePatch * 0.25);
+        r = r + (150 - r) * d;
+        g = g + (176 - g) * d;
+        b = b + (204 - b) * d;
+        return [r, g, b];
+      },
+      height: (u, v) => {
+        const wave = 0.022 * Math.sin(v * Math.PI * 4 + 0.7);
+        const lane = Math.exp(-Math.pow((u - 0.405 - wave) / 0.06, 2)) + Math.exp(-Math.pow((u - 0.595 + wave) / 0.06, 2));
+        return tileFbm(u, v, 12, 4, 141) * 0.55 + tileValue(u, v, 44, 151) * 0.25 - Math.min(1, lane) * 0.25;
+      },
+      roughness: (u, v) => {
+        const wave = 0.022 * Math.sin(v * Math.PI * 4 + 0.7);
+        const lane = Math.exp(-Math.pow((u - 0.405 - wave) / 0.055, 2)) + Math.exp(-Math.pow((u - 0.595 + wave) / 0.055, 2));
+        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.6 ? 0.35 : 0;
+        return 0.82 - Math.min(1, lane) * 0.26 - icePatch;
+      },
+    }));
+
+    this.looseSnow = track(proceduralSet({
+      size, anisotropy: an, normalStrength: 2.1,
+      albedo: (u, v) => {
+        const n = tileFbm(u, v, 14, 4, 161);
+        const clump = tileValue(u, v, 42, 171);
+        const wave = 0.02 * Math.sin(v * Math.PI * 6 + 0.4);
+        const lane = Math.exp(-Math.pow((u - 0.40 - wave) / 0.07, 2)) + Math.exp(-Math.pow((u - 0.60 + wave) / 0.07, 2));
+        let r = 222 + (n - 0.5) * 34 + (clump - 0.5) * 10;
+        let g = 232 + (n - 0.5) * 28;
+        let b = 246 + (n - 0.5) * 20;
+        const d = Math.min(1, lane * (0.4 + n * 0.35));
+        r += (140 - r) * d; g += (165 - g) * d; b += (195 - b) * d;
+        return [r, g, b];
+      },
+      height: (u, v) => tileFbm(u, v, 18, 4, 181) * 0.65 + tileValue(u, v, 64, 191) * 0.35,
+      roughness: (u, v) => 0.85 + tileFbm(u, v, 20, 2, 201) * 0.1,
+    }));
+
+    this.gravel = track(proceduralSet({
+      size, anisotropy: an, normalStrength: 2.4,
+      albedo: (u, v) => {
+        const big = tileFbm(u, v, 5, 3, 211);
+        const peb = hash(Math.floor(u * 120), Math.floor(v * 120), 221);
+        const peb2 = tileValue(u, v, 38, 231);
+        const g = 88 + (big - 0.5) * 34 + (peb - 0.5) * 52 + (peb2 - 0.5) * 28;
+        return [g + 10, g + 2, g - 8];
+      },
+      height: (u, v) => tileFbm(u, v, 36, 3, 241) * 0.4 + hash(Math.floor(u * 150), Math.floor(v * 150), 251) * 0.6,
+      roughness: (u, v) => 0.86 + tileFbm(u, v, 24, 2, 261) * 0.1,
+    }));
+
+    const iceAlbedo = (u: number, v: number): [number, number, number] => {
+      const n = tileFbm(u, v, 4, 4, 271);
+      const fine = tileValue(u, v, 50, 281);
+      const streak = tileFbm(u, v * 1.0, 3, 2, 291);
+      const t = 0.5 + (n - 0.5) * 0.8 + (fine - 0.5) * 0.1 + (streak - 0.5) * 0.3;
+      return [150 + t * 62, 186 + t * 52, 218 + t * 32];
+    };
+    this.ice = track(proceduralSet({
+      size, anisotropy: an, normalStrength: 0.9,
+      albedo: iceAlbedo,
+      height: (u, v) => tileFbm(u, v, 8, 3, 301) * 0.8 + tileValue(u, v, 80, 311) * 0.2,
+      roughness: (u, v) => 0.08 + tileFbm(u, v, 6, 3, 321) * 0.2,
+    }));
+
+    const cracked = proceduralSet({
+      size, anisotropy: an, normalStrength: 1.1,
+      albedo: iceAlbedo,
+      height: (u, v) => tileFbm(u, v, 10, 3, 331) * 0.7 + tileValue(u, v, 70, 341) * 0.3,
+      roughness: (u, v) => 0.07 + tileFbm(u, v, 7, 3, 351) * 0.18,
+    });
+    addIceCracks(cracked.map.image as HTMLCanvasElement, 77, size / 512);
+    cracked.map.needsUpdate = true;
+    this.iceCracked = track(cracked);
+
+    this.wood = track(proceduralSet({
+      size: quality === 'high' ? 256 : 128, anisotropy: an, normalStrength: 1.6, repeatX: 1, repeatY: 1,
+      albedo: (u, v) => {
+        const grain = tileFbm(u * 3, v * 0.4, 8, 3, 361);
+        const plank = Math.floor(v * 8);
+        const seam = Math.abs((v * 8) % 1 - 0.5) > 0.46 ? 0.62 : 1;
+        const g = (72 + grain * 56) * seam + (hash(plank, 0, 371) - 0.5) * 16;
+        return [g + 20, g - 2, g - 22];
+      },
+      height: (u, v) => tileFbm(u * 2, v * 2, 12, 3, 381) * 0.6 + (Math.abs((v * 8) % 1 - 0.5) > 0.45 ? 0 : 0.4),
+      roughness: () => 0.8,
+    }));
+
+    this.stone = track(proceduralSet({
+      size: quality === 'high' ? 256 : 128, anisotropy: an, normalStrength: 2.2,
+      albedo: (u, v) => {
+        const n = tileFbm(u, v, 8, 4, 391);
+        const joint = Math.min(Math.abs((u * 4) % 1 - 0.5), Math.abs((v * 3 + Math.floor(u * 4) * 0.5) % 1 - 0.5));
+        const dark = joint > 0.44 ? 0.62 : 1;
+        const g = (86 + n * 70) * dark;
+        return [g + 4, g + 2, g - 2];
+      },
+      height: (u, v) => tileFbm(u, v, 10, 4, 401),
+      roughness: () => 0.9,
+    }));
+
+    const mkRoad = (
+      set: ProceduralSet, opts: Partial<THREE.MeshStandardMaterialParameters> & { repeatV?: number } = {},
+    ): THREE.MeshStandardMaterial => {
+      // Clone textures so each surface can have its own V repeat.
+      const clone = (t: THREE.Texture) => {
+        const c = t.clone();
+        c.repeat.set(1, opts.repeatV ?? 1);
+        c.needsUpdate = true;
+        this.textures.push(c);
+        return c;
+      };
+      const { repeatV: rv, ...matOpts } = opts;
+      void rv;
+      const mat = new THREE.MeshStandardMaterial({
+        map: clone(set.map),
+        normalMap: clone(set.normalMap),
+        roughnessMap: clone(set.roughnessMap!),
+        metalness: 0.0,
+        roughness: 1.0,
+        ...matOpts,
+      });
+      mat.envMapIntensity = 0.75;
+      return mat;
+    };
+
+    this.roadMats = {
+      dry_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, roughness: 0.95, envMapIntensity: 0.8 }),
+      wet_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8c97a3), roughness: 0.42, envMapIntensity: 1.25 }),
+      packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xc7d5e3), roughness: 1.0, envMapIntensity: 0.8 }),
+      loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.8, 0.8), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xd2dde8), roughness: 1.0, envMapIntensity: 0.7 }),
+      gravel: mkRoad(this.gravel, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, roughness: 1.0, envMapIntensity: 0.65 }),
+      ice: mkRoad(this.iceCracked, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xa8c9e4), roughness: 0.5, envMapIntensity: 1.35 }),
+      deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xc2d0de), roughness: 1.0, envMapIntensity: 0.65 }),
+    };
+
+    // Terrain snow: vertex colours carry rock / dirt variation, the texture adds grain and normals.
+    const snowMap = this.snow.map.clone(); snowMap.repeat.set(1, 1);
+    const snowNrm = this.snow.normalMap.clone(); snowNrm.repeat.set(1, 1);
+    const snowRgh = this.snow.roughnessMap!.clone(); snowRgh.repeat.set(1, 1);
+    this.textures.push(snowMap, snowNrm, snowRgh);
+    this.snowRunoffMat = new THREE.MeshStandardMaterial({
+      map: snowMap,
+      normalMap: snowNrm,
+      roughnessMap: snowRgh,
+      vertexColors: true,
+      roughness: 1.0,
+      metalness: 0.0,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      envMapIntensity: 0.55,
+    });
+  }
+
+  /** Apply texture quality scaling to anisotropy (called when settings change). */
+  setAnisotropy(aniso: number): void {
+    const v = Math.min(8, Math.max(1, aniso));
+    const all = [...this.owned.flatMap((s) => [s.map, s.normalMap, s.roughnessMap!]), ...this.textures];
+    for (const t of all) t.anisotropy = v;
+  }
+
+  dispose(): void {
+    for (const s of this.owned) s.dispose();
+    for (const t of this.textures) t.dispose();
+    for (const m of Object.values(this.roadMats)) m.dispose();
+    this.snowRunoffMat.dispose();
+  }
+}
