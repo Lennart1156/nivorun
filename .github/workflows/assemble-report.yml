@@ -1,0 +1,28 @@
+name: Assemble visual QA report
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Concatenate split report and push
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cat docs/VISUAL_QA_REPORT.part2 >> docs/VISUAL_QA_REPORT.md
+          git add docs/VISUAL_QA_REPORT.md
+          git rm -q docs/VISUAL_QA_REPORT.part2
+          git commit -m "Assemble the visual QA report"
+          git rm -q .github/workflows/assemble-report.yml
+          git commit -m "Remove the temporary report assemble workflow"
+          git push origin HEAD:main
