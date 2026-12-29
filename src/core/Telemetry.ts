@@ -84,7 +84,7 @@ export interface DebugContext {
 
 /** Screen-space debug info for browser QA. */
 export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Record<string, unknown> => ({
-  state: ctx.state, screen: ctx.screen, mode: ctx.mode, weatherId: ctx.weatherId, autoScale: ctx.autoScale,
+  state: ctx.state, screen: ctx.screen, mode: ctx.mode, weather: ctx.weatherId, autoScale: ctx.autoScale,
   car: s ? {
     id: s.spec.id, x: s.vehicle.position.x, y: s.vehicle.position.y, z: s.vehicle.position.z,
     yaw: Math.atan2(-s.vehicle.forward.x, -s.vehicle.forward.z), speedKmh: s.vehicle.speedKmh,

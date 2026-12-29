@@ -396,6 +396,7 @@ export class DriftArena implements GroundProvider {
     out.nx = 0; out.ny = 1; out.nz = 0;
     out.lateral = r;
     out.s = 0;
+    out.pathIndex = 0;
     if (r <= ARENA_RADIUS + 1) {
       out.height = 0;
       out.onRoad = true;
