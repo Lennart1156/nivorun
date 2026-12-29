@@ -1,0 +1,31 @@
+     shader.fragmentShader = shader.fragmentShader.replace(
+       '#include <opaque_fragment>',
+       `float glareMax = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));\n` +
+-      `if (glareMax > 0.80) { float span = ${limit} - 0.80; float over = glareMax - 0.80;\n` +
+-      `  outgoingLight *= (0.80 + span * over / (over + span)) / glareMax; }\n` +
++      `if (glareMax > ${knee}) { float span = ${limit} - ${knee}; float over = glareMax - ${knee};\n` +
++      `  outgoingLight *= (${knee} + span * over / (over + span)) / glareMax; }\n` +
+       '#include <opaque_fragment>',
+     );
+   };
+diff --git a/tests/render.test.ts b/tests/render.test.ts
+index 58524fe..72b4cc1 100644
+--- a/tests/render.test.ts
++++ b/tests/render.test.ts
+@@ -6,7 +6,7 @@ import { FINISH_LABELS } from '../src/ui/UI';
+ import { SURFACES } from '../src/config/physics';
+ import { ROAD_CORRIDOR } from '../src/config/environment';
+ import * as THREE from 'three';
+-import { GLARE_LIMIT, clampSurfaceGlare } from '../src/game/Textures';
++import { GLARE_LIMIT, GLARE_KNEE, clampSurfaceGlare } from '../src/game/Textures';
+ 
+ describe('NIVORUN 3.1 materials, paint finishes and glass', () => {
+   it('offers metallic, gloss, pearl and matte finishes on every car with distinct PBR values', () => {
+@@ -111,25 +111,50 @@ describe('NIVORUN 3.1 road-corridor configuration', () => {
+ });
+ 
+ describe('NIVORUN 3.2 night glare on road-side snow and rail', () => {
+-  it('rolls off snow, rail and prop highlights below the bloom pass threshold', () => {
+-    // The composer bloom pass keeps luminance above 2.35 (src/core/Engine.ts renderFrame); the
++  it('rolls off snow, rail and prop highlights on the real standard shader', () => {
++    // The composer bloom pass keeps radiance above 2.35 (src/core/Engine.ts applyGraphics); the
