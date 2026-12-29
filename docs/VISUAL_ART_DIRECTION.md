@@ -1,7 +1,8 @@
 # NIVORUN 3.1 — Visual Art Direction
 
-> **3.1 additions:** the standards below are extended by the road-corridor rule (no tree, rock or
-> bush within `roadHalfWidth + shoulderBuffer + objectRadius` of the centreline — see
+> **3.1 additions:** the standards below are extended by the road-corridor rule (no tree or rock
+> within `roadHalfWidth + shoulderBuffer + objectRadius`, and no bush within
+> `roadHalfWidth + bushShoulderBuffer + objectRadius`, of the whole centreline — see
 > `src/config/environment.ts` and `docs/VISUAL_QA_REPORT.md` §9), three procedural pine variants
 > with roadside bushes, pearl iridescent paint alongside metallic/gloss/matte, physical PBR
 > windscreen glass, backlit cockpit switches, soft volumetric headlight cones, a moon disc with
