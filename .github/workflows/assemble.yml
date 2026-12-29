@@ -1,0 +1,27 @@
+name: Assemble CarModel
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Append second half and remove temporary files
+        run: |
+          set -euo pipefail
+          cat src/vehicles/CarModel.part2 >> src/vehicles/CarModel.ts
+          git rm -q src/vehicles/CarModel.part2
+          git add src/vehicles/CarModel.ts
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Assemble the final 3.1 CarModel from its two halves"
+          git rm -q .github/workflows/assemble.yml
+          git commit -m "Remove the temporary assemble workflow"
+          git push origin HEAD:main
