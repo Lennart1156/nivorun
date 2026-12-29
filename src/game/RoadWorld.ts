@@ -6,7 +6,7 @@ import type { GroundProvider, GroundSample } from '../physics/Ground';
 import {
   KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame, type RoadProjection,
 } from './RoadPath';
-import type { WorldMaterials } from './Textures';
+import { clampSurfaceGlare, type WorldMaterials } from './Textures';
 import {
   buildBridge, buildBushGeometry, buildCabin, buildGantry, buildMountainsGeometry, buildPineGeometry, buildRoadSign, buildRockGeometry,
   buildSnowPoleGeometry,
@@ -126,10 +126,17 @@ export class RoadWorld implements GroundProvider {
     this.bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.3, side: THREE.DoubleSide });
     this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
     this.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.5 });
-    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });
-    this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
+    // Dull galvanised steel: a rough, partly metallic finish so the headlights cannot mirror off the rail.
+    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.55, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 0.7 });
+    this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.55, metalness: 0.65, envMapIntensity: 0.55 });
     this.postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.16);
     this.railSnowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 });
+    // Close-range headlight pools on snow, rails and roadside props must not bloom into a white
+    // glare (see clampSurfaceGlare): the rail, snow strip, bank snow and props stay bright but
+    // below the bloom threshold.
+    for (const m of [this.treeMat, this.farTreeMat, this.bushMat, this.rockMat, this.poleMat, this.steelMat, this.postMat, this.railSnowMat]) {
+      clampSurfaceGlare(m);
+    }
 
     // Distant mountains (camera-following backdrop)
     const mGeo = buildMountainsGeometry(5);

@@ -232,6 +232,35 @@ const addAsphaltCracks = (canvas: HTMLCanvasElement, seed: number, scale = 1): v
 
 export const ROAD_REPEAT_V = 1 / 7; // one texture tile every 7 m along the road
 
+/**
+ * Radiance limit (linear HDR, before tone mapping) for snow, rail and roadside surfaces.
+ * The composer renders to a linear buffer and the bloom pass keeps everything above its 2.35
+ * threshold, so a headlight pool on a snowbank or guardrail 1–2 m ahead of the car would
+ * otherwise over-expose into a large white glow. Clamping these surfaces just below the
+ * threshold keeps the beam pool bright white on screen without feeding the bloom.
+ */
+export const GLARE_LIMIT = 1.9;
+
+/**
+ * Adds a highlight roll-off to a lit surface material (snow, rails, roadside props). Radiance
+ * above `max` is compressed smoothly into [knee, max] instead of clipping, so a headlight pool
+ * on a surface 1–2 m ahead of the car stays bright white with soft gradation and never reaches
+ * the bloom pass threshold. Everything below `knee` is unchanged.
+ */
+export const clampSurfaceGlare = (mat: THREE.MeshStandardMaterial, max = GLARE_LIMIT): void => {
+  const limit = max.toFixed(2);
+  mat.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float glareMax = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));\n` +
+      `if (glareMax > 0.80) { float span = ${limit} - 0.80; float over = glareMax - 0.80;\n` +
+      `  outgoingLight *= (0.80 + span * over / (over + span)) / glareMax; }\n` +
+      '#include <opaque_fragment>',
+    );
+  };
+  mat.customProgramCacheKey = () => `glareClamp:${limit}`;
+};
+
 export class WorldMaterials {
   readonly quality: 'low' | 'medium' | 'high';
   readonly anisotropy: number;
@@ -435,6 +464,8 @@ export class WorldMaterials {
       ice: mkRoad(this.iceCracked, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xa8c9e4), roughness: 0.5, envMapIntensity: 1.35 }),
       deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x9fb2c6), roughness: 1.0, envMapIntensity: 0.65 }),
     };
+    // Light snow and ice on the carriageway: no bloom from the near-field headlight pool.
+    for (const id of ['packed_snow', 'loose_snow', 'deep_snow', 'ice'] as const) clampSurfaceGlare(this.roadMats[id]);
 
     // Terrain snow: vertex colours carry rock / dirt variation, the texture adds grain and normals.
     const snowMap = this.snow.map.clone(); snowMap.repeat.set(1, 1);
@@ -451,6 +482,8 @@ export class WorldMaterials {
       normalScale: new THREE.Vector2(0.95, 0.95),
       envMapIntensity: 0.42,
     });
+    // Snowbanks next to the road must stay bright white, not bloom into a glare when lit closely.
+    clampSurfaceGlare(this.snowRunoffMat);
   }
 
   /** Apply texture quality scaling to anisotropy (called when settings change). */

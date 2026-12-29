@@ -5,6 +5,8 @@ import { VEHICLES } from '../src/config/vehicles';
 import { FINISH_LABELS } from '../src/ui/UI';
 import { SURFACES } from '../src/config/physics';
 import { ROAD_CORRIDOR } from '../src/config/environment';
+import * as THREE from 'three';
+import { GLARE_LIMIT, clampSurfaceGlare } from '../src/game/Textures';
 
 describe('NIVORUN 3.1 materials, paint finishes and glass', () => {
   it('offers metallic, gloss, pearl and matte finishes on every car with distinct PBR values', () => {
@@ -105,5 +107,29 @@ describe('NIVORUN 3.1 road-corridor configuration', () => {
     expect(ROAD_CORRIDOR.bushShoulderBuffer).toBeGreaterThan(0.86);
     expect(ROAD_CORRIDOR.treeScaleMax).toBeLessThanOrEqual(1.35);
     expect(ROAD_CORRIDOR.treeTargetPerChunk).toBeGreaterThanOrEqual(120);
+  });
+});
+
+describe('NIVORUN 3.2 night glare on road-side snow and rail', () => {
+  it('rolls off snow, rail and prop highlights below the bloom pass threshold', () => {
+    // The composer bloom pass keeps luminance above 2.35 (src/core/Engine.ts renderFrame); the
+    // glare limit must stay under it so a close headlight pool cannot bloom into a white glare.
+    expect(GLARE_LIMIT).toBeGreaterThan(1.2);
+    expect(GLARE_LIMIT).toBeLessThan(2.3);
+    const mat = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(mat);
+    expect(typeof mat.onBeforeCompile).toBe('function');
+    const key = mat.customProgramCacheKey();
+    expect(key).toContain('glareClamp');
+    // A different limit gets its own program cache key.
+    const stricter = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(stricter, 1.4);
+    expect(stricter.customProgramCacheKey()).not.toBe(key);
+    // Run the shader hook on a minimal stand-in and check the soft-knee roll-off.
+    const shader = { fragmentShader: 'void main() {\n#include <opaque_fragment>\n}' };
+    (mat.onBeforeCompile as unknown as (s: { fragmentShader: string }, r: unknown) => void)(shader, null);
+    expect(shader.fragmentShader).toContain('glareMax');
+    expect(shader.fragmentShader).toContain(`span = ${GLARE_LIMIT.toFixed(2)} - 0.80`);
+    expect(shader.fragmentShader.indexOf('glareMax')).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
   });
 });
