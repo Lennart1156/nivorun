@@ -6,7 +6,7 @@ import { FINISH_LABELS } from '../src/ui/UI';
 import { SURFACES } from '../src/config/physics';
 import { ROAD_CORRIDOR } from '../src/config/environment';
 import * as THREE from 'three';
-import { GLARE_LIMIT, clampSurfaceGlare } from '../src/game/Textures';
+import { GLARE_LIMIT, GLARE_KNEE, clampSurfaceGlare } from '../src/game/Textures';
 
 describe('NIVORUN 3.1 materials, paint finishes and glass', () => {
   it('offers metallic, gloss, pearl and matte finishes on every car with distinct PBR values', () => {
@@ -111,25 +111,50 @@ describe('NIVORUN 3.1 road-corridor configuration', () => {
 });
 
 describe('NIVORUN 3.2 night glare on road-side snow and rail', () => {
-  it('rolls off snow, rail and prop highlights below the bloom pass threshold', () => {
-    // The composer bloom pass keeps luminance above 2.35 (src/core/Engine.ts renderFrame); the
+  it('rolls off snow, rail and prop highlights on the real standard shader', () => {
+    // The composer bloom pass keeps radiance above 2.35 (src/core/Engine.ts applyGraphics); the
     // glare limit must stay under it so a close headlight pool cannot bloom into a white glare.
     expect(GLARE_LIMIT).toBeGreaterThan(1.2);
-    expect(GLARE_LIMIT).toBeLessThan(2.3);
+    expect(GLARE_LIMIT).toBeLessThan(2.35);
+    expect(GLARE_KNEE).toBeGreaterThan(0.5);
+    expect(GLARE_KNEE).toBeLessThan(GLARE_LIMIT);
+
     const mat = new THREE.MeshStandardMaterial();
     clampSurfaceGlare(mat);
-    expect(typeof mat.onBeforeCompile).toBe('function');
     const key = mat.customProgramCacheKey();
-    expect(key).toContain('glareClamp');
-    // A different limit gets its own program cache key.
+    expect(key).toBe(`glareClamp:${GLARE_LIMIT.toFixed(2)}`);
+    // The same limit shares a program cache key; a different limit gets its own.
+    const same = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(same);
+    expect(same.customProgramCacheKey()).toBe(key);
     const stricter = new THREE.MeshStandardMaterial();
     clampSurfaceGlare(stricter, 1.4);
     expect(stricter.customProgramCacheKey()).not.toBe(key);
-    // Run the shader hook on a minimal stand-in and check the soft-knee roll-off.
-    const shader = { fragmentShader: 'void main() {\n#include <opaque_fragment>\n}' };
+    // A limit at or below the knee would brighten highlights instead of capping them.
+    expect(() => clampSurfaceGlare(new THREE.MeshStandardMaterial(), GLARE_KNEE)).toThrow(RangeError);
+
+    // Run the hook against the real three.js standard fragment shader, not a stand-in.
+    const include = '#include <opaque_fragment>';
+    expect(THREE.ShaderLib.standard.fragmentShader).toContain(include);
+    const shader = { fragmentShader: THREE.ShaderLib.standard.fragmentShader };
     (mat.onBeforeCompile as unknown as (s: { fragmentShader: string }, r: unknown) => void)(shader, null);
-    expect(shader.fragmentShader).toContain('glareMax');
-    expect(shader.fragmentShader).toContain(`span = ${GLARE_LIMIT.toFixed(2)} - 0.80`);
-    expect(shader.fragmentShader.indexOf('glareMax')).toBeLessThan(shader.fragmentShader.indexOf('#include <opaque_fragment>'));
+    const out = shader.fragmentShader;
+    expect(out.match(/#include <opaque_fragment>/g)).toHaveLength(1);
+    expect(out).toContain('glareMax');
+    expect(out).toContain(`span = ${GLARE_LIMIT.toFixed(2)} - ${GLARE_KNEE.toFixed(2)}`);
+    expect(out.indexOf('glareMax')).toBeLessThan(out.indexOf(include));
+
+    // Mirror the shader roll-off: unchanged below the knee, monotonic, capped at the limit.
+    const rollOff = (x: number): number => {
+      if (x <= GLARE_KNEE) return x;
+      const span = GLARE_LIMIT - GLARE_KNEE;
+      const over = x - GLARE_KNEE;
+      return GLARE_KNEE + (span * over) / (over + span);
+    };
+    expect(rollOff(GLARE_KNEE - 0.1)).toBeCloseTo(GLARE_KNEE - 0.1, 6);
+    expect(rollOff(GLARE_KNEE + 0.001)).toBeGreaterThan(GLARE_KNEE);
+    expect(rollOff(20)).toBeLessThanOrEqual(GLARE_LIMIT);
+    expect(rollOff(20)).toBeGreaterThan(rollOff(6));
+    expect(rollOff(6)).toBeGreaterThan(rollOff(GLARE_LIMIT));
   });
 });

@@ -126,9 +126,8 @@ export class RoadWorld implements GroundProvider {
     this.bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.3, side: THREE.DoubleSide });
     this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
     this.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.5 });
-    // Dull galvanised steel: a rough, partly metallic finish so the headlights cannot mirror off the rail.
-    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.55, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 0.7 });
-    this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.55, metalness: 0.65, envMapIntensity: 0.55 });
+    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });
+    this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
     this.postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.16);
     this.railSnowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 });
     // Close-range headlight pools on snow, rails and roadside props must not bloom into a white

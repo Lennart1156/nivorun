@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Rng } from '../core/math';
-import type { WorldMaterials } from './Textures';
+import { clampSurfaceGlare, type WorldMaterials } from './Textures';
 import { PINE_SPECIES, type PineVariantId } from './Vegetation';
 import { box, cloneMat, colorize, merge, makeSignTexture, type SignKind } from './PropKit';
 
@@ -321,13 +321,17 @@ export const buildCabin = (mats: WorldMaterials): THREE.Group => {
   const stoneNrm = cloneMat(mats.stone.normalMap, 2, 2);
   const stoneRgh = cloneMat(mats.stone.roughnessMap!, 2, 2);
 
-  const buckets: [THREE.BufferGeometry[], THREE.Material][] = [
+  const snowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.84, metalness: 0.0, envMapIntensity: 0.6 });
+  const metalMat = new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.42, metalness: 0.8 });
+  clampSurfaceGlare(snowMat);
+  clampSurfaceGlare(metalMat);
+  const buckets: [THREE.BufferGeometry[], THREE.MeshStandardMaterial][] = [
     [wood, new THREE.MeshStandardMaterial({ map: woodMap, normalMap: woodNrm, roughnessMap: woodRgh, roughness: 0.95, envMapIntensity: 0.5 })],
     [woodDark, new THREE.MeshStandardMaterial({ color: 0x33231a, roughness: 0.86, metalness: 0.0, envMapIntensity: 0.4 })],
     [stone, new THREE.MeshStandardMaterial({ map: stoneMap, normalMap: stoneNrm, roughnessMap: stoneRgh, roughness: 0.95, envMapIntensity: 0.45 })],
-    [snow, new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.84, metalness: 0.0, envMapIntensity: 0.6 })],
+    [snow, snowMat],
     [windowG, new THREE.MeshStandardMaterial({ color: 0x2a1a0a, emissive: 0xffb55a, emissiveIntensity: 2.1, roughness: 0.25 })],
-    [metal, new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.42, metalness: 0.8 })],
+    [metal, metalMat],
   ];
   for (const [geoms, mat] of buckets) {
     if (!geoms.length) continue;
@@ -352,6 +356,7 @@ export const buildCabin = (mats: WorldMaterials): THREE.Group => {
 export const buildRoadSign = (kind: SignKind, text: string, sub = '', height = 2.5, size = 1.15): THREE.Group => {
   const g = new THREE.Group();
   const postMat = new THREE.MeshStandardMaterial({ color: 0x7d8892, roughness: 0.45, metalness: 0.8, envMapIntensity: 0.8 });
+  clampSurfaceGlare(postMat);
   const postGeo = new THREE.CylinderGeometry(0.045, 0.055, height, 6);
   for (const x of [-size * 0.28, size * 0.28]) {
     const p = new THREE.Mesh(postGeo, postMat);
@@ -361,11 +366,14 @@ export const buildRoadSign = (kind: SignKind, text: string, sub = '', height = 2
   }
   const tex = makeSignTexture(kind, text, sub);
   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: kind === 'chevron_left' || kind === 'chevron_right' || kind === 'caution', alphaTest: 0.4, roughness: 0.55, metalness: 0.15, envMapIntensity: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12 });
+  clampSurfaceGlare(mat);
   const board = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
   board.position.set(0, height - size * 0.48, 0.02);
   board.castShadow = true;
   g.add(board);
-  const back = new THREE.Mesh(new THREE.BoxGeometry(size * 0.92, size * 0.92, 0.035), new THREE.MeshStandardMaterial({ color: 0x4b5560, roughness: 0.5, metalness: 0.6 }));
+  const backMat = new THREE.MeshStandardMaterial({ color: 0x4b5560, roughness: 0.5, metalness: 0.6 });
+  clampSurfaceGlare(backMat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(size * 0.92, size * 0.92, 0.035), backMat);
   back.position.set(0, height - size * 0.48, -0.02);
   g.add(back);
   return g;

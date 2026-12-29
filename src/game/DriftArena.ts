@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { clamp, fbm2, Rng, smoothstep, valueNoise2 } from '../core/math';
 import type { GroundProvider, GroundSample } from '../physics/Ground';
-import type { WorldMaterials } from './Textures';
+import { clampSurfaceGlare, type WorldMaterials } from './Textures';
 import { buildMountainsGeometry, buildPineGeometry, colorize, makeBannerTexture } from './Props';
 
 export const ARENA_RADIUS = 58;
@@ -243,6 +243,7 @@ export class DriftArena implements GroundProvider {
     const apronMat = new THREE.MeshStandardMaterial({
       map, normalMap: nmap, normalScale: new THREE.Vector2(0.9, 0.9), color: 0xe6eff8, roughness: 0.93, metalness: 0, envMapIntensity: 0.45,
     });
+    clampSurfaceGlare(apronMat);
     this.apronTextures.push(map, nmap);
     const apron = new THREE.Mesh(apronGeo, apronMat);
     apron.receiveShadow = true;
@@ -255,6 +256,7 @@ export class DriftArena implements GroundProvider {
     const rng = new Rng(this.seed + 12);
     const bankGeo = new THREE.IcosahedronGeometry(1, 1);
     const bankMat = new THREE.MeshStandardMaterial({ color: 0xe9f1f8, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.5 });
+    clampSurfaceGlare(bankMat);
     const count = 96;
     const inst = new THREE.InstancedMesh(bankGeo, bankMat, count);
     const m = new THREE.Matrix4();

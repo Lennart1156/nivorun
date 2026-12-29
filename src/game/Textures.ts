@@ -241,20 +241,26 @@ export const ROAD_REPEAT_V = 1 / 7; // one texture tile every 7 m along the road
  */
 export const GLARE_LIMIT = 1.9;
 
+/** Radiance below which clampSurfaceGlare leaves a surface untouched (start of the soft knee). */
+export const GLARE_KNEE = 0.8;
+
 /**
  * Adds a highlight roll-off to a lit surface material (snow, rails, roadside props). Radiance
- * above `max` is compressed smoothly into [knee, max] instead of clipping, so a headlight pool
- * on a surface 1–2 m ahead of the car stays bright white with soft gradation and never reaches
- * the bloom pass threshold. Everything below `knee` is unchanged.
+ * above `max` is compressed smoothly into [GLARE_KNEE, max] instead of clipping, so a headlight
+ * pool on a surface 1–2 m ahead of the car stays bright white with soft gradation and never
+ * reaches the bloom pass threshold (2.35, see Engine.applyGraphics). Everything below the knee
+ * is unchanged. `max` must be above the knee.
  */
 export const clampSurfaceGlare = (mat: THREE.MeshStandardMaterial, max = GLARE_LIMIT): void => {
+  if (!(max > GLARE_KNEE)) throw new RangeError(`clampSurfaceGlare: max ${max} must be above the knee ${GLARE_KNEE}`);
   const limit = max.toFixed(2);
+  const knee = GLARE_KNEE.toFixed(2);
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <opaque_fragment>',
       `float glareMax = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));\n` +
-      `if (glareMax > 0.80) { float span = ${limit} - 0.80; float over = glareMax - 0.80;\n` +
-      `  outgoingLight *= (0.80 + span * over / (over + span)) / glareMax; }\n` +
+      `if (glareMax > ${knee}) { float span = ${limit} - ${knee}; float over = glareMax - ${knee};\n` +
+      `  outgoingLight *= (${knee} + span * over / (over + span)) / glareMax; }\n` +
       '#include <opaque_fragment>',
     );
   };
