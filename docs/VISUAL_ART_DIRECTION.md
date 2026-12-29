@@ -1,4 +1,12 @@
-# NIVORUN 3.0 — Visual Art Direction
+# NIVORUN 3.1 — Visual Art Direction
+
+> **3.1 additions:** the standards below are extended by the road-corridor rule (no tree, rock or
+> bush within `roadHalfWidth + shoulderBuffer + objectRadius` of the centreline — see
+> `src/config/environment.ts` and `docs/VISUAL_QA_REPORT.md` §9), three procedural pine variants
+> with roadside bushes, pearl iridescent paint alongside metallic/gloss/matte, physical PBR
+> windscreen glass, backlit cockpit switches, soft volumetric headlight cones, a moon disc with
+> halo, soft-edged aurora curtains, dark rim-lit mountain silhouettes, cracked asphalt and
+> stronger surface-specific tyre tracks and snow spray.
 
 This document defines the visual target for **NIVORUN 3.0 (Kaldvik After Dark)** and the principles
 that drive every rendering decision in the game. It is written for developers and artists who touch
