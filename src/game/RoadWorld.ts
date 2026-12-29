@@ -4,7 +4,7 @@ import { PHYSICS } from '../config/physics';
 import { clamp, fbm2, lerp, smoothstep, valueNoise2 } from '../core/math';
 import type { GroundProvider, GroundSample } from '../physics/Ground';
 import {
-  KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame,
+  KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame, type RoadProjection,
 } from './RoadPath';
 import type { WorldMaterials } from './Textures';
 import {
@@ -17,6 +17,19 @@ import {
 } from './Vegetation';
 
 export const CHUNK_LENGTH = 160;
+/** Endless Rally: path generated at start (m). */
+export const ENDLESS_INITIAL_PATH = 1600;
+/** Endless Rally: metres of road added per extension call. */
+export const ENDLESS_EXTEND_STEP = 520;
+/** Endless Rally: the generated path always stays this far ahead of the car (m). */
+export const ENDLESS_PATH_LOOKAHEAD = 1500;
+/** Chunks are always loaded at least this far ahead of the car (m). */
+export const CHUNK_BUILD_AHEAD = 700;
+/** Chunks are unloaded only when they end this far behind the car (m). */
+export const CHUNK_UNLOAD_BEHIND = 420;
+/** Extra chunks beyond CHUNK_BUILD_AHEAD are built within this per-frame time budget (ms). */
+const CHUNK_BUILD_BUDGET_MS = 4;
+const perfNow = (): number => (typeof performance !== 'undefined' ? performance.now() : Date.now());
 export const KALDVIK_START_S = 48;
 export const KALDVIK_FINISH_S = 1748;
 export const KALDVIK_SPLITS = [280, 520, 760, 1000, 1240, 1500];
@@ -78,7 +91,10 @@ export class RoadWorld implements GroundProvider {
 
   private readonly features: typeof KALDVIK_FEATURES | null;
   private readonly clearings: Clearing[] = [];
+  /** Cursor diagnostics: first chunk of the loaded range that still has to be built. */
   private nextChunkToBuild = 0;
+  private readonly projection: RoadProjection = { index: 0, s: 0, lateral: 0, distance: 0 };
+  private readonly railSnowMat: THREE.MeshStandardMaterial;
   private riverY = 0;
   private disposed = false;
   private readonly tempPos = new THREE.Vector3();
@@ -113,6 +129,7 @@ export class RoadWorld implements GroundProvider {
     this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });
     this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
     this.postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.16);
+    this.railSnowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 });
 
     // Distant mountains (camera-following backdrop)
     const mGeo = buildMountainsGeometry(5);
@@ -137,10 +154,10 @@ export class RoadWorld implements GroundProvider {
 
     // Initial chunks
     if (mode === 'endless') {
-      this.path.extendEndless(1000);
-      this.ensureChunks(0, 1, 1000);
+      this.path.extendEndless(ENDLESS_INITIAL_PATH);
+      this.syncEndless(8);
     } else {
-      this.ensureChunks(0, 9999, this.path.length);
+      this.buildStaticChunks();
     }
     if (mode === 'kaldvik') this.addStaticProps();
   }
@@ -219,29 +236,43 @@ export class RoadWorld implements GroundProvider {
     return { h, dhds: (hs1 - hs0) / (2 * eps), dhdd: (hd1 - hd0) / (2 * eps) };
   }
 
-  /** GroundProvider implementation used by the vehicle physics. */
+  /**
+   * GroundProvider implementation used by the vehicle physics.
+   *
+   * `hint` is the tracked road station (metres) from the previous query. The point is projected
+   * with RoadPath.project(), which searches around that station first and stays on the same road
+   * section; the returned value is the new station hint. Height, normal and lateral offset always
+   * come from the same exact station, so neighbouring wheels, frames and chunks agree. Results are
+   * always finite: a non-finite height can never reach the suspension forces.
+   */
   query(x: number, z: number, out: GroundSample, hint: number): number {
-    const idx = this.path.nearestIndex(x, z, hint);
-    const sm = this.path.samples[idx];
-    const tx = -Math.sin(sm.heading);
-    const tz = -Math.cos(sm.heading);
-    const dx = x - sm.x;
-    const dz = z - sm.z;
-    const s = clamp(sm.s + dx * tx + dz * tz, 0, this.path.length - 0.001);
-    const f = this.path.frameAt(s, this.frameTmp);
-    const frx = f.rx, frz = f.rz, ftx = f.tx, ftz = f.tz, fSurface = f.surface;
-    const lat = dx * frx + dz * frz;
-    const dAbs = Math.abs(lat);
-    const g = this.heightAtSDWithNormal(s, lat);
-    let nx = -g.dhds * ftx - g.dhdd * frx;
+    const path = this.path;
+    const pr = path.project(x, z, hint, this.projection);
+    const s = clamp(pr.s, 0, path.length);
+    const sH = Math.min(s, path.length - 0.001);
+    const lat = Number.isFinite(pr.lateral) ? pr.lateral : 0;
+    const f = path.frameAt(sH, this.frameTmp);
+    const frx = f.rx, frz = f.rz, ftx = f.tx, ftz = f.tz, fSurface = f.surface, fy = f.y;
+    const g = this.heightAtSDWithNormal(sH, lat);
+    let h = g.h;
+    let dhds = g.dhds;
+    let dhdd = g.dhdd;
+    if (!Number.isFinite(h) || !Number.isFinite(dhds) || !Number.isFinite(dhdd)) {
+      h = Number.isFinite(fy) ? fy : 0;
+      dhds = 0;
+      dhdd = 0;
+    }
+    let nx = -dhds * ftx - dhdd * frx;
     let ny = 1;
-    let nz = -g.dhds * ftz - g.dhdd * frz;
+    let nz = -dhds * ftz - dhdd * frz;
     const nl = Math.hypot(nx, ny, nz) || 1;
     nx /= nl; ny /= nl; nz /= nl;
-    out.height = g.h;
+    const dAbs = Math.abs(lat);
+    out.height = h;
     out.nx = nx; out.ny = ny; out.nz = nz;
-    out.s = s;
+    out.s = sH;
     out.lateral = lat;
+    out.pathIndex = pr.index;
     out.onRoad = dAbs <= ROAD_HALF_WIDTH;
     if (out.onRoad) {
       out.surface = fSurface;
@@ -249,9 +280,9 @@ export class RoadWorld implements GroundProvider {
       const u = dAbs - ROAD_HALF_WIDTH;
       out.surface = u < 2.3 ? 'loose_snow' : 'deep_snow';
       // Nothing solid beyond the bridge rails: falling into the ravine counts as deep snow/off-road.
-      if (this.features && u > 0.4 && this.ravineAt(s) > 0.5) out.surface = 'deep_snow';
+      if (this.features && u > 0.4 && this.ravineAt(sH) > 0.5) out.surface = 'deep_snow';
     }
-    return idx;
+    return s;
   }
 
   /** World position for road-space coordinates. */
@@ -329,378 +360,24 @@ export class RoadWorld implements GroundProvider {
 
   // ------------------------------------------------------------------ chunk construction
 
-  private ensureChunks(fromIndex: number, maxChunks: number, upToS: number): void {
-    let built = 0;
-    let idx = fromIndex;
-    while (built < maxChunks) {
+  /** Build every chunk of a fixed stage (Kaldvik Pass), including the shortened final chunk. */
+  private buildStaticChunks(): void {
+    const last = Math.max(0, Math.ceil(this.path.length / CHUNK_LENGTH) - 1);
+    for (let idx = 0; idx <= last; idx++) {
       const s0 = idx * CHUNK_LENGTH;
-      if (s0 >= upToS - 2) break;
-      if (!this.chunks.has(idx)) this.buildChunk(idx);
-      built++;
-      idx++;
-      if (idx > 400) break;
+      const s1 = Math.min(s0 + CHUNK_LENGTH, this.path.length - 0.01);
+      if (s1 - s0 < 4) continue;
+      this.buildChunk(idx, s0, s1);
     }
-    this.nextChunkToBuild = Math.max(this.nextChunkToBuild, idx);
+    this.nextChunkToBuild = last + 1;
   }
 
-  private buildChunk(index: number): void {
-    const s0 = index * CHUNK_LENGTH;
-    const s1 = Math.min(s0 + CHUNK_LENGTH, this.path.length - 0.01);
-    if (s1 - s0 < 4) return;
-    const group = new THREE.Group();
-    group.name = `chunk-${index}`;
-    this.root.add(group);
-    const colliders: RAPIER.Collider[] = [];
-    const chunk: Chunk = {
-      index, s0, s1, group, nearTrees: [], farTrees: [], centerX: 0, centerZ: 0, colliders, boundsRadius: 90,
-    };
-    this.chunks.set(index, chunk);
-    // Midpoint for LOD
-    const fm = this.path.frameAt((s0 + s1) / 2, createRoadFrame());
-    chunk.centerX = fm.x;
-    chunk.centerZ = fm.z;
-    chunk.boundsRadius = (s1 - s0) / 2 + 30;
-
-    buildRoadMesh(this.path, this.mats, index, s0, s1, group);
-    buildTerrainMesh(this.path, this.seed, (s, d) => this.heightAtSDWithNormal(s, d), this.mats, index, s0, s1, group);
-    this.buildRails(index, s0, s1, group, colliders);
-    this.buildTrees(index, s0, s1, group);
-    this.buildBushes(index, s0, s1, group);
-    this.buildRocks(index, s0, s1, group, colliders);
-    this.buildPoles(index, s0, s1, group);
-  }
-
-  private buildRails(index: number, s0: number, s1: number, group: THREE.Group, colliders: RAPIER.Collider[]): void {
-    const postMatrices: THREE.Matrix4[] = [];
-    const step = 2;
-    for (const side of [-1, 1] as (-1 | 1)[]) {
-      let s = Math.ceil(s0 / step) * step;
-      while (s < s1 - 0.5) {
-        // find contiguous active run
-        if (!railActive(this.mode, this.path, side, s) || !railActive(this.mode, this.path, side, Math.min(s + step, s1))) {
-          s += step;
-          continue;
-        }
-        const runStart = s;
-        while (s < s1 - 0.5 && railActive(this.mode, this.path, side, s) && railActive(this.mode, this.path, side, Math.min(s + step, s1))) s += step;
-        const runEnd = Math.min(s, s1);
-        if (runEnd - runStart < 4) continue;
-        this.buildRailRun(side, runStart, runEnd, group, colliders, postMatrices);
-      }
-    }
-    if (postMatrices.length) {
-      const inst = new THREE.InstancedMesh(this.postGeo, this.postMat, postMatrices.length);
-      postMatrices.forEach((m, i) => inst.setMatrixAt(i, m));
-      inst.instanceMatrix.needsUpdate = true;
-      inst.castShadow = true;
-      inst.receiveShadow = true;
-      inst.computeBoundingSphere();
-      group.add(inst);
-    }
-  }
-
-  private buildRailRun(side: -1 | 1, start: number, end: number, group: THREE.Group, colliders: RAPIER.Collider[], postMatrices: THREE.Matrix4[]): void {
-    const step = 2;
-    const n = Math.max(2, Math.round((end - start) / step) + 1);
-    const dRail = side * (ROAD_HALF_WIDTH + 0.86);
-    const profile: [number, number][] = [
-      [0.44, 0.0], [0.52, 0.035], [0.62, -0.01], [0.72, 0.035], [0.80, 0.0],
-    ];
-    const rowsP = profile.length;
-    const pos = new Float32Array(n * rowsP * 3);
-    const idx: number[] = [];
-    // Snow strip on top of the rail
-    const sPos = new Float32Array(n * 2 * 3);
-    const sIdx: number[] = [];
-    const frame = this.frameTmp2;
-    for (let i = 0; i < n; i++) {
-      const s = Math.min(end, start + i * step);
-      this.path.frameAt(s, frame);
-      const baseY = this.path.frameAt(s, this.frameTmp).y;
-      for (let k = 0; k < rowsP; k++) {
-        const [yOff, push] = profile[k];
-        const d = dRail + push * side;
-        const o = (i * rowsP + k) * 3;
-        pos[o] = frame.x + frame.rx * d;
-        pos[o + 1] = baseY + yOff;
-        pos[o + 2] = frame.z + frame.rz * d;
-      }
-      for (let k = 0; k < 2; k++) {
-        const dd = dRail + (k === 0 ? -0.11 : 0.11);
-        const o = (i * 2 + k) * 3;
-        sPos[o] = frame.x + frame.rx * dd;
-        sPos[o + 1] = baseY + 0.86;
-        sPos[o + 2] = frame.z + frame.rz * dd;
-      }
-      if (i > 0) {
-        for (let k = 0; k < rowsP - 1; k++) {
-          const a = (i - 1) * rowsP + k;
-          const b = i * rowsP + k;
-          idx.push(a, b, a + 1, a + 1, b, b + 1);
-        }
-        const a = (i - 1) * 2;
-        const b = i * 2;
-        sIdx.push(a, b, a + 1, a + 1, b, b + 1);
-      }
-    }
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    g.setIndex(idx);
-    g.computeVertexNormals();
-    g.computeBoundingSphere();
-    const mesh = new THREE.Mesh(g, this.steelMat);
-    mesh.castShadow = true; mesh.receiveShadow = true;
-    group.add(mesh);
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
-    sg.setIndex(sIdx);
-    sg.computeVertexNormals();
-    const snowMesh = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 }));
-    group.add(snowMesh);
-
-    // Posts every 4 m
-    for (let s = start; s <= end + 0.01; s += 4) {
-      this.path.frameAt(Math.min(end, s), frame);
-      const baseY = this.path.frameAt(Math.min(end, s), this.frameTmp).y;
-      const d = side * (ROAD_HALF_WIDTH + 1.0);
-      const wx = frame.x + frame.rx * d;
-      const wz = frame.z + frame.rz * d;
-      this.tempPos.set(wx, baseY + 0.36, wz);
-      this.tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), frame.heading);
-      this.tempScale.set(1, 1, 1);
-      postMatrices.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
-    }
-
-    // Continuous barrier colliders in 4 m segments
-    const dCol = side * (ROAD_HALF_WIDTH + 0.86);
-    for (let s = start; s < end - 0.1; s += 4) {
-      const sMid = Math.min(end, s + 2);
-      this.path.frameAt(sMid, frame);
-      const cx = frame.x + frame.rx * dCol;
-      const cz = frame.z + frame.rz * dCol;
-      const q = this.tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), frame.heading);
-      const len = Math.min(4, end - s) / 2 + 0.08;
-      const desc = RAPIER.ColliderDesc.cuboid(0.16, 0.48, len)
-        .setTranslation(cx, frame.y + 0.66, cz)
-        .setRotation({ x: q.x, y: q.y, z: q.z, w: q.w })
-        .setFriction(0.25).setRestitution(0.12);
-      colliders.push(this.addCollider(desc));
-    }
-  }
-
-  /** Tree, rock and bush placement rules live in Vegetation.ts (road-corridor safe, unit tested). */
-  private vegetationContext(index: number, s0: number, s1: number) {
-    return {
-      path: this.path, mode: this.mode, seed: this.seed, chunkIndex: index, s0, s1,
-      clearings: this.clearings, features: this.features,
-      heightAt: (s: number, d: number): number => this.heightAtSD(s, d),
-    };
-  }
-
-  private buildTrees(index: number, s0: number, s1: number, group: THREE.Group): void {
-    const trees = generateTreePlacements(this.vegetationContext(index, s0, s1));
-    if (!trees.length) return;
-    const perVariant = new Map<PineVariantId, { mats: THREE.Matrix4[]; tints: [number, number, number][] }>();
-    const axis = new THREE.Vector3(0, 1, 0);
-    for (const t of trees) {
-      const y = this.heightAtSD(t.s, t.d) - 0.2;
-      this.tempPos.set(t.x, y, t.z);
-      this.tempQuat.setFromAxisAngle(axis, t.yaw);
-      this.tempScale.set(t.scale * t.xz, t.scale, t.scale * t.xz);
-      const m = new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale);
-      let bucket = perVariant.get(t.variant);
-      if (!bucket) { bucket = { mats: [], tints: [] }; perVariant.set(t.variant, bucket); }
-      bucket.mats.push(m);
-      bucket.tints.push(t.tint);
-    }
-    const chunk = this.chunks.get(index);
-    PINE_VARIANTS.forEach((variant, vi) => {
-      const bucket = perVariant.get(variant);
-      if (!bucket || bucket.mats.length === 0) return;
-      const near = new THREE.InstancedMesh(this.treeNearGeos[vi], this.treeMat, bucket.mats.length);
-      bucket.mats.forEach((m, i) => near.setMatrixAt(i, m));
-      bucket.tints.forEach((c, i) => near.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
-      if (near.instanceColor) near.instanceColor.needsUpdate = true;
-      near.instanceMatrix.needsUpdate = true;
-      near.castShadow = true;
-      near.receiveShadow = true;
-      near.computeBoundingSphere();
-      near.name = `trees-near-${variant}-${index}`;
-      const far = new THREE.InstancedMesh(this.treeFarGeos[vi], this.farTreeMat, bucket.mats.length);
-      bucket.mats.forEach((m, i) => far.setMatrixAt(i, m));
-      far.instanceMatrix.needsUpdate = true;
-      far.castShadow = false;
-      far.receiveShadow = false;
-      far.computeBoundingSphere();
-      far.name = `trees-far-${variant}-${index}`;
-      group.add(near, far);
-      if (chunk) { chunk.nearTrees.push(near); chunk.farTrees.push(far); }
-    });
-  }
-
-  /** Low roadside shrubs outside the corridor: soft transition between snowbank and forest. */
-  private buildBushes(index: number, s0: number, s1: number, group: THREE.Group): void {
-    const bushes = generateBushPlacements(this.vegetationContext(index, s0, s1));
-    if (!bushes.length) return;
-    const inst = new THREE.InstancedMesh(this.bushGeo, this.bushMat, bushes.length);
-    const axis = new THREE.Vector3(0, 1, 0);
-    for (let i = 0; i < bushes.length; i++) {
-      const b = bushes[i];
-      this.tempPos.set(b.x, this.heightAtSD(b.s, b.d) - 0.04, b.z);
-      this.tempQuat.setFromAxisAngle(axis, b.yaw);
-      this.tempScale.set(b.scale, b.scale * 0.95, b.scale);
-      inst.setMatrixAt(i, this.tempMat.compose(this.tempPos, this.tempQuat, this.tempScale));
-      inst.setColorAt(i, this.tintColor.setRGB(b.tint[0], b.tint[1], b.tint[2]));
-    }
-    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
-    inst.instanceMatrix.needsUpdate = true;
-    inst.castShadow = false;
-    inst.receiveShadow = true;
-    inst.computeBoundingSphere();
-    inst.name = `bushes-${index}`;
-    group.add(inst);
-  }
-
-  private buildRocks(index: number, s0: number, s1: number, group: THREE.Group, colliders: RAPIER.Collider[]): void {
-    const rocks = generateRockPlacements(this.vegetationContext(index, s0, s1));
-    if (!rocks.length) return;
-    const mats: THREE.Matrix4[] = [];
-    for (const r of rocks) {
-      const baseY = this.heightAtSD(r.s, r.d);
-      this.tempPos.set(r.x, baseY - 0.12 * r.scale, r.z);
-      this.tempQuat.setFromEuler(new THREE.Euler(r.rotX, r.rotY, r.rotZ));
-      this.tempScale.set(r.sx, r.sy, r.sz);
-      mats.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
-      if (r.solid) {
-        const desc = RAPIER.ColliderDesc.ball(r.scale * 0.72)
-          .setTranslation(this.tempPos.x, this.tempPos.y + r.scale * 0.35, this.tempPos.z)
-          .setFriction(0.7).setRestitution(0.08);
-        colliders.push(this.addCollider(desc));
-      }
-    }
-    const inst = new THREE.InstancedMesh(this.rockGeo, this.rockMat, mats.length);
-    mats.forEach((m, i) => inst.setMatrixAt(i, m));
-    inst.instanceMatrix.needsUpdate = true;
-    inst.castShadow = true;
-    inst.receiveShadow = true;
-    inst.computeBoundingSphere();
-    group.add(inst);
-  }
-
-  private buildPoles(index: number, s0: number, s1: number, group: THREE.Group): void {
-    const mats: THREE.Matrix4[] = [];
-    const frame = this.frameTmp2;
-    let k = 0;
-    for (let s = Math.ceil(s0 / 12) * 12; s < s1; s += 12, k++) {
-      const side: -1 | 1 = (Math.round(s / 12) + index) % 2 === 0 ? 1 : -1;
-      // Keep poles clear of bridge trusses
-      if (this.features && s > this.features.bridgeStart - 4 && s < this.features.bridgeEnd + 4) continue;
-      const d = side * (ROAD_HALF_WIDTH + 0.55);
-      this.path.frameAt(s, frame);
-      this.tempPos.set(frame.x + frame.rx * d, this.heightAtSD(s, d) - 0.06, frame.z + frame.rz * d);
-      this.tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), frame.heading + (side > 0 ? 0.15 : -0.15));
-      this.tempScale.set(1, 1, 1);
-      mats.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
-    }
-    if (!mats.length) return;
-    const inst = new THREE.InstancedMesh(this.poleGeo, this.poleMat, mats.length);
-    mats.forEach((m, i) => inst.setMatrixAt(i, m));
-    inst.instanceMatrix.needsUpdate = true;
-    inst.castShadow = true;
-    inst.computeBoundingSphere();
-    group.add(inst);
-  }
-
-  // ------------------------------------------------------------------ lifecycle per frame
-
-  update(cameraPos: THREE.Vector3, carS: number, viewDistance = 1): void {
-    if (this.disposed) return;
-    this.mountains.position.set(cameraPos.x, 0, cameraPos.z);
-
-    if (this.mode === 'endless') {
-      // Extend the road ahead and stream chunks.
-      if (this.path.length - carS < 700) this.path.extendEndless(520);
-      const maxChunk = Math.ceil(this.path.length / CHUNK_LENGTH) - 1;
-      let builtThisFrame = 0;
-      while (this.nextChunkToBuild <= maxChunk && builtThisFrame < 1) {
-        const s0 = this.nextChunkToBuild * CHUNK_LENGTH;
-        if (s0 >= this.path.length - 4) break;
-        if (!this.chunks.has(this.nextChunkToBuild)) {
-          this.buildChunk(this.nextChunkToBuild);
-          builtThisFrame++;
-        }
-        this.nextChunkToBuild++;
-      }
-      // Unload chunks far behind.
-      for (const [idx, chunk] of [...this.chunks.entries()]) {
-        if (chunk.s1 < carS - 300) {
-          this.removeChunk(idx, chunk);
-        }
-      }
-    }
-
-    const nearDist = 82 * viewDistance;
-    const farDist = 370 * viewDistance;
-    for (const chunk of this.chunks.values()) {
-      // Distance from camera to the chunk's road segment (approx. via endpoints)
-      const f0 = this.path.frameAt(chunk.s0, this.frameTmp);
-      const x0 = f0.x, z0 = f0.z;
-      const f1s = Math.min(chunk.s1, this.path.length - 0.01);
-      const f1 = this.path.frameAt(f1s, this.frameTmp2);
-      const x1 = f1.x, z1 = f1.z;
-      const dx = x1 - x0, dz = z1 - z0;
-      const l2 = dx * dx + dz * dz || 1;
-      let t = ((cameraPos.x - x0) * dx + (cameraPos.z - z0) * dz) / l2;
-      t = clamp(t, 0, 1);
-      const px = x0 + dx * t, pz = z0 + dz * t;
-      const dist = Math.hypot(cameraPos.x - px, cameraPos.z - pz);
-      for (const m of chunk.nearTrees) m.visible = dist < nearDist;
-      for (const m of chunk.farTrees) m.visible = dist >= nearDist * 0.94 && dist < farDist;
-    }
-  }
-
-  private removeChunk(idx: number, chunk: Chunk): void {
-    for (const c of chunk.colliders) {
-      this.rapierWorld.removeCollider(c, false);
-    }
-    chunk.colliders.length = 0;
-    this.root.remove(chunk.group);
-    const shared: THREE.BufferGeometry[] = [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo];
-    chunk.group.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.isMesh && mesh.geometry && !shared.includes(mesh.geometry)) mesh.geometry.dispose();
-    });
-    this.chunks.delete(idx);
-  }
-
-  /** Number of loaded chunks (used by diagnostics / tests). */
-  get chunkCount(): number {
-    return this.chunks.size;
-  }
-
-  get stats(): { chunks: number; pathLength: number; colliders: number } {
-    let colliders = 0;
-    for (const c of this.chunks.values()) colliders += c.colliders.length;
-    return { chunks: this.chunks.size, pathLength: this.path.length, colliders };
-  }
-
-  dispose(): void {
-    if (this.disposed) return;
-    this.disposed = true;
-    for (const [idx, chunk] of [...this.chunks.entries()]) this.removeChunk(idx, chunk);
-    this.scene.remove(this.root);
-    this.scene.remove(this.mountains);
-    this.mountains.geometry.dispose();
-    (this.mountains.material as THREE.Material).dispose();
-    for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo]) g.dispose();
-    this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose();
-  }
-}
-
-/** Build a fresh Kaldvik Pass path (used by sprint and free drive). */
-export const buildKaldvikPath = (): RoadPath => RoadPath.fromSegments(KALDVIK_SEGMENTS, 1, KALDVIK_FEATURES);
-
-/** Build a fresh Endless Rally path with a fixed, seed-derived initial section. */
-export const buildEndlessPath = (seed: number): RoadPath => new RoadPath(seed);
-
-export { PHYSICS };
+  /**
+   * Endless streaming (NIVORUN 3.2). There is no maximum chunk index.
+   *  1. The path is extended until it is at least ENDLESS_PATH_LOOKAHEAD metres ahead of the car.
+   *  2. Only COMPLETE CHUNK_LENGTH chunks are built, so a chunk is never cut at the current path end
+   *     and no gap can open when the path grows later. All chunks covering
+   *     [car - CHUNK_UNLOAD_BEHIND, car + CHUNK_BUILD_AHEAD] are built in the same update (also
+   *     after a frame-rate drop or a jump); further chunks up to the generated path end are filled
+   *     within a small per-frame time budget.
+   *  3. Chunks are 
