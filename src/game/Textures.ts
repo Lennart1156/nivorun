@@ -36,12 +36,11 @@ const tileFbm = (u: number, v: number, basePeriod: number, octaves: number, seed
   let norm = 0;
   let p = basePeriod;
   for (let o = 0; o < octaves; o++) {
-    sum += amp * tileValue(u, v, basePeriod * (1 << o), seed + o * 79);
+    sum += amp * tileValue(u, v, p, seed + o * 79);
     norm += amp;
     amp *= 0.5;
     p *= 2;
   }
-  void p;
   return sum / norm;
 };
 
