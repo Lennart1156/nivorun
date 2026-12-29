@@ -402,9 +402,15 @@ export class CarVisual {
     {
       // floor + door cards + rear bulk
       rb(interior, cabMidBase.x * 1.7, 0.035, cabLen * 0.95, 0, floorY, (cabin.zWsBase + cabin.zRwBase) / 2, 0.015, 0, 0, 0, 1);
+      // Door cards sit on the glass base line: the shell narrows toward the roof, so a card at the
+      // full half-width would pierce the paint shoulder; from the floor to the glass they close the
+      // whole side of the cabin so no sight line can pass through the doors.
+      const doorOuter = cabMidBase.x;
+      const doorTop = belt - 0.015;
+      const doorBot = floorY - 0.04;
       for (const sx of [-1, 1]) {
-        rb(interior, 0.05, 0.74, cabLen * 0.86, sx * (halfW * 0.955), floorY + 0.37, (cabin.zWsBase + cabin.zRwBase) / 2, 0.014, 0, 0, 0, 2);
-        bx(alu, 0.02, 0.022, cabLen * 0.52, sx * (halfW * 0.93), belt - 0.02, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.1);
+        rb(interior, 0.05, doorTop - doorBot, cabLen * 0.955, sx * (doorOuter - 0.025), (doorTop + doorBot) / 2, (cabin.zWsBase + cabin.zRwBase) / 2, 0.014, 0, 0, 0, 2);
+        bx(alu, 0.02, 0.022, cabLen * 0.52, sx * (doorOuter - 0.045), belt - 0.02, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.1);
       }
       // dashboard: a solid knee panel runs from the floor up into the top roll so no sight line can
       // pass through the car to the road; the top roll sits below the driver's sightline so the
