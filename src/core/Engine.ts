@@ -28,6 +28,11 @@ import { GRADE_SHADER } from './GradeShader';
 import { buildDebugState, buildDiagData, buildHudData } from './Telemetry';
 import { applyRunResult, dispatchSessionEvent } from './EngineEvents';
 
+// Scratch vectors reused by the live mirror pass (no per-frame allocations).
+const _mirrorPos = new THREE.Vector3();
+const _mirrorLook = new THREE.Vector3();
+const _mirrorTmp = new THREE.Vector3();
+
 export type EngineState = 'boot' | 'menu' | 'loading' | 'playing' | 'paused' | 'results';
 export type MenuScreen = 'menu' | 'modes' | 'garage' | 'settings' | 'stats' | 'credits' | 'none';
 
@@ -84,6 +89,9 @@ export class Engine {
   private loadToken = 0;
   private currentOrbitFor: MenuScreen = 'menu';
   private fieldOfViewBase = 54;
+  private mirrorRTs: { left: THREE.WebGLRenderTarget; right: THREE.WebGLRenderTarget; center: THREE.WebGLRenderTarget } | null = null;
+  private mirrorCams: { left: THREE.PerspectiveCamera; right: THREE.PerspectiveCamera; center: THREE.PerspectiveCamera } | null = null;
+  private mirrorFrame = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -92,7 +100,7 @@ export class Engine {
     this.stats = loadStats();
     this.carConfigs = loadCarConfigs();
     this.activeCarId = loadActiveCar();
-    this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.overcast;
+    this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.after_dark;
 
     const renderer = new THREE.WebGLRenderer({
       canvas, antialias: false, powerPreference: 'high-performance', stencil: false, depth: true, alpha: false,
@@ -126,6 +134,8 @@ export class Engine {
     this.mats = new WorldMaterials(this.renderer.capabilities.getMaxAnisotropy(), this.settings.graphics.textureQuality);
     this.setupComposer();
     this.input.attach(this.canvas);
+    // Layer 1 holds live mirror glass: seen by the main camera only, skipped by mirror cameras.
+    this.rig.camera.layers.enable(1);
     this.bindGlobalEvents();
     this.ui.setLoading(0.45, 'PREPARING VEHICLE');
     await new Promise<void>((r) => requestAnimationFrame(() => r()));
@@ -193,6 +203,11 @@ export class Engine {
     this.previewPose = null;
   }
 
+  /** Weather that visual systems (sky target, fog, snow, beams, grade) use right now. */
+  private get renderWeather(): WeatherPreset {
+    return this.state === 'menu' && this.currentOrbitFor === 'garage' ? WEATHER_PRESETS.overcast : this.weather;
+  }
+
   private async buildPreview(screen: MenuScreen): Promise<void> {
     this.currentOrbitFor = screen;
     await this.ensureMaterials();
@@ -200,7 +215,7 @@ export class Engine {
     const car = this.activeCarId;
     this.session = new GameSession({
       scene: this.scene, mats: this.mats, mode: 'free', vehicleId: car, carConfig: this.carConfigs[car],
-      weather: this.weather, shadows: this.settings.graphics.shadows, spotlights: true,
+      weather: screen === 'garage' ? WEATHER_PRESETS.overcast : this.weather, shadows: this.settings.graphics.shadows, spotlights: true,
       transmission: 'auto', countdown: false,
     });
     this.session.settleForPreview();
@@ -216,7 +231,8 @@ export class Engine {
     const s = this.session;
     if (!s || (this.state !== 'menu')) return;
     s.replaceCar(this.carConfigs[this.activeCarId]);
-    s.weather = this.weather;
+    // The garage showcases paint and wheels in even overcast light.
+    s.setWeather(this.currentOrbitFor === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
     s.settleForPreview();
   }
 
@@ -262,7 +278,7 @@ export class Engine {
     this.sky.setShadowSize(g.shadowSize);
     this.sky.setShadowsEnabled(g.shadows);
     this.bloomPass.enabled = g.bloom;
-    const baseBloom = this.weather.bloom || 0.24;
+    const baseBloom = this.renderWeather.bloom || 0.24;
     this.bloomPass.strength = baseBloom * 0.85 * (0.55 + 0.45 * g.effects);
     this.bloomPass.radius = 0.32;
     this.bloomPass.threshold = 2.35;
@@ -328,14 +344,23 @@ export class Engine {
       this.currentOrbitFor = 'garage';
       if (changed) {
         this.orbitAngle = 2.35;
+        // The garage is a bright, evenly lit paint showroom even when the chosen weather is night.
+        this.sky.setWeather('overcast', true);
         if (this.session) {
           this.session.replaceCar(this.carConfigs[this.activeCarId]);
+          this.session.setWeather(WEATHER_PRESETS.overcast);
           this.session.settleForPreview();
         }
       }
     } else if (screen === 'menu' || screen === 'modes' || screen === 'credits' || screen === 'stats' || screen === 'settings') {
       if (this.currentOrbitFor === 'garage') {
-        // Keep garage car if they back out; just move the orbit camera.
+        // Keep garage car if they back out; move the orbit camera back and restore the chosen weather.
+        this.currentOrbitFor = screen;
+        this.sky.setWeather(this.weather.id, true);
+        if (this.session) {
+          this.session.setWeather(this.weather);
+          this.session.settleForPreview();
+        }
       }
     }
   }
@@ -348,7 +373,7 @@ export class Engine {
       // A different machine needs its own physics + visual build, so rebuild the preview session.
       void this.buildPreview(this.menuScreen === 'garage' ? 'garage' : this.menuScreen);
       this.orbitAngle = 2.3;
-      if (this.session) this.session.setWeather(this.weather);
+      if (this.session) this.session.setWeather(this.menuScreen === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
     }
   }
 
@@ -366,8 +391,7 @@ export class Engine {
     this.applyGraphics();
     if (ctx === 'menu') {
       if (this.session) {
-        this.session.weather = this.weather;
-        this.session.setWeather(this.weather);
+        this.session.setWeather(this.currentOrbitFor === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
       }
     } else if (this.session) {
       this.session.weather = this.weather;
@@ -419,9 +443,13 @@ export class Engine {
       this.session = session;
       this.mode = mode;
       this.onScreenChangeInternal(mode);
-      this.rig.setMode(this.rig.mode);
+      // Every driving session starts in the cockpit; all five cameras stay available with C.
+      this.rig.setMode('cockpit');
       this.rig.resetOrbit();
-      this.rig.snap(session.vehicle);
+      this.rig.snap(session.vehicle, this.settings.camera);
+      this.mirrorFrame = 0;
+      document.getElementById('hud')?.classList.add('minimal');
+      session.car.setAtmosphere(this.atmosphereFactor());
       this.input.reset();
       this.input.setEnabled(true);
       this.state = 'playing';
@@ -596,6 +624,19 @@ export class Engine {
       if (this.input.consume('reset')) {
         session.reset('manual');
       }
+      if (this.input.consume('lights')) {
+        const m = ((session.car.headMode + 1) % 3) as 0 | 1 | 2;
+        session.car.headMode = m;
+        this.ui.toast(`HEADLIGHTS · ${m === 0 ? 'OFF' : m === 1 ? 'LOW BEAM' : 'HIGH BEAM'}`);
+      }
+      if (this.input.consume('fogLights')) {
+        session.car.fogOn = !session.car.fogOn;
+        this.ui.toast(`FOG LIGHTS · ${session.car.fogOn ? 'ON' : 'OFF'}`);
+      }
+      if (this.input.consume('wipers')) {
+        const on = session.toggleWipers();
+        this.ui.toast(`WIPERS · ${on ? 'ON' : 'OFF'}`);
+      }
       if (session.vehicle.autoTransmission === false) {
         const up = this.input.consumeShiftUpEdge();
         const down = this.input.consumeShiftDownEdge();
@@ -638,7 +679,10 @@ export class Engine {
       }
     }
     const pr = this.pixelRatioEff;
-    this.effects.update(dt, camPos, this.weather, this.state === 'playing' || this.state === 'paused' || this.state === 'results' ? session?.vehicle ?? null : null, this.elapsed, pr);
+    if (session) session.car.setAtmosphere(this.atmosphereFactor());
+    const rw = this.renderWeather;
+    const beamState = session ? { on: session.car.headMode > 0 || session.car.fogOn, high: session.car.headMode === 2, dusk: 1 - clamp(rw.sunIntensity / 0.9, 0, 1) } : undefined;
+    this.effects.update(dt, camPos, rw, this.state === 'playing' || this.state === 'paused' || this.state === 'results' ? session?.vehicle ?? null : null, this.elapsed, pr, beamState);
 
     // ---- HUD + diagnostics
     if (session && (this.state === 'playing' || this.state === 'paused' || this.state === 'results')) {
@@ -677,22 +721,119 @@ export class Engine {
     const g = this.settings.graphics;
     const cam = this.rig.camera;
     const speedNorm = session && this.state === 'playing' ? clamp(session.vehicle.speedKmh / 150, 0, 1) : 0;
+    // Live mirrors: low-resolution rear views, refreshed every few frames (less often on Low).
+    if (session && this.state === 'playing') {
+      this.mirrorFrame++;
+      const every = g.preset === 'low' ? 6 : g.preset === 'medium' ? 4 : 3;
+      if (this.mirrorFrame % every === 0) this.renderMirrors(session);
+    }
     const gu = this.gradePass.uniforms;
+    const cs = this.settings.camera;
+    const playing = this.state === 'playing';
+    const cockpit = this.rig.mode === 'cockpit';
     gu.uTime.value = this.elapsed;
     const motionOn = g.motionBlur && g.effects > 0.25 && speedNorm > 0.06;
-    gu.uMotion.value = motionOn ? speedNorm * (this.rig.mode === 'cockpit' || this.rig.mode === 'hood' || this.rig.mode === 'bumper' ? 1.35 : 0.85) : 0;
-    gu.uVignette.value = this.state === 'playing' ? 0.38 : 0.3;
+    gu.uMotion.value = motionOn ? speedNorm * (cockpit || this.rig.mode === 'hood' || this.rig.mode === 'bumper' ? 1.35 : 0.85) : 0;
+    gu.uVignette.value = clamp(playing ? (cockpit ? 0.3 + 0.4 * cs.vignette : 0.3 + 0.16 * cs.vignette) : 0.28 * (0.5 + cs.vignette), 0, 0.85);
     gu.uSaturation.value = 1.08;
     gu.uContrast.value = 1.045;
     gu.uGrain.value = g.colorGrading ? 0.022 : 0.008;
+    gu.uDistort.value = playing ? cs.distortion : 0;
+    gu.uChroma.value = playing ? cs.chromatic : 0;
+    const wv = this.renderWeather;
+    const snowing = wv.snowRate > 0.05;
+    gu.uFrost.value = playing && cockpit && snowing ? clamp(0.14 + 0.26 * wv.snowRate + (wv.id === 'heavy_snow' ? 0.16 : 0), 0, 0.5) : 0;
     if (session) {
-      const base = this.weather.bloom || 0.26;
+      const base = wv.bloom || 0.26;
       this.bloomPass.strength = base * 1.25 * (0.55 + 0.45 * g.effects) * (this.state === 'playing' ? 1 : 0.85);
     }
     void cam;
     void dt;
     this.renderer.info.reset();
     this.composer.render(dt);
+  }
+
+  /** How strongly snow, fog and darkness reveal the headlight cones (0..1.25). */
+  private atmosphereFactor(): number {
+    const w = this.renderWeather;
+    const fogF = clamp(w.fogDensity * 90, 0, 1);
+    const dark = 1 - clamp(w.sunIntensity / 0.9, 0, 1);
+    return clamp((w.snowRate * 0.85 + fogF + (w.id === 'heavy_snow' ? 0.3 : 0.08)) * (0.15 + 0.85 * dark), 0.05, 1.25);
+  }
+
+  /** Create the mirror render targets once and bind them to the active car's mirror glass. */
+  private ensureMirrors(session: GameSession): void {
+    if (!this.mirrorRTs) {
+      const mk = (w: number, h: number): THREE.WebGLRenderTarget => {
+        const rt = new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, depthBuffer: true });
+        // Mirror glass shows the rear view flipped left-to-right, like a real mirror.
+        rt.texture.wrapS = THREE.RepeatWrapping;
+        rt.texture.repeat.x = -1;
+        rt.texture.offset.x = 1;
+        return rt;
+      };
+      this.mirrorRTs = { left: mk(192, 96), right: mk(192, 96), center: mk(320, 80) };
+      const cam = (fov: number, aspect: number): THREE.PerspectiveCamera => {
+        const c = new THREE.PerspectiveCamera(fov, aspect, 0.25, 180);
+        c.layers.set(0);
+        return c;
+      };
+      this.mirrorCams = { left: cam(15, 2), right: cam(15, 2), center: cam(17, 4) };
+    }
+    const mats = session.car.mirrorMats;
+    if (mats.left.map !== this.mirrorRTs.left.texture) {
+      // White base colour so the render-target image is shown unmodified.
+      mats.left.color.setHex(0xffffff); mats.left.map = this.mirrorRTs.left.texture; mats.left.needsUpdate = true;
+      mats.right.color.setHex(0xffffff); mats.right.map = this.mirrorRTs.right.texture; mats.right.needsUpdate = true;
+      mats.center.color.setHex(0xffffff); mats.center.map = this.mirrorRTs.center.texture; mats.center.needsUpdate = true;
+    }
+  }
+
+  /** Render the three mirror views from low-resolution cameras placed at the mirror glass. */
+  private renderMirrors(session: GameSession): void {
+    const mats0 = session.car.mirrorMats;
+    if (!this.settings.camera.mirrors) {
+      // Mirrors disabled: unbind the live view once so the glass shows dark tinted glass, not a frozen frame.
+      if (mats0.left.map) {
+        for (const k of ['left', 'right', 'center'] as const) {
+          mats0[k].map = null; mats0[k].color.setHex(0x10151d); mats0[k].needsUpdate = true;
+        }
+      }
+      return;
+    }
+    this.ensureMirrors(session);
+    const cams = this.mirrorCams, rts = this.mirrorRTs;
+    if (!cams || !rts) return;
+    const car = session.car;
+    const renderer = this.renderer;
+    const prevRT = renderer.getRenderTarget();
+    const prevShadow = renderer.shadowMap.autoUpdate;
+    car.root.visible = false;
+    renderer.shadowMap.autoUpdate = false;
+    const q = session.vehicle.quaternion;
+    const pos = _mirrorPos, look = _mirrorLook, tmp = _mirrorTmp;
+    const pass = (name: 'left' | 'right' | 'center', dx: number, camera: THREE.PerspectiveCamera, rt: THREE.WebGLRenderTarget): void => {
+      const mesh = car.mirrorMeshes[name];
+      if (!mesh) return;
+      mesh.getWorldPosition(pos);
+      // The interior mirror looks back from behind the cabin (otherwise the seats and roof header fill
+      // the mirror with the dark interior instead of the road just driven).
+      if (name === 'center') pos.addScaledVector(tmp.set(0, 0, 1).applyQuaternion(q), 2.15);
+      look.set(dx, -0.03, 1).applyQuaternion(q).add(pos);
+      camera.position.copy(pos);
+      camera.up.set(0, 1, 0).applyQuaternion(q);
+      camera.lookAt(look);
+      camera.updateMatrixWorld();
+      renderer.setRenderTarget(rt);
+      renderer.clear();
+      renderer.render(this.scene, camera);
+    };
+    pass('left', -0.24, cams.left, rts.left);
+    pass('right', 0.24, cams.right, rts.right);
+    pass('center', 0, cams.center, rts.center);
+    car.root.visible = true;
+    renderer.shadowMap.autoUpdate = prevShadow;
+    renderer.setRenderTarget(prevRT);
   }
 
   private buildDiag(s: GameSession | null): DiagData {
