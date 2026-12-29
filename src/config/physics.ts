@@ -40,37 +40,37 @@ export const SURFACES: Record<SurfaceId, SurfaceProps> = {
   dry_asphalt: {
     id: 'dry_asphalt', name: 'Dry Asphalt', mu: 1.06, rollRes: 0.014,
     latB: 9.5, latC: 1.48, latE: 0.55, longB: 14, longC: 1.55, longE: 0.4,
-    trackColor: 0x14171b, trackStrength: 0.32, spray: 0, dust: 0.12, skidAudio: 0.9, rumble: 0.15,
+    trackColor: 0x0f1216, trackStrength: 0.44, spray: 0, dust: 0.12, skidAudio: 0.9, rumble: 0.15,
   },
   wet_asphalt: {
     id: 'wet_asphalt', name: 'Wet Asphalt', mu: 0.82, rollRes: 0.018,
     latB: 8.6, latC: 1.45, latE: 0.6, longB: 12, longC: 1.5, longE: 0.45,
-    trackColor: 0x0e1115, trackStrength: 0.22, spray: 0.35, dust: 0.02, skidAudio: 0.75, rumble: 0.15,
+    trackColor: 0x0b0e12, trackStrength: 0.34, spray: 0.35, dust: 0.02, skidAudio: 0.75, rumble: 0.15,
   },
   packed_snow: {
     id: 'packed_snow', name: 'Packed Snow', mu: 0.52, rollRes: 0.03,
     latB: 6.8, latC: 1.4, latE: 0.7, longB: 9.5, longC: 1.5, longE: 0.5,
-    trackColor: 0x9fb6cc, trackStrength: 0.6, spray: 0.65, dust: 0, skidAudio: 0.35, rumble: 0.3,
+    trackColor: 0x738dab, trackStrength: 0.8, spray: 0.65, dust: 0, skidAudio: 0.35, rumble: 0.3,
   },
   loose_snow: {
     id: 'loose_snow', name: 'Loose Snow', mu: 0.38, rollRes: 0.065,
     latB: 5.8, latC: 1.32, latE: 0.75, longB: 8, longC: 1.45, longE: 0.55,
-    trackColor: 0x8aa3bd, trackStrength: 0.75, spray: 0.95, dust: 0, skidAudio: 0.2, rumble: 0.45,
+    trackColor: 0x6984a3, trackStrength: 0.9, spray: 0.95, dust: 0, skidAudio: 0.2, rumble: 0.45,
   },
   deep_snow: {
     id: 'deep_snow', name: 'Deep Snow', mu: 0.34, rollRes: 0.16,
     latB: 5.2, latC: 1.3, latE: 0.8, longB: 7, longC: 1.4, longE: 0.6,
-    trackColor: 0x7f9ab7, trackStrength: 0.9, spray: 1.0, dust: 0, skidAudio: 0.1, rumble: 0.6,
+    trackColor: 0x6e89a8, trackStrength: 1.0, spray: 1.0, dust: 0, skidAudio: 0.1, rumble: 0.6,
   },
   ice: {
     id: 'ice', name: 'Ice', mu: 0.2, rollRes: 0.006,
     latB: 4.0, latC: 1.25, latE: 0.85, longB: 4.5, longC: 1.3, longE: 0.7,
-    trackColor: 0xcfe0ee, trackStrength: 0.35, spray: 0.15, dust: 0, skidAudio: 0.5, rumble: 0.08,
+    trackColor: 0x7d98b3, trackStrength: 0.6, spray: 0.15, dust: 0, skidAudio: 0.5, rumble: 0.08,
   },
   gravel: {
     id: 'gravel', name: 'Gravel', mu: 0.66, rollRes: 0.045,
     latB: 7.2, latC: 1.35, latE: 0.75, longB: 9, longC: 1.45, longE: 0.55,
-    trackColor: 0x4a453f, trackStrength: 0.55, spray: 0.25, dust: 0.85, skidAudio: 0.6, rumble: 0.55,
+    trackColor: 0x3b352f, trackStrength: 0.65, spray: 0.25, dust: 0.85, skidAudio: 0.6, rumble: 0.55,
   },
 };
 

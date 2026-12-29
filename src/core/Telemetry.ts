@@ -75,6 +75,9 @@ export interface DebugContext {
   screenW: number;
   screenH: number;
   pixelRatioEff: number;
+  drawCalls?: number;
+  triangles?: number;
+  autoFxReduced?: boolean;
 }
 
 /** Screen-space debug info for browser QA. */
@@ -88,4 +91,5 @@ export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Recor
     onRoad: s.vehicle.onRoad, score: Math.round(s.score + s.pending), multiplier: s.multiplier, cam: ctx.cameraMode,
   } : null,
   fps: Math.round(ctx.fps), resolution: [ctx.screenW, ctx.screenH], pixelRatio: ctx.pixelRatioEff,
+  render: { calls: ctx.drawCalls ?? 0, triangles: ctx.triangles ?? 0, autoEffectsReduced: !!ctx.autoFxReduced },
 });
