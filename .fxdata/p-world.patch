@@ -1,0 +1,211 @@
+diff --git a/src/game/DriftArena.ts b/src/game/DriftArena.ts
+index 03bde9d..d4c1c6c 100644
+--- a/src/game/DriftArena.ts
++++ b/src/game/DriftArena.ts
+@@ -2,8 +2,10 @@ import * as THREE from 'three';
+ import RAPIER from '@dimforge/rapier3d-compat';
+ import { clamp, fbm2, Rng, smoothstep, valueNoise2 } from '../core/math';
+ import type { GroundProvider, GroundSample } from '../physics/Ground';
+-import { clampSurfaceGlare, type WorldMaterials } from './Textures';
++import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
+ import { buildMountainsGeometry, buildPineGeometry, colorize, makeBannerTexture } from './Props';
++import { attachLakeReflection, LakeReflection } from './LakeReflection';
++import { buildContactShadeGeometry, createContactShadeMaterial, type ShadeSpot } from './ContactShade';
+ 
+ export const ARENA_RADIUS = 58;
+ export const ARENA_ICE_RADIUS = 30;
+@@ -24,12 +26,15 @@ export class DriftArena implements GroundProvider {
+   private readonly materials: THREE.Material[] = [];
+   private readonly colliders: RAPIER.Collider[] = [];
+   private readonly seed = 90210;
++  private readonly shadeMat: THREE.MeshBasicMaterial;
++  private lakeReflection: LakeReflection | null = null;
+   private disposed = false;
+ 
+   constructor(scene: THREE.Scene, rapierWorld: RAPIER.World, mats: WorldMaterials) {
+     this.scene = scene;
+     this.rapierWorld = rapierWorld;
+     this.mats = mats;
++    this.shadeMat = createContactShadeMaterial();
+     this.root.name = 'drift-arena';
+     scene.add(this.root);
+ 
+@@ -214,10 +219,23 @@ export class DriftArena implements GroundProvider {
+       map: tex, color: 0xffffff, roughness: 0.3, metalness: 0.04, clearcoat: 0.9, clearcoatRoughness: 0.12,
+       envMapIntensity: 1.2,
+     });
++    // Planar mirror across the frozen lake (the ice circle around the world origin).
++    const padY = 0.012;
++    const lake = new LakeReflection({ planeY: padY, radius: ARENA_ICE_RADIUS });
++    this.lakeReflection = lake;
++    attachLakeReflection(padMat, lake);
+     const pad = new THREE.Mesh(padGeo, padMat);
+-    pad.position.y = 0.012;
++    pad.position.y = padY;
+     pad.receiveShadow = true;
+     pad.name = 'drift-pad';
++    // The pad renders its own mirrored view just before the main camera draws it. Car mirror
++    // cameras only have layer 0; the main camera also has layer 1 (live mirror glass).
++    pad.onBeforeRender = (renderer, scene, camera) => {
++      const cam = camera as THREE.PerspectiveCamera;
++      if (!pad.visible || !cam.isPerspectiveCamera) return;
++      if ((cam.layers.mask & 2) === 0) return;
++      lake.render(renderer, scene, cam, pad);
++    };
+     this.root.add(pad);
+     this.geometries.push(padGeo);
+     this.materials.push(padMat);
+@@ -243,7 +261,7 @@ export class DriftArena implements GroundProvider {
+     const apronMat = new THREE.MeshStandardMaterial({
+       map, normalMap: nmap, normalScale: new THREE.Vector2(0.9, 0.9), color: 0xe6eff8, roughness: 0.93, metalness: 0, envMapIntensity: 0.45,
+     });
+-    clampSurfaceGlare(apronMat);
++    clampSurfaceGlare(apronMat, GLARE_LIMIT, SNOW_SCATTER);
+     this.apronTextures.push(map, nmap);
+     const apron = new THREE.Mesh(apronGeo, apronMat);
+     apron.receiveShadow = true;
+@@ -256,7 +274,7 @@ export class DriftArena implements GroundProvider {
+     const rng = new Rng(this.seed + 12);
+     const bankGeo = new THREE.IcosahedronGeometry(1, 1);
+     const bankMat = new THREE.MeshStandardMaterial({ color: 0xe9f1f8, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.5 });
+-    clampSurfaceGlare(bankMat);
++    clampSurfaceGlare(bankMat, GLARE_LIMIT, SNOW_SCATTER);
+     const count = 96;
+     const inst = new THREE.InstancedMesh(bankGeo, bankMat, count);
+     const m = new THREE.Matrix4();
+@@ -358,6 +376,8 @@ export class DriftArena implements GroundProvider {
+     const tmpQ = new THREE.Quaternion();
+     const tmpP = new THREE.Vector3();
+     const tmpS = new THREE.Vector3();
++    const shadeSpots: ShadeSpot[] = [];
++    const arenaGround = (x: number, z: number): number => clamp((Math.hypot(x, z) - 63) * 0.18, 0, 8);
+     const placeTree = (inst: THREE.InstancedMesh, idx: number, rMin: number, rMax: number) => {
+       const a = rng.range(0, Math.PI * 2);
+       const rr = rMin + Math.pow(rng.next(), 1.2) * (rMax - rMin);
+@@ -369,6 +389,8 @@ export class DriftArena implements GroundProvider {
+       tmpS.set(sc, sc * rng.range(0.9, 1.2), sc);
+       const mtx = new THREE.Matrix4().compose(tmpP, tmpQ, tmpS);
+       inst.setMatrixAt(idx, mtx);
++      // Ambient occlusion: soft shade on the snow under the nearer pines.
++      if (rr < 125) shadeSpots.push({ x, z, radius: Math.max(1.2, 2.0 * sc), groundAt: arenaGround });
+     };
+     for (let i = 0; i < nearCount; i++) placeTree(near, i, 66, 125);
+     for (let i = 0; i < farCount; i++) placeTree(far, i, 100, 200);
+@@ -379,6 +401,14 @@ export class DriftArena implements GroundProvider {
+     near.computeBoundingSphere();
+     far.computeBoundingSphere();
+     this.root.add(near, far);
++    const shadeGeo = buildContactShadeGeometry(shadeSpots, 8);
++    if (shadeGeo) {
++      const shade = new THREE.Mesh(shadeGeo, this.shadeMat);
++      shade.name = 'arena-tree-shade';
++      shade.renderOrder = 1;
++      this.root.add(shade);
++      this.geometries.push(shadeGeo);
++    }
+   }
+ 
+   private buildMountains(): void {
+@@ -428,6 +458,10 @@ export class DriftArena implements GroundProvider {
+     for (const t of this.apronTextures) t.dispose();
+     for (const g of this.geometries) g.dispose();
+     for (const m of new Set(this.materials)) m.dispose();
++    this.lakeReflection?.dispose();
++    this.lakeReflection = null;
++    this.shadeMat.map?.dispose();
++    this.shadeMat.dispose();
+     this.mountains.geometry.dispose();
+     (this.mountains.material as THREE.Material).dispose();
+   }
+diff --git a/src/game/RoadWorld.ts b/src/game/RoadWorld.ts
+index a95426c..6da1257 100644
+--- a/src/game/RoadWorld.ts
++++ b/src/game/RoadWorld.ts
+@@ -6,7 +6,8 @@ import type { GroundProvider, GroundSample } from '../physics/Ground';
+ import {
+   KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame, type RoadProjection,
+ } from './RoadPath';
+-import { clampSurfaceGlare, type WorldMaterials } from './Textures';
++import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
++import { buildContactShadeGeometry, createContactShadeMaterial, type ShadeSpot } from './ContactShade';
+ import {
+   buildBridge, buildBushGeometry, buildCabin, buildGantry, buildMountainsGeometry, buildPineGeometry, buildRoadSign, buildRockGeometry,
+   buildSnowPoleGeometry,
+@@ -88,6 +89,7 @@ export class RoadWorld implements GroundProvider {
+   private readonly steelMat: THREE.MeshStandardMaterial;
+   private readonly postMat: THREE.MeshStandardMaterial;
+   private readonly postGeo: THREE.BoxGeometry;
++  private readonly shadeMat: THREE.MeshBasicMaterial;
+ 
+   private readonly features: typeof KALDVIK_FEATURES | null;
+   private readonly clearings: Clearing[] = [];
+@@ -130,12 +132,15 @@ export class RoadWorld implements GroundProvider {
+     this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
+     this.postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.16);
+     this.railSnowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 });
++    this.shadeMat = createContactShadeMaterial();
+     // Close-range headlight pools on snow, rails and roadside props must not bloom into a white
+     // glare (see clampSurfaceGlare): the rail, snow strip, bank snow and props stay bright but
+-    // below the bloom threshold.
+-    for (const m of [this.treeMat, this.farTreeMat, this.bushMat, this.rockMat, this.poleMat, this.steelMat, this.postMat, this.railSnowMat]) {
+-      clampSurfaceGlare(m);
+-    }
++    // below the bloom threshold. Snow-bearing materials also get the soft subsurface glow.
++    const surfaceMats: [THREE.MeshStandardMaterial, number][] = [
++      [this.treeMat, SNOW_SCATTER * 0.5], [this.farTreeMat, SNOW_SCATTER * 0.5], [this.bushMat, SNOW_SCATTER * 0.5],
++      [this.rockMat, SNOW_SCATTER * 0.5], [this.poleMat, 0], [this.steelMat, 0], [this.postMat, 0], [this.railSnowMat, SNOW_SCATTER],
++    ];
++    for (const [m, scatter] of surfaceMats) clampSurfaceGlare(m, GLARE_LIMIT, scatter);
+ 
+     // Distant mountains (camera-following backdrop)
+     const mGeo = buildMountainsGeometry(5);
+@@ -576,6 +581,8 @@ export class RoadWorld implements GroundProvider {
+     if (!trees.length) return;
+     const perVariant = new Map<PineVariantId, { mats: THREE.Matrix4[]; tints: [number, number, number][] }>();
+     const axis = new THREE.Vector3(0, 1, 0);
++    const shadeSpots: ShadeSpot[] = [];
++    const shadeFrame = createRoadFrame();
+     for (const t of trees) {
+       const y = this.heightAtSD(t.s, t.d) - 0.2;
+       this.tempPos.set(t.x, y, t.z);
+@@ -586,6 +593,17 @@ export class RoadWorld implements GroundProvider {
+       if (!bucket) { bucket = { mats: [], tints: [] }; perVariant.set(t.variant, bucket); }
+       bucket.mats.push(m);
+       bucket.tints.push(t.tint);
++      // Ambient occlusion: soft shade on the snow under the canopy, conforming to the ground.
++      this.path.frameAt(t.s, shadeFrame);
++      const ts = t.s, td = t.d, tx = t.x, tz = t.z;
++      const ftx = shadeFrame.tx, ftz = shadeFrame.tz, frx = shadeFrame.rx, frz = shadeFrame.rz;
++      shadeSpots.push({
++        x: tx, z: tz, radius: Math.max(1.0, t.canopy * 0.78),
++        groundAt: (x: number, z: number): number => {
++          const ox = x - tx, oz = z - tz;
++          return this.heightAtSD(ts + ox * ftx + oz * ftz, td + ox * frx + oz * frz);
++        },
++      });
+     }
+     const chunk = this.chunks.get(index);
+     PINE_VARIANTS.forEach((variant, vi) => {
+@@ -610,6 +628,13 @@ export class RoadWorld implements GroundProvider {
+       group.add(near, far);
+       if (chunk) { chunk.nearTrees.push(near); chunk.farTrees.push(far); }
+     });
++    const shadeGeo = buildContactShadeGeometry(shadeSpots, 8);
++    if (shadeGeo) {
++      const shade = new THREE.Mesh(shadeGeo, this.shadeMat);
++      shade.name = `tree-shade-${index}`;
++      shade.renderOrder = 1;
++      group.add(shade);
++    }
+   }
+ 
+   /** Low roadside shrubs outside the corridor: soft transition between snowbank and forest. */
+@@ -779,6 +804,8 @@ export class RoadWorld implements GroundProvider {
+     (this.mountains.material as THREE.Material).dispose();
+     for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo]) g.dispose();
+     this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose(); this.railSnowMat.dispose();
++    this.shadeMat.map?.dispose();
++    this.shadeMat.dispose();
+   }
+ }
+ 
