@@ -14,7 +14,7 @@ over the frozen **Kaldvik Pass** across seven weather conditions and seven surfa
 | Mode | Description |
 | --- | --- |
 | **Kaldvik Sprint** | One timed 1.80 km stage up the pass: packed snow, loose snow, ice, wet and dry asphalt, a frozen gravel bridge and six split checkpoints before the flying finish. |
-| **Endless Rally** | A procedurally streamed road that never ends. Points bank automatically over distance; chase your longest run. |
+| **Endless Rally** | A procedurally streamed road with no distance limit (verified past 20 km). Complete 160 m chunks stream with a 1.5 km generated path ahead; points bank automatically over distance; chase your longest run. |
 | **Drift Challenge** | 90 seconds on the frozen lake pad. Hold slides to build a combo multiplier and bank it before the link timer expires. Floodlights, bonfires, ice banks. |
 | **Free Drive** | The full pass with no clock. Change weather on the fly from the pause menu. |
 
@@ -128,6 +128,15 @@ Keys can be rebound in Settings → Controls. URL parameters `?quality=low|mediu
   scratch roughness map, sculpted mirror housings, soft volumetric headlight cones, darker
   mountain silhouettes with rim light, a moon disc with halo, soft-edged aurora curtains,
   cracked asphalt, stronger surface-specific tyre tracks and snow spray.
+- **3.2 endless world stability:** road stations map to exact path samples (no index drift at any
+  distance), chunks are generated in the background with a minimum 700 m build-ahead, ground
+  projection tracks the road section under the car even where two sections pass close, ground
+  recovery is measured against the local ground surface (no absolute altitude floor), and a
+  self-overlap guard plus an altitude bias keep the generated road apart and inside a height band.
+  Dev ground debug (`?debug=1`) records world position, vertical velocity, road distance,
+  lateral offset, per-wheel ground height and normal, grounded wheel count, query path indices,
+  generated path length, loaded chunk indices and the chunk cursor; read it with
+  `window.__nivorun.debugState().ground`.
 - **Adaptive quality** lowers the render scale in steps when the average frame rate falls below
   40 FPS, and on very slow devices (below 34 FPS at the minimum scale) also reduces snow and
   spray particle density; it raises the scale again above 57 FPS, restores the particles above
@@ -146,7 +155,7 @@ Keys can be rebound in Settings → Controls. URL parameters `?quality=low|mediu
 - **Physics:** Rapier 3D (`@dimforge/rapier3d-compat` 0.21, WASM), fixed 60 Hz simulation
   (`PHYSICS.fixedDt = 1/60`) with an accumulator, decoupled from render frame rate.
 - **Audio:** Web Audio API synthesis.
-- **Tests:** Vitest (unit) + a Playwright-driven browser smoke test (`e2e/smoke.mjs`).
+- **Tests:** Vitest (unit) + a Playwright-driven browser smoke test (`e2e/smoke.mjs`), a road-corridor pixel audit (`e2e/corridor.mjs`) and a 20 km long-distance browser drive (`e2e/longdrive.mjs`).
 - **Lint:** ESLint 9 + typescript-eslint.
 - **Deployment:** GitHub Actions → GitHub Pages (`.github/workflows/deploy.yml`).
 
@@ -168,8 +177,9 @@ npm run dev        # http://localhost:3004
 | `npm test` | Vitest unit tests (physics + road path) |
 | `npm run test:e2e` | Browser smoke test (needs Playwright + Chromium; starts its own preview server) |
 | `npm run test:corridor` | Road-corridor visual pixel audit along Kaldvik Pass (driver + overhead views, needs a production build) |
+| `npm run test:long` | Long-distance Endless Rally browser drive to 20 km with screenshots and support/chunk checks (~5-8 min on software GL) |
 
-### Unit tests (`tests/` — 52 tests in 7 files)
+### Unit tests (`tests/` — 69 tests in 9 files)
 - `physics.test.ts` (8 tests) — real Rapier + `VehiclePhysics` simulations: settling on the
   suspension at rest; acceleration, gear shifts and braking to a stop; left/right steering yaw
   response; rotation under handbrake + steering; surface grip ordering (asphalt > packed snow >
@@ -196,6 +206,20 @@ npm run dev        # http://localhost:3004
   roughness), physical PBR glass recipe, surface-specific tyre-track colours, headlight/fog-lamp
   beam table, and corridor configuration margins.
 - `cockpit.test.ts` (5 tests) — cockpit geometry and dashboard canvas contracts.
+- `world32.test.ts` (13 tests) — 3.2 endless streaming: complete gap-free chunks to 21 km for two
+  seeds (guaranteed build-ahead, bounded unload, exact ground at the car), forward jump and
+  backward jump catch-up, exact station → sample mapping on Kaldvik and Endless, deterministic
+  generation, self-overlap and altitude bounds (default seeds to 24 km, more seeds to 6 km),
+  continuity tracking on a synthetic road whose legs pass 14 m apart (global search picks the
+  other leg, tracked search stays), continuous finite ground across every chunk boundary for two
+  seeds, four-wheel ground on sharp curves and at road ends, tree clearance in built endless
+  chunks (near/far LOD counts equal), corridor rules on a straight road, a 27 m hairpin and
+  chunk boundaries for five seeds.
+- `physics32.test.ts` (4 tests) — 3.2 ground support: relative recovery rule (deep altitude is
+  not a fall, depth below local ground is), four-wheel settling at 4 km and 8 km, autopilot drive
+  with real Rapier physics on four endless seeds (zero ground faults, no non-finite values, no
+  support loss, no station jumps), and a road descending below -45 m where the car stays
+  supported (the old absolute `y < -30` floor would have reset it).
 
 ### Browser smoke test (`e2e/smoke.mjs` — 39 checks)
 Drives the **production build** in headless Chromium and checks 39 behaviours end-to-end: live
@@ -252,6 +276,23 @@ vegetation or rock pixel, empty mask or console error exits with code 1. `shots/
 shows the deliberate control run with the corridor pushed onto the road, where the audit fails
 (1,121 foliage pixels and 331 rock pixels at the s = 222 m overhead station).
 
+### Long-distance browser test (`e2e/longdrive.mjs` — 20 km)
+Starts **Endless Rally** in the production build through the real menu action, drives with the
+look-ahead autopilot in live `playing` state (real `GameSession.update` + `RoadWorld.update`
+calls) and takes screenshots at **5,400 m, 5,500 m, 5,600 m, 8,000 m, 10,000 m and 20,000 m**
+(`shots/longdrive-<checkpoint>.png`). The run fails when the session stops or finishes, the car
+is reset, ground queries return non-finite values (`groundFaults`), a wheel loses support (zero
+grounded wheels for more than 0.3 s on the road / 0.7 s anywhere), the loaded chunks have a gap,
+the generated path falls less than 1.1 km ahead, the station jumps more than 1.5 m per step, a
+console/page error occurs, or the `?debug=1` ground debug trace records an incident. The report
+`shots/longdrive-report.json` stores every checkpoint, the minimum road altitude reached and a
+summary of the ground debug trace.
+
+```bash
+npm run build && npm run test:long        # full 20 km run
+LONGDRIVE_MAX=11000 LONGDRIVE_QUALITY=low npm run test:long   # shorter local run
+```
+
 ## Project structure
 ```
 src/
@@ -265,9 +306,10 @@ src/
   cameras/CameraRig.ts    chase / cockpit / hood / bumper / orbit cameras
   audio/AudioEngine.ts    synthesized engine, tyres, wind, impacts, music
   ui/UI.ts + style.css    HUD, menus, garage, settings, stats, credits, results, touch
-tests/                    Vitest unit tests (incl. corridor.test.ts, render.test.ts, cockpit.test.ts)
+tests/                    Vitest unit tests (incl. corridor.test.ts, world32.test.ts, physics32.test.ts, render.test.ts, cockpit.test.ts)
 e2e/smoke.mjs             Playwright browser smoke test
 e2e/corridor.mjs          Road-corridor visual pixel audit (3.1)
+e2e/longdrive.mjs         20 km Endless Rally long-distance browser drive (3.2)
 e2e/visual.mjs            Visual QA capture (20 views + mobile + corridor audit)
 public/                   favicon.svg, ASSET_LICENSES.md
 .github/workflows/        deploy.yml (GitHub Pages)
@@ -284,8 +326,9 @@ Pushing to `main` (or running the workflow manually) triggers **Deploy NIVORUN t
 The workflow checks out the repository, sets up Node.js 22 with npm caching, installs the exact
 dependency tree with `npm ci` from the committed `package-lock.json`, installs the Playwright
 Chromium browser, runs `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and the
-browser end-to-end suite (`npm run test:e2e`) and the road-corridor visual audit (`npm run
-test:corridor`) against the production preview, uploads the test screenshots and corridor report
+browser end-to-end suite (`npm run test:e2e`), the road-corridor visual audit (`npm run
+test:corridor`) and the long-distance Endless Rally drive (`npm run test:long`) against the
+production preview, uploads the test screenshots and reports
 as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The Vite
 `base` is `./`, so the build works under the `/nivorun/` project subpath.
 
@@ -295,6 +338,11 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
   GPU frame rates depend on hardware and are controlled by the quality presets / adaptive quality.
 - Gamepad support follows the standard "Xbox-style" mapping and is verified with a stub object,
   not physical hardware, in the automated test.
+- Endless Rally's self-overlap guard keeps the generated road sections apart on the shipped seed
+  (no two sections more than 160 m apart along the road come within 40 m of each other over
+  24 km); on some other test seeds a rare road crossing can still occur beyond ~8 km. Continuity
+  tracking keeps driving, ground sampling and the corridor rules correct there, but the two road
+  ribbons can visibly overlap at that far point.
 - The target hardware for the 60 FPS goal is a desktop with an NVIDIA RTX 3070 Ti 8 GB and 16 GB
   RAM at 1920x1080. That GPU was not available in the build environment; the frame-time numbers
   in the project report come from a software rasteriser (SwiftShader) and are not GPU benchmarks.
