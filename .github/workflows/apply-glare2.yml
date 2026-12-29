@@ -1,0 +1,66 @@
+name: Apply glare fix patch v2
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply and verify the glare fix patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed 's/bXBvcnQgeCBGSU5J/bXBvcnQgeyBGSU5J/' .github/workflows/apply-glare.yml > /tmp/apply-fixed.yml
+          awk '/<<.B64.$/{f=1;next} /^ *B64 *$/{f=0} f' /tmp/apply-fixed.yml | tr -d ' \n' | base64 -d > /tmp/glare.patch
+          got=$(git hash-object /tmp/glare.patch)
+          echo "glare.patch $got"
+          if [ "$got" != "035029aa0154a46eaf4d2dacd251c7252d1c5fcf" ]; then
+            echo "PATCH HASH MISMATCH: $got"
+            exit 1
+          fi
+          git apply --check /tmp/glare.patch
+          git apply /tmp/glare.patch
+          check() {
+            local got
+            got=$(git hash-object "$1")
+            echo "$1 $got"
+            if [ "$got" != "$2" ]; then
+              echo "HASH MISMATCH for $1: got $got, expected $2"
+              exit 1
+            fi
+          }
+          check src/game/Textures.ts 7696ee06923dbe5afb036ec155f40944e625c884
+          check src/game/RoadWorld.ts 2e6c9b3b3950cf01df1b1f21238057e90506387a
+          check tests/render.test.ts 58524fedd9e15a1e391ae9883972565951a14599
+          echo "Patch applied and hashes match."
+
+      - name: Commit the glare fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/game/Textures.ts src/game/RoadWorld.ts tests/render.test.ts
+          MSG=$(printf 'Stop close headlight glare blooming on road-side snow, rail and props\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
+
+      - name: Remove the temporary helper workflows
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm -q .github/workflows/apply-glare2.yml .github/workflows/apply-glare.yml .github/workflows/fix-apply.yml
+          MSG=$(printf 'Remove temporary patch helper workflows\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
