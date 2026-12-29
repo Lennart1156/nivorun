@@ -17,7 +17,15 @@ uniform vec3 uBox;
 uniform vec3 uWind;
 uniform float uSpeed;
 uniform float uPixelRatio;
+uniform float uBeam;
+uniform float uBeamHi;
+uniform vec3 uCarPos;
+uniform vec3 uCarRight;
+uniform vec3 uCarUp;
+uniform vec3 uCarBack;
+uniform float uLh;
 varying float vFade;
+varying float vBeam;
 void main() {
   vec3 p = aSeed * uBox;
   p.x += uWind.x * uTime * uSpeed;
@@ -30,7 +38,23 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
   float dist = -mv.z;
-  gl_PointSize = min(aSize * uPixelRatio * 150.0 / max(dist, 1.2), 22.0 * uPixelRatio);
+  // Headlight beams: flakes that pass through a low or high beam light up warmly.
+  float beam = 0.0;
+  if (uBeam > 0.001) {
+    vec3 d = p - uCarPos;
+    vec3 b = vec3(dot(d, uCarRight), dot(d, uCarUp) + 0.62, dot(d, uCarBack));
+    float ahead = -b.z - (uLh + 0.06);
+    float reach = uBeamHi > 0.5 ? 78.0 : 44.0;
+    if (ahead > 0.0 && ahead < reach) {
+      float cx = b.x < 0.0 ? -0.55 : 0.55;
+      float dy = b.y - 0.78 + ahead * (uBeamHi > 0.5 ? 0.02 : 0.045);
+      float r = length(vec2(b.x - cx, dy)) / (0.3 + ahead * (uBeamHi > 0.5 ? 0.19 : 0.3));
+      float core = 1.0 - smoothstep(0.5, 1.0, r);
+      beam = core * exp(-ahead * (uBeamHi > 0.5 ? 0.03 : 0.05)) * smoothstep(0.2, 1.6, ahead) * uBeam;
+    }
+  }
+  vBeam = clamp(beam, 0.0, 1.0);
+  gl_PointSize = min(aSize * uPixelRatio * 150.0 / max(dist, 1.2) * (1.0 + vBeam * 0.5), 26.0 * uPixelRatio);
   vFade = smoothstep(1.0, 2.8, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
 }
 `;
@@ -39,13 +63,16 @@ const SNOW_FRAG = /* glsl */ `
 precision highp float;
 uniform float uOpacity;
 uniform vec3 uColor;
+uniform vec3 uBeamColor;
 varying float vFade;
+varying float vBeam;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
   float d = length(c);
-  float a = smoothstep(0.5, 0.12, d) * uOpacity * vFade;
+  float a = smoothstep(0.5, 0.12, d) * uOpacity * vFade * (1.0 + vBeam * 1.6);
   if (a < 0.01) discard;
-  gl_FragColor = vec4(uColor, a);
+  vec3 col = mix(uColor, uBeamColor, clamp(vBeam * 0.9, 0.0, 1.0));
+  gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
 }
 `;
 
@@ -232,6 +259,8 @@ class TrackRibbon {
 // ---------------------------------------------------------------------------------------------
 
 const MAX_SPRAY = 900;
+const _bq = new THREE.Vector3();
+export interface BeamState { on: boolean; high: boolean; dusk?: number; }
 
 export class Effects {
   readonly root = new THREE.Group();
@@ -273,6 +302,10 @@ export class Effects {
         uTime: { value: 0 }, uCam: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(64, 34, 64) },
         uWind: { value: new THREE.Vector3(1, 0, 0.4) }, uSpeed: { value: 1 }, uOpacity: { value: 0 },
         uColor: { value: new THREE.Color(0.95, 0.97, 1.0) }, uPixelRatio: { value: 1 },
+        uBeam: { value: 0 }, uBeamHi: { value: 0 }, uLh: { value: 2.2 },
+        uCarPos: { value: new THREE.Vector3() }, uCarRight: { value: new THREE.Vector3(1, 0, 0) },
+        uCarUp: { value: new THREE.Vector3(0, 1, 0) }, uCarBack: { value: new THREE.Vector3(0, 0, 1) },
+        uBeamColor: { value: new THREE.Color(2.7, 2.25, 1.75) },
       },
     });
     this.snowGeo = new THREE.BufferGeometry();
@@ -356,10 +389,24 @@ export class Effects {
     this.sprayAlpha[i] = 0.42;
   }
 
-  update(dt: number, cameraPos: THREE.Vector3, weather: WeatherPreset, vehicle: VehiclePhysics | null, time: number, pixelRatio: number): void {
+  update(dt: number, cameraPos: THREE.Vector3, weather: WeatherPreset, vehicle: VehiclePhysics | null, time: number, pixelRatio: number, beam?: BeamState): void {
     // --- snowfall
     const rate = weather.snowRate;
     const snowVisible = rate > 0.01;
+    // --- headlight beam state for flakes
+    const bu = this.snowMat.uniforms;
+    const bm = !!(beam && beam.on && vehicle);
+    // In daylight the beams barely light flakes; at night they light them fully.
+    bu.uBeam.value = bm ? clamp(0.12 + 0.88 * (beam!.dusk ?? 1), 0, 1) : 0;
+    bu.uBeamHi.value = bm && beam!.high ? 1 : 0;
+    if (bm && vehicle) {
+      const q = vehicle.quaternion;
+      (bu.uCarBack.value as THREE.Vector3).copy(_bq.set(0, 0, 1).applyQuaternion(q));
+      (bu.uCarRight.value as THREE.Vector3).copy(_bq.set(1, 0, 0).applyQuaternion(q));
+      (bu.uCarUp.value as THREE.Vector3).copy(_bq.set(0, 1, 0).applyQuaternion(q));
+      (bu.uCarPos.value as THREE.Vector3).copy(vehicle.position);
+      bu.uLh.value = vehicle.spec.model.length / 2;
+    }
     if (this.snowfall) {
       this.snowfall.visible = snowVisible;
       if (snowVisible) {
