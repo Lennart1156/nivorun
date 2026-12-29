@@ -1,5 +1,7 @@
-// NIVORUN 3.0 visual QA: captures the 20 required inspection views (+ mobile views) from the real
-// production build at 1920x1080 and prints renderer diagnostics for the performance report.
+// NIVORUN 3.1 visual QA: captures the 20 required inspection views (+ mobile views) from the real
+// production build at 1920x1080, runs the road-corridor pixel audit (driver + overhead views along
+// Kaldvik Pass, saved as corridor-*.png) and prints renderer diagnostics for the performance report.
+// Set VISUAL_NO_CORRIDOR=1 to skip the corridor audit in this script (npm run test:corridor runs it alone).
 //
 // Usage:
 //   npm run build && node e2e/visual.mjs
@@ -10,6 +12,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { launchBrowser } from './chrome.mjs';
+import { runCorridorAudit } from './corridor.mjs';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SHOTS = join(ROOT, 'shots');
@@ -108,6 +111,7 @@ const setWeather = async (id, settle = 1400) => {
 };
 
 const metrics = {};
+let corridorResults = [];
 const recordMetrics = async (label) => {
   if (SKIP_METRICS) return;
   const m = await page.evaluate(async (count) => {
@@ -261,6 +265,16 @@ try {
   await setOrbit(0.5, 0.24, 7.2, 0.5);
   await shot('15-snow-tire-tracks');
 
+  // ---- 3.1 Road-corridor audit (driver-perspective + overhead stations along the whole stage):
+  // pauses the simulation, checks every visible carriageway pixel for conifer green / bark brown,
+  // saves corridor-*.png and resumes the session afterwards.
+  if (process.env.VISUAL_NO_CORRIDOR !== '1') {
+    corridorResults = await runCorridorAudit(page, { shotsDir: SHOTS });
+    const veg = corridorResults.reduce((a, r) => a + r.veg, 0);
+    const roadPx = corridorResults.reduce((a, r) => a + r.inside, 0);
+    console.error(`road corridor audit: ${corridorResults.length} stations, ${roadPx} carriageway px, ${veg} vegetation px -> ${veg === 0 ? 'PASS' : 'FAIL'}`);
+  }
+
   // ---- 18 Snow road close-up (bumper height over the packed-snow surface)
   await page.evaluate(() => {
     const e = window.__nivorun, s = e.session;
@@ -377,9 +391,14 @@ try {
   await mctx.close();
 
   if (!SKIP_METRICS) {
-    writeFileSync(join(SHOTS, 'visual-metrics.json'), JSON.stringify({ base: BASE, quality: QUALITY, view: [VIEW_W, VIEW_H], metricFrames: METRIC_FRAMES, metrics, consoleErrors, consoleWarnings }, null, 2));
+    writeFileSync(join(SHOTS, 'visual-metrics.json'), JSON.stringify({ base: BASE, quality: QUALITY, view: [VIEW_W, VIEW_H], metricFrames: METRIC_FRAMES, metrics, corridor: corridorResults, consoleErrors, consoleWarnings }, null, 2));
   }
-  console.log(`\nvisual capture done: ${Object.keys(metrics).length} metric sets, ${consoleErrors.length} errors, ${consoleWarnings.length} warnings`);
+  const corridorVeg = corridorResults.reduce((a, r) => a + r.veg, 0);
+  if (corridorResults.length && (corridorVeg > 0 || corridorResults.some((r) => r.inside < 500))) {
+    console.error(`CORRIDOR AUDIT FAILED: ${corridorVeg} vegetation pixels on the carriageway`);
+    process.exitCode = 1;
+  }
+  console.log(`\nvisual capture done: ${Object.keys(metrics).length} metric sets, ${corridorResults.length} corridor stations, ${consoleErrors.length} errors, ${consoleWarnings.length} warnings`);
 } catch (err) {
   console.error('VISUAL RUN FAILED:', err && err.stack ? err.stack : String(err));
   process.exitCode = 1;
