@@ -103,21 +103,42 @@ void main() {
     }
   }
 
+  // Moon: cool disc + soft halo opposite the (dim) night sun, so the night sky has a visible light
+  // source that also reflects in the paint, glass and snow environment map.
+  if (nightF > 0.001) {
+    vec3 moonDir = normalize(vec3(-uSunDir.x, max(0.34, abs(uSunDir.y) * 0.6 + 0.28), -uSunDir.z));
+    float md = max(dot(d, moonDir), 0.0);
+    float moon = smoothstep(0.99945, 0.9998, md);
+    float halo = pow(md, 180.0) * 0.22 + pow(md, 24.0) * 0.05;
+    float mvis = nightF * (1.0 - clamp(uCloudCover * 0.6, 0.0, 0.65)) * smoothstep(0.0, 0.08, h);
+    col += vec3(0.82, 0.88, 1.0) * (moon * 1.35 + halo) * mvis;
+  }
+
   // Aurora ribbons (optional, enabled only by presets that ask for it).
-  if (uAurora > 0.001 && h > 0.03) {
-    float warp = fbm(d.xz * 2.6 + vec2(uTime * 0.02, 0.0));
-    float band = sin(d.x * 8.5 + d.z * 5.0 + uTime * 0.12 + warp * 6.0);
-    float curtain = smoothstep(0.42, 0.92, band);
-    float rays = 0.55 + 0.45 * fbm(vec2(atan(d.z, d.x) * 22.0, uTime * 0.15 + warp * 3.0));
-    float heightMask = smoothstep(0.05, 0.22, h) * (1.0 - smoothstep(0.42, 0.85, h));
-    float k = curtain * rays * heightMask * uAurora;
-    vec3 green = vec3(0.12, 0.95, 0.52);
-    vec3 violet = vec3(0.45, 0.35, 0.95);
-    col += mix(green, violet, smoothstep(0.3, 0.8, h)) * k * 0.85;
-    // A second, softer ribbon higher in the sky.
-    float band2 = sin(d.x * 5.0 - d.z * 7.5 + uTime * 0.07 + warp * 4.0);
-    float c2 = smoothstep(0.55, 0.95, band2) * (0.35 + 0.4 * fbm(d.xz * 6.0 + uTime * 0.03));
-    col += vec3(0.2, 0.85, 0.6) * c2 * smoothstep(0.15, 0.4, h) * (1.0 - smoothstep(0.6, 0.95, h)) * uAurora * 0.42;
+  // Two soft curtains warped by low-frequency noise, with vertical field-line rays. Every term
+  // fades to zero at the band and height limits, so the curtains never end in a hard edge.
+  if (uAurora > 0.001 && h > 0.01) {
+    float az = atan(d.z, d.x);
+    float warp = fbm(d.xz * 1.7 + vec2(uTime * 0.012, 0.0));
+    float warp2 = fbm(d.xz * 4.3 - vec2(0.0, uTime * 0.018) + 4.7);
+    float bandA = sin(d.x * 5.2 + d.z * 3.4 + warp * 5.5 + uTime * 0.045) * 0.5 + 0.5;
+    float curtainA = smoothstep(0.35, 0.95, bandA);
+    curtainA *= curtainA * (0.35 + 0.65 * smoothstep(0.25, 0.75, warp2));
+    float rays = 0.5 + 0.5 * sin(az * 46.0 + warp * 9.0 + uTime * 0.2);
+    rays *= 0.55 + 0.45 * fbm(vec2(az * 12.0, warp * 3.0 + uTime * 0.04));
+    float hMask = smoothstep(0.02, 0.2, h) * (1.0 - smoothstep(0.34, 0.78, h));
+    float k = curtainA * (0.45 + 0.55 * rays) * hMask;
+    vec3 green = vec3(0.11, 0.9, 0.5);
+    vec3 teal = vec3(0.16, 0.62, 0.72);
+    vec3 violet = vec3(0.42, 0.32, 0.92);
+    vec3 ac = mix(green, teal, smoothstep(0.08, 0.3, h));
+    ac = mix(ac, violet, smoothstep(0.34, 0.72, h));
+    col += ac * k * uAurora * 0.62;
+    // A second, fainter ribbon higher up, also fully soft-edged.
+    float bandB = sin(d.x * 3.4 - d.z * 4.8 + warp2 * 6.0 - uTime * 0.03) * 0.5 + 0.5;
+    float curtainB = smoothstep(0.5, 1.0, bandB);
+    float hMaskB = smoothstep(0.2, 0.42, h) * (1.0 - smoothstep(0.62, 0.95, h));
+    col += mix(teal, violet, 0.5) * curtainB * curtainB * hMaskB * (0.5 + 0.5 * rays) * uAurora * 0.22;
   }
 
   // Below the horizon: fade into a dim ground haze so the dome reads as distant terrain.
