@@ -68,7 +68,7 @@ export const installUiScreens = (): void => {
             <span class="paint-dot" style="background:#${color.hex.toString(16).padStart(6, '0')}"></span>
             <div><small>ACTIVE MACHINE · ${esc(car.year)}</small><b>${esc(car.brand)} ${esc(car.name)}</b><span>${esc(car.tagline)} · ${vehiclePowerHp(car)} HP · ${car.drivetrain}</span></div>
           </div>
-          <div class="menu-hints">W/S THROTTLE &amp; BRAKE · A/D STEER · SPACE HANDBRAKE · SHIFT/CTRL GEARS · C CAMERAS · R RESET · ESC PAUSE</div>
+          <div class="menu-hints">W/S THROTTLE &amp; BRAKE · A/D STEER · SPACE HANDBRAKE · SHIFT/CTRL GEARS · C CAMERAS · L LIGHTS · J FOG · V WIPERS · R RESET · ESC PAUSE</div>
         </div>
       </div>`;
   };
@@ -165,6 +165,7 @@ export const installUiScreens = (): void => {
           <div class="garage-floor-tag">${esc(car.brand)} ${esc(car.name)} <span>·</span> ${esc(paint.name.toUpperCase())} <span>·</span> ${esc(FINISH_LABELS[cfg.finish].toUpperCase())}</div>
         </div>
         <aside class="garage-panel garage-right">
+          <div class="garage-panel-body">
           <div class="car-headline"><small>${esc(car.brand)} · ${esc(car.year)}</small><h2>${esc(car.name)}</h2><p>${esc(car.description)}</p></div>
           <div class="custom-group">
             <div class="custom-label"><span>PAINT</span><b>${esc(paint.name)}</b></div>
@@ -187,6 +188,7 @@ export const installUiScreens = (): void => {
             <div class="stat-bars">
               ${statRow('POWER', car.stats.power)}${statRow('GRIP', car.stats.grip)}${statRow('DRIFT', car.stats.drift)}${statRow('STABILITY', car.stats.stability)}
             </div>
+          </div>
           </div>
           <div class="garage-actions">
             <button class="btn-primary" data-action="screen" data-screen="modes">TAKE IT TO THE PASS <span>›</span></button>
@@ -221,6 +223,12 @@ export const installUiScreens = (): void => {
     if (path === 'camera.height') return `${v.toFixed(2)}×`;
     if (path === 'camera.fov') return `${v.toFixed(2)}×`;
     if (path === 'camera.shake') return `${Math.round(v * 100)}%`;
+    if (path === 'camera.focalMm') return `${v.toFixed(0)} mm · ${(2 * Math.atan(12 / v) * 180 / Math.PI).toFixed(0)}°`;
+    if (path === 'camera.seatX' || path === 'camera.seatY' || path === 'camera.seatZ') return `${v >= 0 ? '+' : ''}${Math.round(v * 100)} cm`;
+    if (path === 'camera.tilt') return `${v >= 0 ? '+' : ''}${((v * 180) / Math.PI).toFixed(1)}°`;
+    if (path === 'camera.distortion') return `${Math.round(v * 100)}%`;
+    if (path === 'camera.vignette') return fmtPct(v);
+    if (path === 'camera.chromatic') return v <= 0.00001 ? 'OFF' : `${(v * 10000).toFixed(0)} ×10⁻³`;
     if (path === 'controls.steeringSensitivity') return `${v.toFixed(2)}×`;
     if (path === 'controls.steeringDeadzone') return `${Math.round(v * 100)}%`;
     if (path.startsWith('audio.')) return fmtPct(v);
@@ -264,7 +272,22 @@ export const installUiScreens = (): void => {
           </div>
         </div>`;
     } else if (tab === 'camera') {
+      const cf = (p: string) => (v: number): string => this.fmtValue(p, v);
       body = `
+        <div class="settings-group">
+          <h3>COCKPIT &amp; LENS</h3>
+          <div class="set-grid">
+            ${this.settingRow('Lens focal length', this.range('camera.focalMm', 14, 40, 1, c.focalMm, cf('camera.focalMm')), '35 mm full-frame equivalent for the cockpit view')}
+            ${this.settingRow('Seat height', this.range('camera.seatY', -0.08, 0.16, 0.01, c.seatY, cf('camera.seatY')))}
+            ${this.settingRow('Seat forward / back', this.range('camera.seatZ', -0.22, 0.22, 0.01, c.seatZ, cf('camera.seatZ')))}
+            ${this.settingRow('Seat lateral', this.range('camera.seatX', -0.12, 0.12, 0.01, c.seatX, cf('camera.seatX')))}
+            ${this.settingRow('View tilt', this.range('camera.tilt', -0.14, 0.14, 0.01, c.tilt, cf('camera.tilt')))}
+            ${this.settingRow('Lens distortion', this.range('camera.distortion', 0, 0.5, 0.01, c.distortion, cf('camera.distortion')), 'Barrel distortion of the lens model')}
+            ${this.settingRow('Vignette', this.range('camera.vignette', 0, 0.85, 0.05, c.vignette, cf('camera.vignette')))}
+            ${this.settingRow('Chromatic aberration', this.range('camera.chromatic', 0, 0.004, 0.0002, c.chromatic, cf('camera.chromatic')), 'Off by default')}
+            ${this.settingRow('Live mirrors', this.toggle('camera.mirrors', c.mirrors), 'Side and rear-view mirror render targets')}
+          </div>
+        </div>
         <div class="settings-group">
           <h3>CHASE CAMERA</h3>
           <div class="set-grid">
@@ -273,7 +296,7 @@ export const installUiScreens = (): void => {
             ${this.settingRow('Field of view', this.range('camera.fov', 0.8, 1.3, 0.02, c.fov, (v) => `${v.toFixed(2)}×`))}
             ${this.settingRow('Camera shake', this.range('camera.shake', 0, 1.5, 0.05, c.shake, (v) => `${Math.round(v * 100)}%`), 'Impacts, slides and rough surfaces')}
           </div>
-          <p class="settings-note">Cycle cameras with <b>C</b> or the gamepad Y / Triangle button: Chase, Cockpit, Hood, Bumper and Orbit. In Orbit drag with the mouse and use the wheel to zoom.</p>
+          <p class="settings-note">Every run starts in the cockpit. Cycle cameras with <b>C</b> or the gamepad Y / Triangle button: Chase, Cockpit, Hood, Bumper and Orbit. In Orbit drag with the mouse and use the wheel to zoom. Cockpit keys: <b>L</b> headlights (off / low / high), <b>J</b> fog lights, <b>V</b> wipers.</p>
         </div>`;
     } else if (tab === 'audio') {
       body = `
