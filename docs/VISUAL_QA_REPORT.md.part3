@@ -108,7 +108,7 @@ Report date: 2026-12-29. Build under test: production bundle `dist/assets/index-
 | Browser | Chromium (Playwright) with SwiftShader software GL |
 | Renderer string | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
 | Machine | 2-core CPU VM, no GPU (frame times in section 6 are software rasteriser numbers, not GPU performance) |
-| Capture tool | `e2e/visual.mjs` (drives the real production build: real `GameSession` physics, real UI, autopilot inputs) |
+| Capture tool | `e2e/visual.mjs` (drives the real production build: real GameSession physics, real UI, autopilot inputs) |
 
 **Method notes**
 
@@ -241,5 +241,5 @@ node e2e/visual.mjs        # 20 views + mobile at 1920x1080 high, writes shots/ 
 npm run test:e2e           # browser smoke test (desktop + mobile), 38 checks
 ```
 
-On software GL the full 1080p run takes ~40–55 minutes; use
+On software GL the full 1080p run takes roughly 40–55 minutes; use
 `VISUAL_W=1280 VISUAL_H=720 VISUAL_NO_METRICS=1 node e2e/visual.mjs` for a fast pass.
