@@ -130,6 +130,8 @@ export const installUiFlow = (): void => {
       this.lastText.delete('chips');
     }
     if (hud.dataset.state !== h.state) hud.dataset.state = h.state;
+    // Cockpit mode uses a slim HUD: the dashboard cluster carries the instruments.
+    hud.classList.toggle('minimal', h.camLabel === 'COCKPIT');
     this.setText('hud-mode-name', h.modeName.toUpperCase());
     this.setText('hud-mode-tag', h.modeTag);
     this.setText('hud-location', h.location.toUpperCase());
@@ -242,8 +244,8 @@ export const installUiFlow = (): void => {
     const touchNow = h.touch;
     hints.classList.toggle('hidden', touchNow);
     const hintText = h.mode === 'drift'
-      ? 'HOLD A SLIDE · GRACE 0.85S · C CAMERA · R RESET · ESC PAUSE'
-      : 'W/S THROTTLE · BRAKE   A/D STEER   SPACE HANDBRAKE   C CAMERA   R RESET   ESC PAUSE';
+      ? 'HOLD A SLIDE · GRACE 0.85S · C CAMERA · L LIGHTS · R RESET · ESC PAUSE'
+      : 'W/S THROTTLE · BRAKE   A/D STEER   SPACE HANDBRAKE   C CAMERA   L LIGHTS   J FOG   V WIPERS   R RESET   ESC PAUSE';
     this.setText('hud-hints', hintText);
 
     // Countdown
