@@ -4,58 +4,190 @@ import { clamp } from '../core/math';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import { CarVisual } from './CarModel';
 
+export interface DashLamps {
+  handbrake: boolean;
+  high: boolean;
+  lightsOn: boolean;
+  brake: boolean;
+  left: boolean;
+  right: boolean;
+}
+
 declare module './CarModel' {
   interface CarVisual {
-    drawDash(speedKmh: number, rpm: number, boost: number, gear: string, throttle: number, redline: number): void;
+    drawDash(speedKmh: number, rpm: number, boost: number, gear: string, throttle: number, redline: number, lamps?: DashLamps): void;
     updateFromPhysics(v: VehiclePhysics, dt: number, wipers?: boolean): void;
     updateIdle(dt: number): void;
     setWipers(on: boolean): void;
+    setAtmosphere(a: number): void;
     dispose(): void;
   }
 }
 
+const AMBER = '#ff9a52';
+const AMBER_HOT = '#ff7a3c';
+const IVORY = '#eef3f8';
+const RED = '#ff3a24';
+const DIM = '#1c232d';
+
 /** Installs runtime update and disposal methods on the CarVisual prototype. */
 export const installCarVisualParts = (): void => {
-  CarVisual.prototype.drawDash = function (this: CarVisual, speedKmh: number, rpm: number, boost: number, gear: string, throttle: number, redline: number): void {
+  CarVisual.prototype.drawDash = function (this: CarVisual, speedKmh: number, rpm: number, boost: number, gear: string, throttle: number, redline: number, lamps?: DashLamps): void {
     const ctx = this.dashCtx;
     if (!ctx) return;
-    const W = 256, H = 96;
-    ctx.fillStyle = '#06090d';
-    ctx.fillRect(0, 0, W, H);
-    // gear
-    ctx.fillStyle = '#f05a1c';
-    ctx.fillRect(10, 12, 58, 70);
-    ctx.fillStyle = '#0a0d11';
-    ctx.font = 'italic 900 56px "Arial Black", Impact, sans-serif';
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(gear, 39, 51);
-    // speed
-    ctx.fillStyle = '#f2f7fb';
-    ctx.font = '900 52px "Arial Black", Impact, sans-serif';
-    ctx.textAlign = 'right';
-    ctx.fillText(Math.round(speedKmh).toString(), 196, 44);
-    ctx.fillStyle = '#8fa3b5';
-    ctx.font = '700 15px Arial, sans-serif';
-    ctx.textAlign = 'left';
-    ctx.fillText('km/h', 202, 56);
-    // rpm bar
-    const bx0 = 84, bw = 158, by = 72, bh = 10;
-    ctx.fillStyle = '#18212b';
-    ctx.fillRect(bx0, by, bw, bh);
-    const f = clamp(rpm / redline, 0, 1.05);
-    const grd = ctx.createLinearGradient(bx0, 0, bx0 + bw, 0);
-    grd.addColorStop(0, '#3ea8ff'); grd.addColorStop(0.62, '#e8f2ff'); grd.addColorStop(0.82, '#ff8a2a'); grd.addColorStop(1, '#ff2a2a');
-    ctx.fillStyle = grd;
-    ctx.fillRect(bx0, by, bw * Math.min(1, f), bh);
+    const W = ctx.canvas.width, H = ctx.canvas.height;
+    const kx = W / 512, ky = H / 188;
+    ctx.setTransform(kx, 0, 0, ky, 0, 0);
+    ctx.fillStyle = '#04060a';
+    ctx.fillRect(0, 0, 512, 188);
+    // faint instrument backlight
+    const bg = ctx.createRadialGradient(256, 96, 20, 256, 96, 280);
+    bg.addColorStop(0, 'rgba(70, 42, 20, 0.35)');
+    bg.addColorStop(1, 'rgba(4, 6, 10, 0)');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 512, 188);
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    const START = Math.PI * 0.75;
+    const SWEEP = Math.PI * 1.5;
+    const angleOf = (f: number): number => START + SWEEP * clamp(f, 0, 1);
+
+    const dial = (cx: number, cy: number, r: number, value: number, max: number, major: number, labelStep: number, redFrom: number, decimals: boolean): void => {
+      // bezel ring + track
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#0c1118';
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#232c38';
+      ctx.beginPath(); ctx.arc(cx, cy, r - 5, START, START + SWEEP); ctx.stroke();
+      // red zone
+      if (redFrom < max) {
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = RED;
+        ctx.beginPath(); ctx.arc(cx, cy, r - 9, angleOf(redFrom / max), START + SWEEP); ctx.stroke();
+      }
+      // ticks + labels
+      for (let v = 0; v <= max + 1e-6; v += major) {
+        const a = angleOf(v / max);
+        const majorTick = Math.abs(v % labelStep) < 1e-6;
+        const r0 = r - 12, r1 = r - (majorTick ? 24 : 18);
+        ctx.strokeStyle = v >= redFrom ? '#ff6a4a' : majorTick ? IVORY : '#6c7b8c';
+        ctx.lineWidth = majorTick ? 2.6 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(a) * r0, cy + Math.sin(a) * r0);
+        ctx.lineTo(cx + Math.cos(a) * r1, cy + Math.sin(a) * r1);
+        ctx.stroke();
+        if (majorTick) {
+          const lr = r - 35;
+          ctx.fillStyle = '#c9d4de';
+          ctx.font = '600 12px Arial, sans-serif';
+          ctx.fillText(String(Math.round(v)), cx + Math.cos(a) * lr, cy + Math.sin(a) * lr + 0.5);
+        }
+        if (major / 2 < labelStep) {
+          const am = angleOf((v + major / 2) / max);
+          ctx.strokeStyle = '#3c4856';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(am) * (r - 12), cy + Math.sin(am) * (r - 12));
+          ctx.lineTo(cx + Math.cos(am) * (r - 18), cy + Math.sin(am) * (r - 18));
+          ctx.stroke();
+        }
+      }
+      // needle
+      const na = angleOf(clamp(value, 0, max) / max);
+      ctx.save();
+      ctx.shadowColor = AMBER_HOT;
+      ctx.shadowBlur = 8;
+      ctx.strokeStyle = AMBER;
+      ctx.lineWidth = 3.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(cx - Math.cos(na) * 12, cy - Math.sin(na) * 12);
+      ctx.lineTo(cx + Math.cos(na) * (r - 22), cy + Math.sin(na) * (r - 22));
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = '#0e141c';
+      ctx.beginPath(); ctx.arc(cx, cy, 9, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = AMBER;
+      ctx.beginPath(); ctx.arc(cx, cy, 3.4, 0, Math.PI * 2); ctx.fill();
+      void decimals;
+    };
+
+    // Left dial: tachometer (x1000 r/min)
+    const rpmMax = Math.max(8000, Math.ceil((redline * 1.12) / 1000) * 1000);
+    dial(128, 98, 76, rpm, rpmMax, 1000, 2000, redline, false);
+    ctx.fillStyle = '#8b98a8';
+    ctx.font = '600 10px Arial, sans-serif';
+    ctx.fillText('x1000 r/min', 128, 152);
+
+    // Right dial: speedometer (km/h)
+    dial(384, 98, 76, Math.abs(speedKmh), 240, 20, 40, 9999, false);
+    ctx.fillStyle = '#8b98a8';
+    ctx.font = '600 10px Arial, sans-serif';
+    ctx.fillText('km/h', 384, 152);
+
+    // Centre: gear, digital speed, lamp row
+    ctx.fillStyle = '#6f7d8e';
+    ctx.font = '600 9px Arial, sans-serif';
+    ctx.fillText('N I V O R U N', 256, 20);
+    const gearCol = gear === 'N' || gear === 'P' ? '#9fb0c0' : AMBER;
+    ctx.fillStyle = gearCol;
+    ctx.font = 'italic 900 56px "Arial Black", Impact, Arial, sans-serif';
+    ctx.fillText(gear, 256, 62);
+    ctx.fillStyle = IVORY;
+    ctx.font = '700 17px Arial, sans-serif';
+    ctx.fillText(String(Math.abs(Math.round(speedKmh))), 256, 100);
+    ctx.fillStyle = '#6f7d8e';
+    ctx.font = '600 8px Arial, sans-serif';
+    ctx.fillText('km/h', 256, 113);
     // boost + throttle micro bars
-    ctx.fillStyle = '#2b3846';
-    ctx.fillRect(bx0, 86, 70, 4);
-    ctx.fillStyle = '#63c8ff';
-    ctx.fillRect(bx0, 86, 70 * clamp(boost, 0, 1), 4);
-    ctx.fillStyle = '#2b3846';
-    ctx.fillRect(bx0 + 82, 86, 76, 4);
-    ctx.fillStyle = '#f05a1c';
-    ctx.fillRect(bx0 + 82, 86, 76 * clamp(throttle, 0, 1), 4);
+    ctx.fillStyle = DIM; ctx.fillRect(218, 122, 34, 3); ctx.fillRect(260, 122, 34, 3);
+    ctx.fillStyle = '#63c8ff'; ctx.fillRect(218, 122, 34 * clamp(boost, 0, 1), 3);
+    ctx.fillStyle = AMBER; ctx.fillRect(260, 122, 34 * clamp(throttle, 0, 1), 3);
+
+    const L = lamps ?? { handbrake: false, high: false, lightsOn: false, brake: false, left: false, right: false };
+    // turn indicators
+    const arrow = (x: number, dir: number, on: boolean): void => {
+      ctx.fillStyle = on ? '#ffb020' : '#2b2113';
+      ctx.beginPath();
+      ctx.moveTo(x + dir * 8, 142);
+      ctx.lineTo(x - dir * 5, 142 - 6);
+      ctx.lineTo(x - dir * 5, 142 + 6);
+      ctx.closePath();
+      ctx.fill();
+    };
+    arrow(220, -1, L.left);
+    arrow(292, 1, L.right);
+    // handbrake (P)
+    ctx.strokeStyle = L.handbrake ? RED : '#2a1917';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath(); ctx.arc(208, 166, 8.5, 0, Math.PI * 2); ctx.stroke();
+    ctx.fillStyle = L.handbrake ? RED : '#2a1917';
+    ctx.font = '800 11px Arial, sans-serif';
+    ctx.fillText('P', 208, 166.5);
+    // headlight + high beam
+    const lampIcon = (x: number, c: string, high: boolean): void => {
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.ellipse(x + 5, 166, 5, 7, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = c; ctx.lineWidth = 2.2;
+      for (let j = -1; j <= 1; j++) {
+        ctx.beginPath();
+        ctx.moveTo(x - 1, 166 + j * 4.5);
+        ctx.lineTo(x - (high ? 12 : 8), 166 + j * 6);
+        ctx.stroke();
+      }
+    };
+    lampIcon(240, L.lightsOn ? '#5fe08a' : '#16211b', false);
+    lampIcon(274, L.high ? '#5aa8ff' : '#141c28', true);
+    // engine warning: limiter or overboost
+    const engOn = rpm > redline * 0.985 || boost > 0.97;
+    ctx.strokeStyle = engOn ? RED : '#2a1917';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(299, 159, 15, 14);
+    ctx.fillStyle = engOn ? RED : '#2a1917';
+    ctx.font = '800 11px Arial, sans-serif';
+    ctx.fillText('!', 306.5, 166.5);
     if (this.dashTex) this.dashTex.needsUpdate = true;
   };
 
@@ -69,21 +201,55 @@ export const installCarVisualParts = (): void => {
       rig.pivot.rotation.y = w.steerAngle;
       rig.spin.rotation.x = -w.spinAngle;
     }
-    // steering wheel
+    // steering wheel follows the actual front-wheel steering angle ( geared 3:1 )
     const spin = this.steeringSpin as THREE.Group | null;
-    if (spin) spin.rotation.z = v.steerAngle * 2.5;
+    if (spin) spin.rotation.z = v.steerAngle * 3.0;
     // lights
     const braking = v.brake > 0.05 || v.handbrake > 0.3;
-    this.tailMat.emissiveIntensity = braking ? 3.2 : 0.85;
-    this.reverseMat.emissiveIntensity = v.gear === -1 ? 2.6 : 0.04;
-    this.headMat.emissiveIntensity = 2.4;
+    this.tailMat.emissiveIntensity = braking ? 3.4 : 0.8;
+    this.reverseMat.emissiveIntensity = v.gear === -1 ? 2.8 : 0.04;
+    const mode = this.headMode, fog = this.fogOn;
+    // Low beam stays under the bloom threshold so daylight running lights do not veil the view;
+    // the high beam is the HDR emitter that blooms.
+    this.headMat.emissiveIntensity = mode === 0 ? 0.03 : mode === 2 ? 4.6 : 1.9;
+    const frontTip = -this.spec.model.length / 2;
+    const on = mode > 0 || fog;
+    let ang = mode === 2 ? 0.4 : 0.5;
+    let dist = mode === 2 ? 140 : 85;
+    let inten = mode === 2 ? 360 : 165;
+    let pen = mode === 2 ? 0.5 : 0.58;
+    if (fog) { ang = Math.max(ang, 0.86); dist = Math.min(dist, 64); inten *= 0.8; pen = 0.8; }
+    if (mode === 0 && fog) { inten = 120; dist = 48; ang = 0.9; }
+    for (let i = 0; i < this.spots.length; i++) {
+      const sp = this.spots[i];
+      const sx = i === 0 ? -1 : 1;
+      sp.intensity = on ? inten : 0;
+      sp.distance = dist;
+      sp.angle = ang;
+      sp.penumbra = pen;
+      sp.color.setHex(mode === 2 ? 0xfff6e6 : 0xfff0d2);
+      const ty = mode === 2 ? -0.12 : fog ? -0.7 : -0.42;
+      const tz = mode === 2 ? 60 : fog ? 14 : 28;
+      sp.target.position.set(sx * 0.55, ty, frontTip - tz);
+      sp.target.updateMatrixWorld();
+    }
+    // additive light cones: visible only when snow or fog scatters the beam
+    const atmo = this.beamAtmo + (fog ? 0.35 : 0);
+    for (const b of this.beams) {
+      const m = b.material as THREE.ShaderMaterial;
+      m.uniforms.uPower.value = on ? (mode === 2 ? 0.27 : 0.17) * Math.min(1.4, atmo) : 0;
+      m.uniforms.uTime.value += dt;
+      b.visible = on && m.uniforms.uPower.value > 0.01;
+      b.scale.set(1, mode === 2 ? 1.06 : 0.92, 1);
+    }
     // wipers
     if (wipers !== this.wipersOn) this.wipersOn = wipers;
-    if (this.wipersOn) {
+    if (this.wipersOn && this.wiperSweeps.length >= 2) {
       this.wiperTime.t += dt * 5.2;
       const s = Math.sin(this.wiperTime.t);
-      this.wiperSweeps[0].rotation.y = (this.wiperSweeps[0].userData.baseRot as number) + 0.62 * s;
-      this.wiperSweeps[1].rotation.y = (this.wiperSweeps[1].userData.baseRot as number) + 0.55 * Math.sin(this.wiperTime.t - 0.25);
+      // Parked (1.28 rad) -> swept across the glass and back; the second arm trails slightly.
+      this.wiperSweeps[0].rotation.y = (this.wiperSweeps[0].userData.baseRot as number) - 1.05 * (0.5 + 0.5 * s);
+      this.wiperSweeps[1].rotation.y = (this.wiperSweeps[1].userData.baseRot as number) - 0.95 * (0.5 + 0.5 * Math.sin(this.wiperTime.t - 0.25));
     } else {
       for (const w of this.wiperSweeps) w.rotation.y = w.userData.baseRot as number;
     }
@@ -93,16 +259,19 @@ export const installCarVisualParts = (): void => {
     if (this.dashTimer <= 0 || gear !== this.lastGear) {
       this.dashTimer = 0.08;
       this.lastGear = gear;
-      this.drawDash(v.speedKmh, v.rpm, v.boost, gear, v.throttle, this.spec.engine.redlineRpm);
+      this.drawDash(v.speedKmh, v.rpm, v.boost, gear, v.throttle, this.spec.engine.redlineRpm, {
+        handbrake: v.handbrake > 0.3, high: mode === 2, lightsOn: on, brake: braking && v.gear !== -1,
+        left: v.steerInput > 0.55, right: v.steerInput < -0.55,
+      });
     }
   };
 
   CarVisual.prototype.updateIdle = function (this: CarVisual, dt: number): void {
-    if (this.wipersOn) {
+    if (this.wipersOn && this.wiperSweeps.length >= 2) {
       this.wiperTime.t += dt * 5.2;
       const s = Math.sin(this.wiperTime.t);
-      this.wiperSweeps[0].rotation.y = (this.wiperSweeps[0].userData.baseRot as number) + 0.62 * s;
-      this.wiperSweeps[1].rotation.y = (this.wiperSweeps[1].userData.baseRot as number) + 0.55 * Math.sin(this.wiperTime.t - 0.25);
+      this.wiperSweeps[0].rotation.y = (this.wiperSweeps[0].userData.baseRot as number) - 1.05 * (0.5 + 0.5 * s);
+      this.wiperSweeps[1].rotation.y = (this.wiperSweeps[1].userData.baseRot as number) - 0.95 * (0.5 + 0.5 * Math.sin(this.wiperTime.t - 0.25));
     }
   };
 
@@ -110,15 +279,11 @@ export const installCarVisualParts = (): void => {
     this.wipersOn = on;
   };
 
+  CarVisual.prototype.setAtmosphere = function (this: CarVisual, a: number): void {
+    this.beamAtmo = a;
+  };
+
   CarVisual.prototype.dispose = function (this: CarVisual): void {
-    for (const w of this.wheels) {
-      w.pivot.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (m.isMesh) {
-          // geometries/materials for wheels are disposed individually below by traversal caches
-        }
-      });
-    }
     // Dispose all geometries and materials in the whole car tree, tracking uniqueness.
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
