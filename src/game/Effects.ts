@@ -33,7 +33,7 @@ void main() {
   p.y -= uTime * uSpeed * (1.4 + aSeed.x * 0.9);
   // Gentle flutter
   p.x += sin(uTime * 1.7 + aSeed.y * 31.0) * 0.35;
-  p.z += cos(uTime * 1.3 + aSeed.y * 27.0) * 0.35;
+  p.z += cos(uTime * 1.3 + aSeed.z * 27.0) * 0.35;
   p = mod(p, uBox) - uBox * 0.5 + uCam;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
