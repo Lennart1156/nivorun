@@ -1,17 +1,20 @@
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { PHYSICS } from '../config/physics';
-import { clamp, fbm2, lerp, Rng, smoothstep, valueNoise2 } from '../core/math';
+import { clamp, fbm2, lerp, smoothstep, valueNoise2 } from '../core/math';
 import type { GroundProvider, GroundSample } from '../physics/Ground';
 import {
   KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame,
 } from './RoadPath';
 import type { WorldMaterials } from './Textures';
 import {
-  buildBridge, buildCabin, buildGantry, buildMountainsGeometry, buildPineGeometry, buildRoadSign, buildRockGeometry,
+  buildBridge, buildBushGeometry, buildCabin, buildGantry, buildMountainsGeometry, buildPineGeometry, buildRoadSign, buildRockGeometry,
   buildSnowPoleGeometry,
 } from './Props';
 import { buildRoadMesh, buildTerrainMesh, railActive } from './RoadChunks';
+import {
+  PINE_VARIANTS, generateBushPlacements, generateRockPlacements, generateTreePlacements, type PineVariantId,
+} from './Vegetation';
 
 export const CHUNK_LENGTH = 160;
 export const KALDVIK_START_S = 48;
@@ -25,8 +28,8 @@ interface Chunk {
   s0: number;
   s1: number;
   group: THREE.Group;
-  nearTrees: THREE.InstancedMesh | null;
-  farTrees: THREE.InstancedMesh | null;
+  nearTrees: THREE.InstancedMesh[];
+  farTrees: THREE.InstancedMesh[];
   centerX: number;
   centerZ: number;
   colliders: RAPIER.Collider[];
@@ -58,13 +61,15 @@ export class RoadWorld implements GroundProvider {
   private readonly frameTmp: RoadFrame = createRoadFrame();
   private readonly frameTmp2: RoadFrame = createRoadFrame();
 
-  // Instanced geometry sources
-  private readonly treeNearGeo: THREE.BufferGeometry;
-  private readonly treeFarGeo: THREE.BufferGeometry;
+  // Instanced geometry sources (one pine archetype per variant, far LOD included)
+  private readonly treeNearGeos: THREE.BufferGeometry[];
+  private readonly treeFarGeos: THREE.BufferGeometry[];
+  private readonly bushGeo: THREE.BufferGeometry;
   private readonly rockGeo: THREE.BufferGeometry;
   private readonly poleGeo: THREE.BufferGeometry;
   private readonly treeMat: THREE.MeshStandardMaterial;
   private readonly farTreeMat: THREE.MeshStandardMaterial;
+  private readonly bushMat: THREE.MeshStandardMaterial;
   private readonly rockMat: THREE.MeshStandardMaterial;
   private readonly poleMat: THREE.MeshStandardMaterial;
   private readonly steelMat: THREE.MeshStandardMaterial;
@@ -95,12 +100,14 @@ export class RoadWorld implements GroundProvider {
     scene.add(this.root);
 
     // Shared instanced geometry and materials
-    this.treeNearGeo = buildPineGeometry('near');
-    this.treeFarGeo = buildPineGeometry('far');
+    this.treeNearGeos = PINE_VARIANTS.map((v) => buildPineGeometry('near', v));
+    this.treeFarGeos = PINE_VARIANTS.map((v) => buildPineGeometry('far', v));
+    this.bushGeo = buildBushGeometry();
     this.rockGeo = buildRockGeometry(7);
     this.poleGeo = buildSnowPoleGeometry();
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, envMapIntensity: 0.32, side: THREE.DoubleSide });
     this.farTreeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.22, side: THREE.DoubleSide });
+    this.bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.3, side: THREE.DoubleSide });
     this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
     this.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.5 });
     this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });
@@ -109,7 +116,7 @@ export class RoadWorld implements GroundProvider {
 
     // Distant mountains (camera-following backdrop)
     const mGeo = buildMountainsGeometry(5);
-    const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true, envMapIntensity: 0.55 });
+    const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.28 });
     this.mountains = new THREE.Mesh(mGeo, mMat);
     this.mountains.name = 'mountains';
     this.mountains.frustumCulled = false;
@@ -345,7 +352,7 @@ export class RoadWorld implements GroundProvider {
     this.root.add(group);
     const colliders: RAPIER.Collider[] = [];
     const chunk: Chunk = {
-      index, s0, s1, group, nearTrees: null, farTrees: null, centerX: 0, centerZ: 0, colliders, boundsRadius: 90,
+      index, s0, s1, group, nearTrees: [], farTrees: [], centerX: 0, centerZ: 0, colliders, boundsRadius: 90,
     };
     this.chunks.set(index, chunk);
     // Midpoint for LOD
@@ -358,6 +365,7 @@ export class RoadWorld implements GroundProvider {
     buildTerrainMesh(this.path, this.seed, (s, d) => this.heightAtSDWithNormal(s, d), this.mats, index, s0, s1, group);
     this.buildRails(index, s0, s1, group, colliders);
     this.buildTrees(index, s0, s1, group);
+    this.buildBushes(index, s0, s1, group);
     this.buildRocks(index, s0, s1, group, colliders);
     this.buildPoles(index, s0, s1, group);
   }
@@ -480,117 +488,96 @@ export class RoadWorld implements GroundProvider {
     }
   }
 
-  private isCleared(s: number, d: number, extra = 0): boolean {
-    for (const c of this.clearings) {
-      const ds = Math.abs(s - c.s);
-      const dd = Math.abs(d - c.d);
-      if (ds * ds + dd * dd < (c.r + extra) * (c.r + extra)) return true;
-    }
-    return false;
+  /** Tree, rock and bush placement rules live in Vegetation.ts (road-corridor safe, unit tested). */
+  private vegetationContext(index: number, s0: number, s1: number) {
+    return {
+      path: this.path, mode: this.mode, seed: this.seed, chunkIndex: index, s0, s1,
+      clearings: this.clearings, features: this.features,
+      heightAt: (s: number, d: number): number => this.heightAtSD(s, d),
+    };
   }
 
   private buildTrees(index: number, s0: number, s1: number, group: THREE.Group): void {
-    const rng = new Rng(this.seed + index * 7919 + 101);
-    const nearMats: THREE.Matrix4[] = [];
-    const farMats: THREE.Matrix4[] = [];
-    const treeTints: [number, number, number][] = [];
-    const target = 118;
-    const frame = this.frameTmp2;
-    const ravine = (s: number) => (this.features ? (s > this.features.bridgeStart - 22 && s < this.features.bridgeEnd + 22) : false);
-    let attempts = 0;
-    while (nearMats.length < target && attempts < target * 4) {
-      attempts++;
-      const s = rng.range(s0 + 1, s1 - 1);
-      const side = rng.chance(0.5) ? 1 : -1;
-      const mag = 9.5 + Math.pow(rng.next(), 1.35) * 72;
-      const d = side * mag;
-      if (!this.railSafe(s, d)) continue;
-      if (this.isCleared(s, d, 1.5)) continue;
-      if (ravine(s) && mag < 30) continue;
-      // forest density noise makes clearings and thick stands
-      const density = valueNoise2(s * 0.024 + 3.1, d * 0.03 + 5.2, this.seed + 222);
-      if (rng.next() > 0.2 + 0.8 * density) continue;
-      const hs1 = this.heightAtSD(s, d + 1.2);
-      const hs0 = this.heightAtSD(s, d - 1.2);
-      const ht1 = this.heightAtSD(s + 1.2, d);
-      const ht0 = this.heightAtSD(s - 1.2, d);
-      const slope = Math.hypot((hs1 - hs0) / 2.4, (ht1 - ht0) / 2.4);
-      if (slope > 0.72) continue;
-      // avoid spawning on the paved road or right on the snowbank crest
-      if (Math.abs(d) < 8.2) continue;
-      this.path.frameAt(s, frame);
-      const y = this.heightAtSD(s, d) - 0.2;
-      const scale = rng.range(0.62, 1.32) * (mag < 16 ? 0.86 : 1);
-      this.tempPos.set(frame.x + frame.rx * d, y, frame.z + frame.rz * d);
-      this.tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rng.range(0, Math.PI * 2));
-      this.tempScale.set(scale * rng.range(0.86, 1.1), scale, scale * rng.range(0.86, 1.1));
+    const trees = generateTreePlacements(this.vegetationContext(index, s0, s1));
+    if (!trees.length) return;
+    const perVariant = new Map<PineVariantId, { mats: THREE.Matrix4[]; tints: [number, number, number][] }>();
+    const axis = new THREE.Vector3(0, 1, 0);
+    for (const t of trees) {
+      const y = this.heightAtSD(t.s, t.d) - 0.2;
+      this.tempPos.set(t.x, y, t.z);
+      this.tempQuat.setFromAxisAngle(axis, t.yaw);
+      this.tempScale.set(t.scale * t.xz, t.scale, t.scale * t.xz);
       const m = new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale);
-      nearMats.push(m);
-      farMats.push(m.clone());
-      // Subtle per-tree tint/height variation so the forest does not look cloned.
-      treeTints.push([0.82 + rng.next() * 0.3, 0.86 + rng.next() * 0.24, 0.86 + rng.next() * 0.24]);
+      let bucket = perVariant.get(t.variant);
+      if (!bucket) { bucket = { mats: [], tints: [] }; perVariant.set(t.variant, bucket); }
+      bucket.mats.push(m);
+      bucket.tints.push(t.tint);
     }
-    if (nearMats.length === 0) return;
-    const near = new THREE.InstancedMesh(this.treeNearGeo, this.treeMat, nearMats.length);
-    nearMats.forEach((m, i) => near.setMatrixAt(i, m));
-    treeTints.forEach((c, i) => near.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
-    if (near.instanceColor) near.instanceColor.needsUpdate = true;
-    near.instanceMatrix.needsUpdate = true;
-    near.castShadow = true;
-    near.receiveShadow = true;
-    near.computeBoundingSphere();
-    near.name = `trees-near-${index}`;
-    const far = new THREE.InstancedMesh(this.treeFarGeo, this.farTreeMat, farMats.length);
-    farMats.forEach((m, i) => far.setMatrixAt(i, m));
-    far.instanceMatrix.needsUpdate = true;
-    far.castShadow = false;
-    far.receiveShadow = false;
-    far.computeBoundingSphere();
-    far.name = `trees-far-${index}`;
-    group.add(near, far);
     const chunk = this.chunks.get(index);
-    if (chunk) { chunk.nearTrees = near; chunk.farTrees = far; }
+    PINE_VARIANTS.forEach((variant, vi) => {
+      const bucket = perVariant.get(variant);
+      if (!bucket || bucket.mats.length === 0) return;
+      const near = new THREE.InstancedMesh(this.treeNearGeos[vi], this.treeMat, bucket.mats.length);
+      bucket.mats.forEach((m, i) => near.setMatrixAt(i, m));
+      bucket.tints.forEach((c, i) => near.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
+      if (near.instanceColor) near.instanceColor.needsUpdate = true;
+      near.instanceMatrix.needsUpdate = true;
+      near.castShadow = true;
+      near.receiveShadow = true;
+      near.computeBoundingSphere();
+      near.name = `trees-near-${variant}-${index}`;
+      const far = new THREE.InstancedMesh(this.treeFarGeos[vi], this.farTreeMat, bucket.mats.length);
+      bucket.mats.forEach((m, i) => far.setMatrixAt(i, m));
+      far.instanceMatrix.needsUpdate = true;
+      far.castShadow = false;
+      far.receiveShadow = false;
+      far.computeBoundingSphere();
+      far.name = `trees-far-${variant}-${index}`;
+      group.add(near, far);
+      if (chunk) { chunk.nearTrees.push(near); chunk.farTrees.push(far); }
+    });
   }
 
-  /** Trees should not grow inside the narrow strip directly behind the guardrail. */
-  private railSafe(s: number, d: number): boolean {
-    const side: -1 | 1 = d >= 0 ? 1 : -1;
-    if (Math.abs(d) > 13) return true;
-    return !railActive(this.mode, this.path, side, s) ? Math.abs(d) > 8.2 : Math.abs(d) > 10.5;
+  /** Low roadside shrubs outside the corridor: soft transition between snowbank and forest. */
+  private buildBushes(index: number, s0: number, s1: number, group: THREE.Group): void {
+    const bushes = generateBushPlacements(this.vegetationContext(index, s0, s1));
+    if (!bushes.length) return;
+    const inst = new THREE.InstancedMesh(this.bushGeo, this.bushMat, bushes.length);
+    const axis = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < bushes.length; i++) {
+      const b = bushes[i];
+      this.tempPos.set(b.x, this.heightAtSD(b.s, b.d) - 0.04, b.z);
+      this.tempQuat.setFromAxisAngle(axis, b.yaw);
+      this.tempScale.set(b.scale, b.scale * 0.95, b.scale);
+      inst.setMatrixAt(i, this.tempMat.compose(this.tempPos, this.tempQuat, this.tempScale));
+      inst.setColorAt(i, this.tintColor.setRGB(b.tint[0], b.tint[1], b.tint[2]));
+    }
+    if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+    inst.instanceMatrix.needsUpdate = true;
+    inst.castShadow = false;
+    inst.receiveShadow = true;
+    inst.computeBoundingSphere();
+    inst.name = `bushes-${index}`;
+    group.add(inst);
   }
 
   private buildRocks(index: number, s0: number, s1: number, group: THREE.Group, colliders: RAPIER.Collider[]): void {
-    const rng = new Rng(this.seed + index * 3571 + 202);
+    const rocks = generateRockPlacements(this.vegetationContext(index, s0, s1));
+    if (!rocks.length) return;
     const mats: THREE.Matrix4[] = [];
-    const frame = this.frameTmp2;
-    const count = rng.int(9, 15);
-    let attempts = 0;
-    while (mats.length < count && attempts < count * 6) {
-      attempts++;
-      const s = rng.range(s0 + 2, s1 - 2);
-      const side = rng.chance(0.5) ? 1 : -1;
-      const mag = 7.0 + Math.pow(rng.next(), 1.2) * 40;
-      const d = side * mag;
-      if (this.isCleared(s, d, 2)) continue;
-      if (this.features && s > this.features.bridgeStart - 10 && s < this.features.bridgeEnd + 10 && mag < 26) continue;
-      const scale = rng.range(0.45, 1.9);
-      this.path.frameAt(s, frame);
-      const baseY = this.heightAtSD(s, d);
-      const sx = scale * rng.range(0.75, 1.35);
-      const sy = scale * rng.range(0.55, 0.95);
-      const sz = scale * rng.range(0.75, 1.3);
-      this.tempPos.set(frame.x + frame.rx * d, baseY - 0.12 * scale, frame.z + frame.rz * d);
-      this.tempQuat.setFromEuler(new THREE.Euler(rng.range(-0.2, 0.2), rng.range(0, 6.28), rng.range(-0.2, 0.2)));
-      this.tempScale.set(sx, sy, sz);
+    for (const r of rocks) {
+      const baseY = this.heightAtSD(r.s, r.d);
+      this.tempPos.set(r.x, baseY - 0.12 * r.scale, r.z);
+      this.tempQuat.setFromEuler(new THREE.Euler(r.rotX, r.rotY, r.rotZ));
+      this.tempScale.set(r.sx, r.sy, r.sz);
       mats.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
-      if (scale > 0.95 && mag < 11) {
-        const desc = RAPIER.ColliderDesc.ball(scale * 0.72)
-          .setTranslation(this.tempPos.x, this.tempPos.y + scale * 0.35, this.tempPos.z)
+      if (r.solid) {
+        const desc = RAPIER.ColliderDesc.ball(r.scale * 0.72)
+          .setTranslation(this.tempPos.x, this.tempPos.y + r.scale * 0.35, this.tempPos.z)
           .setFriction(0.7).setRestitution(0.08);
         colliders.push(this.addCollider(desc));
       }
     }
-    if (!mats.length) return;
     const inst = new THREE.InstancedMesh(this.rockGeo, this.rockMat, mats.length);
     mats.forEach((m, i) => inst.setMatrixAt(i, m));
     inst.instanceMatrix.needsUpdate = true;
@@ -667,8 +654,8 @@ export class RoadWorld implements GroundProvider {
       t = clamp(t, 0, 1);
       const px = x0 + dx * t, pz = z0 + dz * t;
       const dist = Math.hypot(cameraPos.x - px, cameraPos.z - pz);
-      if (chunk.nearTrees) chunk.nearTrees.visible = dist < nearDist;
-      if (chunk.farTrees) chunk.farTrees.visible = dist >= nearDist * 0.94 && dist < farDist;
+      for (const m of chunk.nearTrees) m.visible = dist < nearDist;
+      for (const m of chunk.farTrees) m.visible = dist >= nearDist * 0.94 && dist < farDist;
     }
   }
 
@@ -678,7 +665,7 @@ export class RoadWorld implements GroundProvider {
     }
     chunk.colliders.length = 0;
     this.root.remove(chunk.group);
-    const shared: THREE.BufferGeometry[] = [this.treeNearGeo, this.treeFarGeo, this.rockGeo, this.poleGeo, this.postGeo];
+    const shared: THREE.BufferGeometry[] = [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo];
     chunk.group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.geometry && !shared.includes(mesh.geometry)) mesh.geometry.dispose();
@@ -705,8 +692,8 @@ export class RoadWorld implements GroundProvider {
     this.scene.remove(this.mountains);
     this.mountains.geometry.dispose();
     (this.mountains.material as THREE.Material).dispose();
-    this.treeNearGeo.dispose(); this.treeFarGeo.dispose(); this.rockGeo.dispose(); this.poleGeo.dispose(); this.postGeo.dispose();
-    this.treeMat.dispose(); this.farTreeMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose();
+    for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo]) g.dispose();
+    this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose();
   }
 }
 
