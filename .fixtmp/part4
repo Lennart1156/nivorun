@@ -1,0 +1,26 @@
+-import type { WorldMaterials } from './Textures';
++import { clampSurfaceGlare, type WorldMaterials } from './Textures';
+ import { box, makeBannerTexture, merge } from './PropKit';
+ 
+ const _m = new THREE.Matrix4();
+@@ -59,8 +59,10 @@ export const buildGantry = (mats: WorldMaterials, opts: GantryOptions): THREE.Gr
+   snow.push(box(W + 0.4, 0.09, 0.42, 0, H + 0.46, 0));
+ 
+   const steelMat = new THREE.MeshStandardMaterial({ color: 0x2d353d, roughness: 0.5, metalness: 0.8, envMapIntensity: 0.8 });
++  clampSurfaceGlare(steelMat);
+   const darkMat = new THREE.MeshStandardMaterial({ color: 0x0e1216, roughness: 0.55, metalness: 0.45 });
+   const snowMat = new THREE.MeshStandardMaterial({ color: 0xe9f2fa, roughness: 0.84, envMapIntensity: 0.5 });
++  clampSurfaceGlare(snowMat);
+   const mk = (geoms: THREE.BufferGeometry[], mat: THREE.Material, shadow = true): void => {
+     if (!geoms.length) return;
+     const mesh = new THREE.Mesh(merge(geoms.map((g) => (g.index ? g.toNonIndexed() : g))), mat);
+@@ -164,10 +166,14 @@ export const buildBridge = (path: RoadPath, start: number, end: number, riverY:
+     steel.push(beam(p1x, riverY + 1.4, p1z, p2x, riverY + 1.4, p2z, 0.35, 0.42));
+   }
+ 
+-  const steelMesh = new THREE.Mesh(merge(steel.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0x4a5a55, roughness: 0.55, metalness: 0.72, envMapIntensity: 0.7 }));
++  const steelMat = new THREE.MeshStandardMaterial({ color: 0x4a5a55, roughness: 0.55, metalness: 0.72, envMapIntensity: 0.7 });
++  clampSurfaceGlare(steelMat);
++  const steelMesh = new THREE.Mesh(merge(steel.map((g) => (g.index ? g.toNonIndexed() : g))), steelMat);
+   steelMesh.castShadow = true; steelMesh.receiveShadow = true;
+   group.add(steelMesh);

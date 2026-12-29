@@ -1,0 +1,19 @@
+-  const snowMesh = new THREE.Mesh(merge(snow.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0xe9f2fa, roughness: 0.85, envMapIntensity: 0.5 }));
++  const snowMat = new THREE.MeshStandardMaterial({ color: 0xe9f2fa, roughness: 0.85, envMapIntensity: 0.5 });
++  clampSurfaceGlare(snowMat);
++  const snowMesh = new THREE.Mesh(merge(snow.map((g) => (g.index ? g.toNonIndexed() : g))), snowMat);
+   snowMesh.castShadow = false;
+   group.add(snowMesh);
+   const stoneMesh = new THREE.Mesh(merge(stone.map((g) => (g.index ? g.toNonIndexed() : g))), new THREE.MeshStandardMaterial({ color: 0x646a70, roughness: 0.95, envMapIntensity: 0.4 }));
+diff --git a/src/game/RoadWorld.ts b/src/game/RoadWorld.ts
+index 2e6c9b3..a95426c 100644
+--- a/src/game/RoadWorld.ts
++++ b/src/game/RoadWorld.ts
+@@ -126,9 +126,8 @@ export class RoadWorld implements GroundProvider {
+     this.bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.3, side: THREE.DoubleSide });
+     this.rockMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.35 });
+     this.poleMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.5 });
+-    // Dull galvanised steel: a rough, partly metallic finish so the headlights cannot mirror off the rail.
+-    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.55, metalness: 0.72, side: THREE.DoubleSide, envMapIntensity: 0.7 });
+-    this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.55, metalness: 0.65, envMapIntensity: 0.55 });
++    this.steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa5ae, roughness: 0.34, metalness: 0.88, side: THREE.DoubleSide, envMapIntensity: 1.0 });

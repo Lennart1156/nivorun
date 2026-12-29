@@ -1,0 +1,30 @@
+ export const buildRoadSign = (kind: SignKind, text: string, sub = '', height = 2.5, size = 1.15): THREE.Group => {
+   const g = new THREE.Group();
+   const postMat = new THREE.MeshStandardMaterial({ color: 0x7d8892, roughness: 0.45, metalness: 0.8, envMapIntensity: 0.8 });
++  clampSurfaceGlare(postMat);
+   const postGeo = new THREE.CylinderGeometry(0.045, 0.055, height, 6);
+   for (const x of [-size * 0.28, size * 0.28]) {
+     const p = new THREE.Mesh(postGeo, postMat);
+@@ -361,11 +366,14 @@ export const buildRoadSign = (kind: SignKind, text: string, sub = '', height = 2
+   }
+   const tex = makeSignTexture(kind, text, sub);
+   const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: kind === 'chevron_left' || kind === 'chevron_right' || kind === 'caution', alphaTest: 0.4, roughness: 0.55, metalness: 0.15, envMapIntensity: 0.5, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.12 });
++  clampSurfaceGlare(mat);
+   const board = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+   board.position.set(0, height - size * 0.48, 0.02);
+   board.castShadow = true;
+   g.add(board);
+-  const back = new THREE.Mesh(new THREE.BoxGeometry(size * 0.92, size * 0.92, 0.035), new THREE.MeshStandardMaterial({ color: 0x4b5560, roughness: 0.5, metalness: 0.6 }));
++  const backMat = new THREE.MeshStandardMaterial({ color: 0x4b5560, roughness: 0.5, metalness: 0.6 });
++  clampSurfaceGlare(backMat);
++  const back = new THREE.Mesh(new THREE.BoxGeometry(size * 0.92, size * 0.92, 0.035), backMat);
+   back.position.set(0, height - size * 0.48, -0.02);
+   g.add(back);
+   return g;
+diff --git a/src/game/PropsWorld.ts b/src/game/PropsWorld.ts
+index 943484a..d912447 100644
+--- a/src/game/PropsWorld.ts
++++ b/src/game/PropsWorld.ts
+@@ -1,6 +1,6 @@
+ import * as THREE from 'three';
+ import type { RoadPath } from './RoadPath';

@@ -1,0 +1,69 @@
+name: Apply glare harden patch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Apply and verify the patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5 6 7 8 9; do cat ".fixtmp/part$i"; done > /tmp/fix2.patch
+          got=$(git hash-object /tmp/fix2.patch)
+          echo "fix2.patch $got"
+          if [ "$got" != "e29d16ec01bd13723e07e8233612c6fe4d81d530" ]; then
+            echo "PATCH HASH MISMATCH: $got"
+            exit 1
+          fi
+          git apply --check /tmp/fix2.patch
+          git apply /tmp/fix2.patch
+          check() {
+            local got
+            got=$(git hash-object "$1")
+            echo "$1 $got"
+            if [ "$got" != "$2" ]; then
+              echo "HASH MISMATCH for $1: got $got, expected $2"
+              exit 1
+            fi
+          }
+          check src/game/DriftArena.ts 03bde9dc35f8e8e9d4e07b5d071041ec8237b524
+          check src/game/Props.ts e9ae65e140541f1ceda534cf68e539ba3dd3b0f8
+          check src/game/PropsWorld.ts d91244725259f5d8eaa7f84de5fce61666a2034d
+          check src/game/RoadWorld.ts a95426c7869f9f79f052dcb119fdb0096c85465e
+          check src/game/Textures.ts bda65b968fb52dfba93f782cc02c4b51bd0eaf0b
+          check tests/render.test.ts 72b4cc10f90b8c0238956cb577d7a01a2ad2c1ea
+          echo "Patch applied and hashes match."
+
+      - name: Commit the glare harden fix
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add src/game/DriftArena.ts src/game/Props.ts src/game/PropsWorld.ts src/game/RoadWorld.ts src/game/Textures.ts tests/render.test.ts
+          MSG=$(printf 'Harden the night glare clamp and cover bridge, gantry, signs, cabin and drift arena snow\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
+
+      - name: Remove the temporary helper files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm -q -r .fixtmp
+          git rm -q .github/workflows/apply-glare3.yml
+          MSG=$(printf 'Remove temporary patch helper files\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
