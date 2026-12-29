@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Rng } from '../core/math';
 import type { WorldMaterials } from './Textures';
+import { PINE_SPECIES, type PineVariantId } from './Vegetation';
 import { box, cloneMat, colorize, merge, makeSignTexture, type SignKind } from './PropKit';
 
 export { colorize, box, makeBannerTexture, makeSignTexture } from './PropKit';
@@ -29,19 +30,27 @@ const pushTri = (
   for (let k = 0; k < 3; k++) col.push(r, g, b);
 };
 
-/** Builds an original snow-laden pine. `near` has many layered boughs, `far` is a low-poly silhouette. */
-export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry => {
+/**
+ * Builds an original snow-laden conifer. `near` has many layered boughs, `far` is a low-poly
+ * silhouette. `variant` selects one of three species archetypes (classic pine, slim spruce, bushy
+ * fir). The horizontal bough reach never exceeds the bound used by the road-corridor rule
+ * (see src/game/Vegetation.ts / src/config/environment.ts).
+ */
+export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId = 'classic'): THREE.BufferGeometry => {
   const pos: number[] = [];
   const col: number[] = [];
   const nrm: number[] = [];
   const near = detail === 'near';
-  const tiers = near ? 9 : 4;
+  const species = PINE_SPECIES[variant];
+  const tiers = near ? species.tiersNear : species.tiersFar;
   const segs = near ? 9 : 6;
-  const H = 11.4;
+  const H = species.height;
+  const bough = species.bough;
+  const snowLoad = species.snow;
   const baseY = near ? 1.65 : 2.1;
 
   // Tapered trunk with a root flare, dark cold bark.
-  const trunkR = near ? 0.155 : 0.16;
+  const trunkR = (near ? 0.155 : 0.16) * (0.72 + 0.28 * bough);
   const trunkH = H * 0.5;
   const tsegs = near ? 6 : 4;
   const bark = [0.095, 0.075, 0.062];
@@ -67,7 +76,7 @@ export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry 
     const yB = baseY + (t / tiers) * (H - baseY - 1.2);
     const tierH = ((H - baseY) / tiers) * (near ? 1.8 : 2.15);
     const yT = yB + tierH;
-    const rB = (near ? 2.35 : 2.5) * Math.pow(1 - f * 0.92, 1.1) + 0.1;
+    const rB = (near ? 2.35 : 2.5) * bough * Math.pow(1 - f * 0.92, 1.1) + 0.1;
     const rT = 0.07;
     const dark = 0.62 + 0.38 * f;
     const cA = [0.04 * dark, 0.135 * dark, 0.098 * dark];
@@ -99,8 +108,8 @@ export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry 
     }
     // Snow load: upper part only, with gaps so green needles show between the snow patches.
     const snowSegs = near ? 7 : 4;
-    const rSB = rB * 0.7;
-    const ySnowBase = yB + tierH * 0.46;
+    const rSB = rB * 0.7 * Math.min(1.12, snowLoad);
+    const ySnowBase = yB + tierH * (snowLoad > 1.05 ? 0.42 : 0.46);
     for (let i = 0; i < snowSegs; i++) {
       if (near && (i * 2 + t) % 7 === 6) continue;
       const a0 = (i / snowSegs) * Math.PI * 2;
@@ -127,6 +136,33 @@ export const buildPineGeometry = (detail: 'near' | 'far'): THREE.BufferGeometry 
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.computeBoundingSphere();
+  return g;
+};
+
+/** Low roadside dead shrub with snow caps. Origin at ground level; twig reach <= 0.85 m at scale 1. */
+export const buildBushGeometry = (): THREE.BufferGeometry => {
+  const rng = new Rng(8123);
+  const parts: THREE.BufferGeometry[] = [];
+  for (let i = 0; i < 11; i++) {
+    const h = rng.range(0.5, 1.2);
+    const tw = new THREE.CylinderGeometry(0.007, 0.019 * rng.range(0.7, 1.3), h, 5, 1, false);
+    tw.translate(0, h / 2, 0);
+    tw.rotateZ(rng.range(0.16, 0.6) * (i % 2 === 0 ? 1 : -1));
+    tw.rotateY(rng.range(0, Math.PI * 2));
+    parts.push(colorize(tw.index ? tw.toNonIndexed() : tw, 0x463a30, { vary: 0.22, seed: i + 3 }));
+    if (i % 3 === 0) {
+      const tip = new THREE.IcosahedronGeometry(0.11 + rng.next() * 0.05, 0);
+      tip.scale(1, 0.62, 1);
+      tip.translate(Math.sin(i * 2.1) * 0.26 * h, h * 0.84, Math.cos(i * 1.7) * 0.26 * h);
+      parts.push(colorize(tip.index ? tip.toNonIndexed() : tip, 0xe4edf6, { vary: 0.05, seed: i + 11 }));
+    }
+  }
+  const mound = new THREE.IcosahedronGeometry(0.4, 0);
+  mound.scale(1.2, 0.42, 1.1);
+  mound.translate(0, 0.13, 0);
+  parts.push(colorize(mound.index ? mound.toNonIndexed() : mound, 0xdbe6f1, { vary: 0.06, seed: 5 }));
+  const g = merge(parts);
   g.computeBoundingSphere();
   return g;
 };
