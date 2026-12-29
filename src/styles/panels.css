@@ -65,8 +65,24 @@
 .stat-row span { width: 78px; font-family: var(--display); font-size: 9.5px; letter-spacing: 0.16em; color: var(--faint); }
 .stat-bar { flex: 1; height: 5px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
 .stat-bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--ice), var(--orange)); }
-.garage-actions { margin-top: 16px; }
+.garage-panel { padding: 14px 16px; }
+/* Right panel: the customisation list scrolls inside the body, the primary button stays pinned below it
+   (in normal flow, so it can never overlap the paint swatches or chips). */
+.garage-right { display: flex; flex-direction: column; overflow: hidden; }
+.garage-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding-right: 4px; pointer-events: auto; }
+.garage-actions { margin-top: 10px; padding-top: 8px; flex: none; border-top: 1px solid var(--line); }
 .garage-actions .btn-primary { width: 100%; font-size: 14px; padding: 12px 16px; }
+@media (max-height: 800px) {
+  .garage-panel { padding: 10px 12px; }
+  .car-headline h2 { font-size: 30px; }
+  .car-headline p { margin: 4px 0 8px; font-size: 11px; line-height: 1.4; }
+  .custom-group { margin-bottom: 8px; }
+  .garage-actions { margin-top: 6px; padding-top: 6px; }
+  .garage-actions .btn-primary { padding: 9px 14px; }
+  .car-item { padding: 7px 9px; }
+  .car-item-text b { font-size: 16px; }
+  .spec-sheet dl { gap: 3px; }
+}
 
 /* ============================================================ settings */
 
@@ -149,3 +165,4 @@ select option { background: #0d141c; color: var(--ink); }
 .credit-card ul { margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 5px; }
 .credit-card li { font-size: 12px; line-height: 1.5; color: rgba(230, 240, 248, 0.78); }
 .credit-card code { font-family: var(--mono); font-size: 11px; color: var(--ice); }
+
