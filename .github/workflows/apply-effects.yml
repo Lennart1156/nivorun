@@ -1,0 +1,44 @@
+name: Apply graphics effects patch
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Apply patches, verify content hashes, commit and remove patch data
+        shell: bash
+        run: |
+          set -euo pipefail
+          for p in .fxdata/p-mats.patch .fxdata/p-world.patch .fxdata/p-tests.patch .fxdata/p-contact.patch .fxdata/p-lake.patch; do
+            git apply --check "$p"
+          done
+          for p in .fxdata/p-mats.patch .fxdata/p-world.patch .fxdata/p-tests.patch .fxdata/p-contact.patch .fxdata/p-lake.patch; do
+            git apply "$p"
+          done
+          echo "4b614f7366401fe063dbd453751933ec1ea24a1226c2f034a3d816b359bac37c  src/game/Textures.ts" | sha256sum -c -
+          echo "de6a759ed9960eb6746c3921b84485e97f632689d710430b601071a1a9d14e09  src/game/Sky.ts" | sha256sum -c -
+          echo "7d3aae0240c8a9a0566c43db324b39180b7dac218f75a5401e13e8633f87b8b5  src/game/Props.ts" | sha256sum -c -
+          echo "c8bf1e2477fc975b813b8d85fd26f32aecefb424aa5b908bded334ac944fb394  src/game/PropsWorld.ts" | sha256sum -c -
+          echo "4749311d6e5c817915fed05a5acdcfe375237bd7f8e25a19b28dfe3cc51b355f  src/game/DriftArena.ts" | sha256sum -c -
+          echo "059f813698504065a9c8e51c7461445592fe6ab4e63bbad380a6508ee1735484  src/game/RoadWorld.ts" | sha256sum -c -
+          echo "d900e869279576b12630e4fa90d8c3ac3ddab4b9934ff7b91f45b051387a07b4  tests/render.test.ts" | sha256sum -c -
+          echo "19b84c9fbbcc534c660ddcb33af01878fa4a4db3b974a0b187211f06871be170  src/game/LakeReflection.ts" | sha256sum -c -
+          echo "6cee86bcd83ff2342760a98f64029da44debfce3783a8e5583842b897f3a77e8  src/game/ContactShade.ts" | sha256sum -c -
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/game tests/render.test.ts
+          git rm -r -q .fxdata
+          git rm -q .github/workflows/apply-effects.yml
+          git commit -m "Add lake planar reflection, snow glow and tree ambient occlusion" -m "Apply the graphics effects patch: planar frozen-lake reflection in the Drift Challenge, snow subsurface scattering, contact shade under trees, softer PCF shadows and live image-based sky lighting." -m "🤖 Generated with Freebuff" -m "Co-Authored-By: Freebuff <noreply@freebuff.com>"
+          git push origin HEAD:main
