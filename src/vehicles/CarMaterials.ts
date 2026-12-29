@@ -128,8 +128,10 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
   const amber = new THREE.MeshStandardMaterial({ color: 0x3a2403, emissive: 0xff8a1a, emissiveIntensity: 2.6, roughness: 0.25 });
   const mirror = new THREE.MeshStandardMaterial({ color: 0xb6c8d8, roughness: 0.025, metalness: 1.0, envMapIntensity: 2.0 });
   const leather = getGrainNormal();
-  const interior = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.92, metalness: 0.02, normalMap: leather, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 0.07, side: THREE.DoubleSide });
-  const seat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.9, metalness: 0.0, normalMap: leather, normalScale: new THREE.Vector2(0.65, 0.65), envMapIntensity: 0.25, side: THREE.DoubleSide });
+  // A very faint emissive floor keeps the dashboard and wheel silhouette readable at night without
+  // making the trim glow.
+  const interior = new THREE.MeshStandardMaterial({ color: 0x15171b, roughness: 0.92, metalness: 0.02, normalMap: leather, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 0.07, emissive: 0x1a222c, emissiveIntensity: 0.5, side: THREE.DoubleSide });
+  const seat = new THREE.MeshStandardMaterial({ color: 0x22252a, roughness: 0.9, metalness: 0.0, normalMap: leather, normalScale: new THREE.Vector2(0.65, 0.65), envMapIntensity: 0.25, emissive: 0x1a2028, emissiveIntensity: 0.4, side: THREE.DoubleSide });
   const seatAccent = new THREE.MeshStandardMaterial({ color: accentHex, roughness: 0.8, metalness: 0.0, normalMap: leather, normalScale: new THREE.Vector2(0.5, 0.5), envMapIntensity: 0.25, side: THREE.DoubleSide });
   const alu = new THREE.MeshStandardMaterial({ color: 0x9aa3ac, roughness: 0.24, metalness: 0.94, envMapIntensity: 1.25 });
   const exhaust = new THREE.MeshStandardMaterial({ color: 0x62686e, roughness: 0.24, metalness: 0.96, envMapIntensity: 1.4 });
