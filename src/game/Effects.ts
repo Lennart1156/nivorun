@@ -33,7 +33,7 @@ void main() {
   p.y -= uTime * uSpeed * (1.4 + aSeed.x * 0.9);
   // Gentle flutter
   p.x += sin(uTime * 1.7 + aSeed.y * 31.0) * 0.35;
-  p.z += cos(uTime * 1.3 + aSeed.z * 27.0) * 0.35;
+  p.z += cos(uTime * 1.3 + aSeed.y * 27.0) * 0.35;
   p = mod(p, uBox) - uBox * 0.5 + uCam;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -226,7 +226,7 @@ class TrackRibbon {
       if (s.active) {
         const age = now - s.birth;
         const life = 1 - age / TRACK_FADE;
-        if (life <= 0) { s.active = false; } else alpha = s.strength * life * 0.85;
+        if (life <= 0) { s.active = false; } else alpha = s.strength * life * 0.92;
       }
       const o = q * 24;
       const cr = s.r, cg = s.g, cb = s.b;
@@ -386,7 +386,7 @@ export class Effects {
     this.spraySize[i] = size;
     this.sprayMaxLife[i] = life;
     this.sprayLife[i] = life;
-    this.sprayAlpha[i] = 0.42;
+    this.sprayAlpha[i] = 0.6;
   }
 
   update(dt: number, cameraPos: THREE.Vector3, weather: WeatherPreset, vehicle: VehiclePhysics | null, time: number, pixelRatio: number, beam?: BeamState): void {
@@ -459,8 +459,8 @@ export class Effects {
         const dustFactor = surf.dust * clamp(slide + speed / 55, 0, 1) * this.effectsQuality;
         const emit = sprayFactor + dustFactor;
         if (emit > 0.04 && speed > 2.5) {
-          this.emitAcc[i] += emit * dt * 46;
-          const n = Math.min(5, Math.floor(this.emitAcc[i]));
+          this.emitAcc[i] += emit * dt * 64;
+          const n = Math.min(7, Math.floor(this.emitAcc[i]));
           this.emitAcc[i] -= n;
           for (let k = 0; k < n; k++) {
             // Spawn behind the wheel, thrown opposite to travel + upward.
@@ -506,7 +506,7 @@ export class Effects {
         // Grow and fade
         this.spraySize[i] += dt * 1.5;
         const k = clamp(this.sprayLife[i] / this.sprayMaxLife[i], 0, 1);
-        this.sprayAlpha[i] = Math.pow(k, 0.85) * 0.34;
+        this.sprayAlpha[i] = Math.pow(k, 0.85) * 0.46;
       } else if (this.sprayAlpha[i] !== 0) {
         this.sprayAlpha[i] = 0;
       }
