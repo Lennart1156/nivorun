@@ -5,7 +5,6 @@
 //   npm run build && node e2e/visual.mjs
 //   E2E_URL=https://lennart1156.github.io/nivorun/ node e2e/visual.mjs
 //   VISUAL_QUALITY=high node e2e/visual.mjs
-//   VISUAL_NO_METRICS=1 node e2e/visual.mjs   # screenshots only (fast)
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -163,7 +162,7 @@ try {
   await setOrbit(Math.PI / 2, 0.07, 6.0, 0.3); await shot('03-exterior-full');
   await setOrbit(0.62, 0.15, 5.6, 0.35); await shot('04-front-three-quarter');
   await setOrbit(Math.PI - 0.66, 0.16, 5.6, 0.35); await shot('05-rear-three-quarter');
-  await setOrbit(0.61, 0.05, 2.6, 0.3); await shot('06-wheels');
+  await setOrbit(1.12, 0.09, 4.0, 0.3); await shot('06-wheels');
   await page.evaluate(() => window.__nivorun.rig.setMode('cockpit'));
   await shot('07-cockpit');
   await page.evaluate(() => window.__nivorun.rig.setMode('chase'));
