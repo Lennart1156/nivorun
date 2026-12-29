@@ -1,0 +1,45 @@
+name: Fix patch workflow base64
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  fix:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Correct one base64 character in apply-glare.yml
+        shell: bash
+        run: |
+          set -euo pipefail
+          sed -i 's/bXBvcnQgeCBGSU5J/bXBvcnQgeyBGSU5J/' .github/workflows/apply-glare.yml
+          got=$(git hash-object .github/workflows/apply-glare.yml)
+          echo "apply-glare.yml $got"
+          if [ "$got" != "3eb9e32096f1b3dcdba9c815f5bf7145879a15f2" ]; then
+            echo "HASH MISMATCH: $got"
+            exit 1
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .github/workflows/apply-glare.yml
+          MSG=$(printf 'Correct one base64 character in the temporary patch workflow\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
+
+      - name: Remove this temporary workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm .github/workflows/fix-apply.yml
+          MSG=$(printf 'Remove temporary fix workflow\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
