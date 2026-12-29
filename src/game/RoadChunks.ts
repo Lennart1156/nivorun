@@ -40,7 +40,7 @@ export const railActive = (mode: 'kaldvik' | 'endless', path: RoadPath, side: -1
     }
     return false;
   }
-  const idx = clamp(Math.round(s / path.step), 0, path.samples.length - 1);
+  const idx = path.indexAt(clamp(s, 0, path.length));
   const sm = path.samples[idx];
   const k = sm.curvature;
   // Outer side of curves gets a guardrail.
@@ -50,9 +50,11 @@ export const railActive = (mode: 'kaldvik' | 'endless', path: RoadPath, side: -1
 
 /** Road ribbon mesh for one chunk, split into runs of equal surface. */
 export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: number, s0: number, s1: number, group: THREE.Group): void => {
-  const step = path.step;
-  const i0 = Math.max(0, Math.round(s0 / step));
-  const i1 = Math.min(path.samples.length - 1, Math.round(s1 / step));
+  const last = path.samples.length - 1;
+  if (last < 1) return;
+  // Station -> sample mapping uses the exact sample arc lengths (samples are not exactly `step` apart).
+  const i0 = clamp(path.indexAt(s0), 0, last - 1);
+  const i1 = clamp(path.indexAt(s1), i0 + 1, last);
   let runStart = i0;
   const flush = (a: number, b: number, surface: SurfaceId): void => {
     if (b - a < 1) return;

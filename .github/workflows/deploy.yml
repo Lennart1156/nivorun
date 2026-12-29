@@ -1,8 +1,6 @@
 name: Deploy NIVORUN to GitHub Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -50,6 +48,9 @@ jobs:
 
       - name: Road corridor visual audit (no vegetation on the carriageway)
         run: npm run test:corridor
+
+      - name: Long-distance Endless Rally browser drive (checkpoints 5.4 km to 20 km)
+        run: npm run test:long
 
       - name: Upload test screenshots and reports
         if: always()

@@ -13,21 +13,24 @@ export interface GroundSample {
   s: number;
   /** Signed lateral offset from the centreline (m), positive = right. */
   lateral: number;
+  /** Index of the road segment that produced this sample (RoadWorld; 0 for flat / arena ground). */
+  pathIndex: number;
 }
 
 export const createGroundSample = (): GroundSample => ({
-  height: 0, nx: 0, ny: 1, nz: 0, surface: 'packed_snow', onRoad: false, s: 0, lateral: 0,
+  height: 0, nx: 0, ny: 1, nz: 0, surface: 'packed_snow', onRoad: false, s: 0, lateral: 0, pathIndex: 0,
 });
 
 export const resetGroundSample = (g: GroundSample): void => {
-  g.height = 0; g.nx = 0; g.ny = 1; g.nz = 0; g.surface = 'packed_snow'; g.onRoad = false; g.s = 0; g.lateral = 0;
+  g.height = 0; g.nx = 0; g.ny = 1; g.nz = 0; g.surface = 'packed_snow'; g.onRoad = false; g.s = 0; g.lateral = 0; g.pathIndex = 0;
 };
 
 /**
  * Anything a vehicle can drive on implements this. The vehicle passes a reusable
  * output object so sampling never allocates during the physics loop.
- * `hint` is an opaque provider-specific cursor (e.g. nearest road sample index);
- * pass -1 when the location is unknown (teleport / reset).
+ * `hint` is an opaque provider-specific cursor (RoadWorld: the tracked arc-length station in
+ * metres); pass -1 when the location is unknown (teleport / reset). The return value is the hint
+ * for the next query.
  */
 export interface GroundProvider {
   query(x: number, z: number, out: GroundSample, hint: number): number;
@@ -42,6 +45,7 @@ export class FlatGround implements GroundProvider {
     out.surface = this.surface;
     out.onRoad = true;
     out.s = 0; out.lateral = 0;
+    out.pathIndex = 0;
     return hint < 0 ? 0 : hint;
   }
 }

@@ -78,11 +78,13 @@ export interface DebugContext {
   drawCalls?: number;
   triangles?: number;
   autoFxReduced?: boolean;
+  /** Ground-support diagnostics; only present in dev debug mode (?debug=1). */
+  ground?: unknown;
 }
 
 /** Screen-space debug info for browser QA. */
 export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Record<string, unknown> => ({
-  state: ctx.state, screen: ctx.screen, mode: ctx.mode, weather: ctx.weatherId, autoScale: ctx.autoScale,
+  state: ctx.state, screen: ctx.screen, mode: ctx.mode, weatherId: ctx.weatherId, autoScale: ctx.autoScale,
   car: s ? {
     id: s.spec.id, x: s.vehicle.position.x, y: s.vehicle.position.y, z: s.vehicle.position.z,
     yaw: Math.atan2(-s.vehicle.forward.x, -s.vehicle.forward.z), speedKmh: s.vehicle.speedKmh,
@@ -92,4 +94,5 @@ export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Recor
   } : null,
   fps: Math.round(ctx.fps), resolution: [ctx.screenW, ctx.screenH], pixelRatio: ctx.pixelRatioEff,
   render: { calls: ctx.drawCalls ?? 0, triangles: ctx.triangles ?? 0, autoEffectsReduced: !!ctx.autoFxReduced },
+  ...(ctx.ground !== undefined ? { ground: ctx.ground } : {}),
 });
