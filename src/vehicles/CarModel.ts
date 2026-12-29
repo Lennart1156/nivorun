@@ -31,6 +31,21 @@ export class CarVisual {
   readonly reverseMat: THREE.MeshStandardMaterial;
   readonly headMat: THREE.MeshStandardMaterial;
   readonly spots: THREE.SpotLight[] = [];
+  /** Additive headlight cones, visible in snow and fog. */
+  readonly beams: THREE.Mesh[] = [];
+  /** Live mirror glass materials, filled with render-target textures by the engine. */
+  readonly mirrorMats: Record<'left' | 'right' | 'center', THREE.MeshBasicMaterial> = {
+    left: new THREE.MeshBasicMaterial({ color: 0x0b0f15 }),
+    right: new THREE.MeshBasicMaterial({ color: 0x0b0f15 }),
+    center: new THREE.MeshBasicMaterial({ color: 0x0b0f15 }),
+  };
+  /** Mirror glass meshes (world poses are read by the engine mirror cameras). */
+  readonly mirrorMeshes: Record<'left' | 'right' | 'center', THREE.Mesh | null> = { left: null, right: null, center: null };
+  /** 0 = off, 1 = low beam, 2 = high beam. */
+  headMode: 0 | 1 | 2 = 1;
+  fogOn = false;
+  /** How strongly the air scatters light (snow / fog). Drives light-cone visibility. */
+  beamAtmo = 0.8;
   readonly wiperSweeps: THREE.Group[] = [];
   readonly wiperTime = { t: 0 };
   wipersOn = false;
@@ -66,6 +81,7 @@ export class CarVisual {
     this.tailMat = mats.tail;
     this.reverseMat = mats.reverse;
     this.materials.push(...Object.values(mats));
+    this.materials.push(this.mirrorMats.left, this.mirrorMats.right, this.mirrorMats.center);
 
     // -------------------------------------------------------------- geometry buckets
     const paint: Bucket = [], black: Bucket = [], gloss: Bucket = [], trim: Bucket = [], chrome: Bucket = [], glass: Bucket = [];
@@ -282,10 +298,16 @@ export class CarVisual {
         const my = k.yt + 0.075;
         rb(black, 0.07, 0.024, 0.05, side * (bxw + 0.022), my - 0.03, mz, 0.01, 0, 0, side * 0.3);
         const housingStyle = spec.bodyStyle === 'coupe' ? chrome : spec.id === 'nordkapp-s' ? gloss : paint;
-        rb(housingStyle, 0.16, 0.09, 0.086, side * (bxw + 0.078), my + 0.014, mz - 0.022, 0.036, 0, side * 0.14, 0, 3);
-        // mirror glass facing rear (+Z)
-        const mg = new THREE.PlaneGeometry(0.13, 0.06);
-        mirrorB.push(prep(place(mg, side * (bxw + 0.078), my + 0.014, mz + 0.023, 0, side * -0.14, 0)));
+        rb(housingStyle, 0.15, 0.082, 0.07, side * (bxw + 0.078), my + 0.014, mz - 0.02, 0.02, 0, 0, side * 0.1, 2);
+        // live mirror glass facing rear (+Z); layer 1 so the mirror cameras skip it
+        const mg = new THREE.PlaneGeometry(0.125, 0.056);
+        const mm = new THREE.Mesh(mg, this.mirrorMats[side < 0 ? 'left' : 'right']);
+        mm.position.set(side * (bxw + 0.078), my + 0.014, mz + 0.018);
+        mm.rotation.y = side * -0.06;
+        mm.layers.set(1);
+        this.body.add(mm);
+        this.mirrorMeshes[side < 0 ? 'left' : 'right'] = mm;
+        this.geometries.push(mg);
       }
       // side skirts below the doors
       rb(black, 0.028, 0.055, spec.wheelbase * 0.8, side * (halfW * 0.992), 0.3, 0.02, 0.012, 0, 0, 0, 1);
@@ -378,13 +400,17 @@ export class CarVisual {
         rb(interior, 0.035, 0.52, cabLen * 0.82, sx * (cabMidBase.x * 0.93), floorY + 0.27, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.05, 0.012, 0, 0, 0, 1);
         bx(alu, 0.02, 0.022, cabLen * 0.52, sx * (cabMidBase.x * 0.915), belt - 0.02, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.1);
       }
-      // dashboard (upper face sits just above the beltline, lower stack fills down to the floor)
-      rb(interior, cabMidBase.x * 1.86, 0.24, 0.42, 0, belt - 0.055, dashZ, 0.07, 0, 0, 0, 3);
-      rb(interior, cabMidBase.x * 1.8, 0.44, 0.3, 0, floorY + 0.24, dashZ - 0.05, 0.04, 0, 0, 0, 2);
-      rb(interior, cabMidBase.x * 1.8, 0.04, 0.34, 0, belt + 0.075, dashZ - 0.025, 0.03, -0.05, 0, 0, 2);
-      bx(alu, cabMidBase.x * 1.5, 0.018, 0.022, 0, belt + 0.0, dashZ + 0.205);
-      // instrument binnacle
-      rb(interior, 0.5, 0.11, 0.2, driverX, belt + 0.16, dashZ + 0.09, 0.035, 0, 0, 0, 2);
+      // dashboard: the top roll sits below the driver's sightline so the steering wheel and the
+      // cluster stay clear of it; the lower stack fills down to the floor.
+      rb(interior, cabMidBase.x * 1.86, 0.2, 0.4, 0, belt - 0.085, dashZ, 0.055, 0, 0, 0, 3);
+      rb(interior, cabMidBase.x * 1.8, 0.42, 0.3, 0, floorY + 0.23, dashZ - 0.04, 0.04, 0, 0, 0, 2);
+      bx(alu, cabMidBase.x * 1.5, 0.014, 0.02, 0, belt - 0.045, dashZ + 0.203);
+      // instrument binnacle: eyebrow hood, side cheeks and a dark recessed back plate
+      rb(interior, 0.46, 0.045, 0.26, driverX, belt + 0.17, dashZ + 0.055, 0.02, 0.05, 0, 0, 2);
+      for (const sx of [-1, 1]) rb(interior, 0.032, 0.17, 0.23, driverX + sx * 0.228, belt + 0.08, dashZ + 0.06, 0.012, 0, 0, 0, 1);
+      rb(black, 0.45, 0.25, 0.03, driverX, belt + 0.05, dashZ - 0.045, 0.012, -0.12, 0, 0, 1);
+      // steering column shroud
+      rb(black, 0.085, 0.085, 0.32, driverX, belt - 0.075, dashZ + 0.26, 0.035, 0, 0, 0, 2);
       // center console + shifter + handbrake
       rb(interior, 0.24, 0.34, cabLen * 0.52, 0, floorY + 0.19, dashZ + 0.5, 0.05, 0, 0, 0, 2);
       cyl(alu, 0.017, 0.022, 0.11, 10, 0, floorY + 0.41, dashZ + 0.34, 0, 0, 0);
@@ -392,7 +418,31 @@ export class CarVisual {
       alu.push(prep(place(knob, 0, floorY + 0.48, dashZ + 0.34)));
       beam(interior, 0.06, floorY + 0.33, dashZ + 0.58, 0.06, floorY + 0.37, dashZ + 0.86, 0.035, 0.035);
       // dash vents
-      for (const vx of [-0.7, 0.7, -0.1, 0.16]) rb(black, 0.17, 0.05, 0.03, vx, belt + 0.015, dashZ + 0.213, 0.012, 0, 0, 0, 1);
+      for (const vx of [-0.7, 0.7, -0.1, 0.16]) rb(black, 0.17, 0.05, 0.03, vx, belt - 0.085, dashZ + 0.203, 0.012, 0, 0, 0, 1);
+      // glovebox seam, centre stack fascia and climate knobs
+      bx(black, 0.5, 0.012, 0.02, 0.24, belt - 0.125, dashZ + 0.207);
+      rb(gloss, 0.22, 0.07, 0.02, 0, belt - 0.085, dashZ + 0.206, 0.012, 0, 0, 0, 1);
+      for (const kx of [-0.06, 0.0, 0.06]) cyl(alu, 0.014, 0.014, 0.016, 12, kx, belt - 0.085, dashZ + 0.217, Math.PI / 2, 0, 0);
+      // pedals in the footwell
+      for (const [px2, py2] of [[-0.48, floorY + 0.16], [-0.33, floorY + 0.13], [-0.2, floorY + 0.12]] as [number, number][]) {
+        rb(alu, 0.055, 0.085, 0.014, px2, py2, dashZ - 0.16, 0.01, -0.35, 0, 0, 1);
+      }
+      // door armrests, pulls and speaker rings
+      for (const sx of [-1, 1]) {
+        rb(interior, 0.055, 0.055, cabLen * 0.56, sx * (cabMidBase.x * 0.86), cushionY + 0.035, dashZ + cabLen * 0.42, 0.022, 0, 0, 0, 2);
+        rb(alu, 0.022, 0.03, 0.11, sx * (cabMidBase.x * 0.885), cushionY + 0.09, dashZ + cabLen * 0.66, 0.012, 0, 0, 0, 1);
+        const spk = new THREE.CylinderGeometry(0.07, 0.07, 0.015, 16);
+        place(spk, sx * (cabMidBase.x * 0.905), floorY + 0.14, dashZ + 0.16, 0, 0, Math.PI / 2);
+        black.push(prep(spk));
+      }
+      // interior A-pillars, roof header and sun visors: the cabin reads as a closed shell
+      const aTop = cabinAt(cabin.zRoofFront + 0.06);
+      const aBaseI = baseAtZ(cabin.zWsBase + 0.06);
+      for (const sx of [-1, 1]) {
+        beam(interior, sx * (aBaseI.x * 0.9), aBaseI.y + 0.03, cabin.zWsBase + 0.08, sx * (roofHalf * 0.92), aTop.ty - 0.07, cabin.zRoofFront + 0.07, 0.078, 0.05);
+        rb(interior, 0.3, 0.022, 0.13, sx * roofHalf * 0.45, aTop.ty - 0.055, cabin.zRoofFront + 0.14, 0.01, -0.12, 0, 0, 1);
+      }
+      beam(interior, -(roofHalf * 0.93), aTop.ty - 0.06, cabin.zRoofFront + 0.06, roofHalf * 0.93, aTop.ty - 0.06, cabin.zRoofFront + 0.06, 0.12, 0.07);
       // seats
       const seatX = 0.37;
       for (const sx of [-1, 1]) {
@@ -410,10 +460,17 @@ export class CarVisual {
       rb(interior, 1.08, 0.13, 0.48, 0, cushionY - 0.01, rz, 0.05, 0, 0, 0, 2);
       rb(seats, 1.06, 0.32, 0.14, 0, cushionTop - 0.04 + 0.16, rz + 0.23, 0.05, 0.2, 0, 0, 2);
       for (const sx of [-0.34, 0.34]) rb(seatAccent, 0.1, 0.22, 0.02, sx, cushionTop - 0.04 + 0.16, rz + 0.302, 0.01, 0.2, 0, 0, 1);
-      // rear-view mirror
-      rb(black, 0.27, 0.075, 0.045, 0, cabin.roofH - 0.13, cabin.zRoofFront + 0.12, 0.02, 0, 0, 0, 2);
-      const rmg = new THREE.PlaneGeometry(0.22, 0.055);
-      mirrorB.push(prep(place(rmg, 0, cabin.roofH - 0.13, cabin.zRoofFront + 0.145)));
+      // rear-view mirror housing + live mirror glass (layer 1: skipped by the mirror cameras)
+      rb(black, 0.23, 0.062, 0.035, 0.02, cabin.roofH - 0.155, cabin.zRoofFront - 0.055, 0.016, 0, 0, 0, 2);
+      rb(black, 0.02, 0.05, 0.02, 0.02, cabin.roofH - 0.12, cabin.zRoofFront - 0.06, 0.008, 0, 0, 0, 1);
+      const rmg = new THREE.PlaneGeometry(0.19, 0.047);
+      const rmm = new THREE.Mesh(rmg, this.mirrorMats.center);
+      rmm.position.set(0.02, cabin.roofH - 0.155, cabin.zRoofFront - 0.036);
+      rmm.rotation.y = 0.1;
+      rmm.layers.set(1);
+      this.body.add(rmm);
+      this.mirrorMeshes.center = rmm;
+      this.geometries.push(rmg);
       // roll cage for the rally car
       if (spec.id === 'vargen-r7') {
         const hz = cabin.seatZ + 0.5;
@@ -431,39 +488,43 @@ export class CarVisual {
     // -------------------------------------------------------------- steering wheel (separate moving group)
     {
       const pivot = new THREE.Group();
-      pivot.position.set(driverX, belt - 0.065, dashZ + 0.33);
+      pivot.position.set(driverX, belt - 0.07, dashZ + 0.42);
       pivot.rotation.x = -0.42;
       const spin = new THREE.Group();
       pivot.add(spin);
-      const swMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.72, metalness: 0.04 });
+      const swMat = new THREE.MeshStandardMaterial({ color: 0x101216, roughness: 0.62, metalness: 0.05 });
       this.materials.push(swMat);
-      const swRim = new THREE.Mesh(new THREE.TorusGeometry(0.15, 0.019, 12, 32), swMat);
+      const swRim = new THREE.Mesh(new THREE.TorusGeometry(0.152, 0.021, 14, 40), swMat);
       swRim.castShadow = false;
       spin.add(swRim);
-      const spokeGeo = new THREE.BoxGeometry(0.125, 0.024, 0.026);
+      const spokeGeo = new THREE.BoxGeometry(0.13, 0.026, 0.022);
       for (const sx of [-1, 1]) {
         const sp = new THREE.Mesh(spokeGeo, aluMat);
-        sp.position.set(sx * 0.075, -0.012, 0);
+        sp.position.set(sx * 0.078, -0.014, -0.004);
+        sp.rotation.z = sx * 0.08;
         spin.add(sp);
       }
-      const spB = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.125, 0.03), aluMat);
-      spB.position.set(0, -0.075, 0);
+      const spB = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.125, 0.022), aluMat);
+      spB.position.set(0, -0.08, -0.004);
       spin.add(spB);
-      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.06, 0.045, 18), swMat);
+      const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.06, 0.05, 20), swMat);
       hub.rotation.x = Math.PI / 2;
       spin.add(hub);
-      const marker = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.034, 0.028), seatAccentMat);
-      marker.position.set(0, 0.16, 0.014);
+      const pad = new THREE.Mesh(new RoundedBoxGeometry(0.1, 0.06, 0.03, 2, 0.02), swMat);
+      pad.position.set(0, 0, 0.026);
+      spin.add(pad);
+      const marker = new THREE.Mesh(new THREE.BoxGeometry(0.026, 0.036, 0.03), seatAccentMat);
+      marker.position.set(0, 0.152, 0.02);
       spin.add(marker);
       this.body.add(pivot);
       this.steeringSpin = spin;
       this.steeringPivot = pivot;
     }
 
-    // -------------------------------------------------------------- dashboard cluster screen
+    // -------------------------------------------------------------- dashboard instrument cluster (two analogue dials + warning lamps)
     {
       const c = document.createElement('canvas');
-      c.width = 256; c.height = 96;
+      c.width = 512; c.height = 188;
       const ctx = c.getContext('2d')!;
       this.dashCtx = ctx;
       const tex = new THREE.CanvasTexture(c);
@@ -473,35 +534,43 @@ export class CarVisual {
       this.disposables.push(tex);
       const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
       this.materials.push(mat);
-      const sg = new THREE.PlaneGeometry(0.3, 0.112);
+      const sg = new THREE.PlaneGeometry(0.33, 0.121);
       const screen = new THREE.Mesh(sg, mat);
-      screen.position.set(driverX, belt + 0.15, dashZ + 0.196);
-      screen.rotation.x = -0.16;
+      screen.position.set(driverX, belt + 0.075, dashZ + 0.068);
+      screen.rotation.x = -0.14;
       this.body.add(screen);
       this.geometries.push(sg);
       this.drawDash(0, 950, 0, 'N', 0, 7000);
     }
 
-    // -------------------------------------------------------------- wipers
+    // -------------------------------------------------------------- wipers (parked along the cowl, sweeping up the windscreen)
     {
       const phi = Math.atan2(cabinAt(cabin.zRoofFront + 0.05).ty - baseAtZ(cabin.zWsBase).y, cabin.zRoofFront - cabin.zWsBase);
-      for (const [wx, wz] of [[-0.3, cabin.zWsBase + 0.05], [0.12, cabin.zWsBase + 0.045]] as [number, number][]) {
+      const wiperMat = blackMat;
+      const armGeo = new THREE.BoxGeometry(0.018, 0.014, 0.5);
+      const bladeGeo = new THREE.BoxGeometry(0.026, 0.02, 0.4);
+      const hookGeo = new THREE.BoxGeometry(0.032, 0.022, 0.05);
+      this.geometries.push(armGeo, bladeGeo, hookGeo);
+      for (const [wx, wz] of [[-0.32, cabin.zWsBase + 0.07], [0.14, cabin.zWsBase + 0.065]] as [number, number][]) {
+        // The pivot group tilts with the glass; the inner spin group rotates about the glass normal.
         const sweep = new THREE.Group();
-        sweep.position.set(wx, baseAtZ(wz).y + 0.025, wz);
-        const armMat = blackMat;
-        const arm = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.016, 0.62), armMat);
-        arm.position.set(0, 0, -0.31);
-        const slope = new THREE.Group();
-        slope.rotation.x = -phi;
-        slope.add(arm);
-        sweep.add(slope);
-        const blade = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 0.42), armMat);
-        blade.position.set(0.08, 0.0, -0.5);
-        slope.add(blade);
-        sweep.rotation.y = 0.15;
-        sweep.userData.baseRot = 0.15;
+        sweep.position.set(wx, baseAtZ(wz).y + 0.03, wz);
+        sweep.rotation.x = -phi;
+        const spin = new THREE.Group();
+        spin.rotation.y = 1.28; // parked: arm lies along the cowl toward the driver side
+        spin.userData.baseRot = 1.28;
+        const arm = new THREE.Mesh(armGeo, wiperMat);
+        arm.position.set(0, 0, 0.25);
+        spin.add(arm);
+        const hook = new THREE.Mesh(hookGeo, wiperMat);
+        hook.position.set(0, 0.006, 0.4);
+        spin.add(hook);
+        const blade = new THREE.Mesh(bladeGeo, wiperMat);
+        blade.position.set(0.07, 0.012, 0.44);
+        spin.add(blade);
+        sweep.add(spin);
         this.body.add(sweep);
-        this.wiperSweeps.push(sweep);
+        this.wiperSweeps.push(spin);
       }
     }
 
@@ -538,16 +607,36 @@ export class CarVisual {
       this.wheels.push({ pivot: wb.pivot, spin: wb.spin, side });
     }
 
-    // -------------------------------------------------------------- headlights
+    // -------------------------------------------------------------- headlights + additive light cones
     if (opts.spotlights) {
       for (const sx of [-1, 1]) {
-        const spot = new THREE.SpotLight(0xfff3e2, 120, 72, 0.56, 0.6, 1.35);
+        const spot = new THREE.SpotLight(0xfff0d2, 150, 85, 0.5, 0.58, 1.5);
         spot.position.set(sx * 0.55, 0.78, frontTip - 0.06);
-        spot.target.position.set(sx * 0.85, 0.05, frontTip - 26);
+        spot.target.position.set(sx * 0.62, -0.38, frontTip - 28);
         spot.castShadow = false;
         this.body.add(spot);
         this.body.add(spot.target);
         this.spots.push(spot);
+      }
+      // Soft additive cones: light scattered by falling snow and fog. Hidden in clear air.
+      const beamGeo = new THREE.CylinderGeometry(0.07, 3.4, 26, 20, 1, true);
+      beamGeo.rotateX(Math.PI / 2);
+      beamGeo.translate(0, 0, -13);
+      this.geometries.push(beamGeo);
+      for (const sx of [-1, 1]) {
+        const bm = new THREE.ShaderMaterial({
+          transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+          uniforms: { uColor: { value: new THREE.Color(0xffe8c4) }, uPower: { value: 0.0 }, uTime: { value: 0 } },
+          vertexShader: `varying float vT; varying vec3 vPos;\nvoid main(){ vPos = position; vT = clamp(-position.z / 26.0, 0.0, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+          fragmentShader: `precision highp float; uniform vec3 uColor; uniform float uPower; uniform float uTime; varying float vT; varying vec3 vPos;\nfloat hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }\nvoid main(){ float a = pow(1.0 - vT, 2.2) * smoothstep(0.0, 0.06, vT); float ang = atan(vPos.x, -vPos.z); float side = 0.55 + 0.45 * abs(sin(ang * 3.0 + vPos.y * 1.3)); float flakes = 0.75 + 0.25 * hash(floor(vec2(ang * 28.0, vT * 46.0 - uTime * 5.0))); gl_FragColor = vec4(uColor, a * side * flakes * uPower); }`,
+        });
+        const beam = new THREE.Mesh(beamGeo, bm);
+        beam.position.set(sx * 0.5, 0.74, frontTip - 0.06);
+        beam.rotation.x = -0.055;
+        beam.renderOrder = 5;
+        beam.frustumCulled = false;
+        this.body.add(beam);
+        this.beams.push(beam);
       }
     }
     // Dashboard may be updated at runtime via drawDash; render once so the texture has content.
