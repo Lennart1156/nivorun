@@ -6,7 +6,8 @@ import type { GroundProvider, GroundSample } from '../physics/Ground';
 import {
   KALDVIK_FEATURES, KALDVIK_SEGMENTS, ROAD_HALF_WIDTH, RoadPath, createRoadFrame, type RoadFrame, type RoadProjection,
 } from './RoadPath';
-import { clampSurfaceGlare, type WorldMaterials } from './Textures';
+import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
+import { buildContactShadeGeometry, createContactShadeMaterial, type ShadeSpot } from './ContactShade';
 import {
   buildBridge, buildBushGeometry, buildCabin, buildGantry, buildMountainsGeometry, buildPineGeometry, buildRoadSign, buildRockGeometry,
   buildSnowPoleGeometry,
@@ -88,6 +89,7 @@ export class RoadWorld implements GroundProvider {
   private readonly steelMat: THREE.MeshStandardMaterial;
   private readonly postMat: THREE.MeshStandardMaterial;
   private readonly postGeo: THREE.BoxGeometry;
+  private readonly shadeMat: THREE.MeshBasicMaterial;
 
   private readonly features: typeof KALDVIK_FEATURES | null;
   private readonly clearings: Clearing[] = [];
@@ -130,12 +132,15 @@ export class RoadWorld implements GroundProvider {
     this.postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a84, roughness: 0.5, metalness: 0.75, envMapIntensity: 0.7 });
     this.postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.16);
     this.railSnowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.85, side: THREE.DoubleSide, envMapIntensity: 0.5 });
+    this.shadeMat = createContactShadeMaterial();
     // Close-range headlight pools on snow, rails and roadside props must not bloom into a white
     // glare (see clampSurfaceGlare): the rail, snow strip, bank snow and props stay bright but
-    // below the bloom threshold.
-    for (const m of [this.treeMat, this.farTreeMat, this.bushMat, this.rockMat, this.poleMat, this.steelMat, this.postMat, this.railSnowMat]) {
-      clampSurfaceGlare(m);
-    }
+    // below the bloom threshold. Snow-bearing materials also get the soft subsurface glow.
+    const surfaceMats: [THREE.MeshStandardMaterial, number][] = [
+      [this.treeMat, SNOW_SCATTER * 0.5], [this.farTreeMat, SNOW_SCATTER * 0.5], [this.bushMat, SNOW_SCATTER * 0.5],
+      [this.rockMat, SNOW_SCATTER * 0.5], [this.poleMat, 0], [this.steelMat, 0], [this.postMat, 0], [this.railSnowMat, SNOW_SCATTER],
+    ];
+    for (const [m, scatter] of surfaceMats) clampSurfaceGlare(m, GLARE_LIMIT, scatter);
 
     // Distant mountains (camera-following backdrop)
     const mGeo = buildMountainsGeometry(5);
@@ -576,6 +581,8 @@ export class RoadWorld implements GroundProvider {
     if (!trees.length) return;
     const perVariant = new Map<PineVariantId, { mats: THREE.Matrix4[]; tints: [number, number, number][] }>();
     const axis = new THREE.Vector3(0, 1, 0);
+    const shadeSpots: ShadeSpot[] = [];
+    const shadeFrame = createRoadFrame();
     for (const t of trees) {
       const y = this.heightAtSD(t.s, t.d) - 0.2;
       this.tempPos.set(t.x, y, t.z);
@@ -586,6 +593,17 @@ export class RoadWorld implements GroundProvider {
       if (!bucket) { bucket = { mats: [], tints: [] }; perVariant.set(t.variant, bucket); }
       bucket.mats.push(m);
       bucket.tints.push(t.tint);
+      // Ambient occlusion: soft shade on the snow under the canopy, conforming to the ground.
+      this.path.frameAt(t.s, shadeFrame);
+      const ts = t.s, td = t.d, tx = t.x, tz = t.z;
+      const ftx = shadeFrame.tx, ftz = shadeFrame.tz, frx = shadeFrame.rx, frz = shadeFrame.rz;
+      shadeSpots.push({
+        x: tx, z: tz, radius: Math.max(1.0, t.canopy * 0.78),
+        groundAt: (x: number, z: number): number => {
+          const ox = x - tx, oz = z - tz;
+          return this.heightAtSD(ts + ox * ftx + oz * ftz, td + ox * frx + oz * frz);
+        },
+      });
     }
     const chunk = this.chunks.get(index);
     PINE_VARIANTS.forEach((variant, vi) => {
@@ -610,6 +628,13 @@ export class RoadWorld implements GroundProvider {
       group.add(near, far);
       if (chunk) { chunk.nearTrees.push(near); chunk.farTrees.push(far); }
     });
+    const shadeGeo = buildContactShadeGeometry(shadeSpots, 8);
+    if (shadeGeo) {
+      const shade = new THREE.Mesh(shadeGeo, this.shadeMat);
+      shade.name = `tree-shade-${index}`;
+      shade.renderOrder = 1;
+      group.add(shade);
+    }
   }
 
   /** Low roadside shrubs outside the corridor: soft transition between snowbank and forest. */
@@ -779,6 +804,8 @@ export class RoadWorld implements GroundProvider {
     (this.mountains.material as THREE.Material).dispose();
     for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo]) g.dispose();
     this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose(); this.railSnowMat.dispose();
+    this.shadeMat.map?.dispose();
+    this.shadeMat.dispose();
   }
 }
 

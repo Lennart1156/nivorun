@@ -161,6 +161,12 @@ export interface SkyState {
 const _c1 = new THREE.Color();
 const _c2 = new THREE.Color();
 
+/** Sum of linear RGB channel differences between a live colour and a weather preset hex. */
+const colorDelta = (live: THREE.Color, hex: number): number => {
+  _c1.set(hex);
+  return Math.abs(live.r - _c1.r) + Math.abs(live.g - _c1.g) + Math.abs(live.b - _c1.b);
+};
+
 export class Sky {
   readonly sunDir = new THREE.Vector3(0.3, 0.5, -0.8);
   readonly sun: THREE.DirectionalLight;
@@ -208,6 +214,9 @@ export class Sky {
     this.sun.shadow.camera.bottom = -46;
     this.sun.shadow.bias = -0.00035;
     this.sun.shadow.normalBias = 0.035;
+    // PCF shadows take a 5-tap Vogel disk per pixel; a 2.2-texel radius softens the shadow edge
+    // without the cost of a second shadow pass.
+    this.sun.shadow.radius = 2.2;
     scene.add(this.sun.target);
     scene.add(this.sun);
     this.hemi = new THREE.HemisphereLight(0xcfe0ff, 0x7d8fa8, 1.0);
@@ -376,8 +385,21 @@ export class Sky {
     this.sun.position.copy(focus).addScaledVector(c.sunDir, 110);
     this.sun.target.updateMatrixWorld();
 
+    // While the weather transitions, keep the image-based sky lighting in step with the sky itself.
+    const unsettled =
+      colorDelta(c.zenith, t.zenith) > 0.02 ||
+      colorDelta(c.horizon, t.horizon) > 0.02 ||
+      colorDelta(c.sunColor, t.sunColor) > 0.02 ||
+      Math.abs(c.sunIntensity - t.sunIntensity) > 0.03 ||
+      Math.abs(c.hemiIntensity - t.hemiIntensity) > 0.02 ||
+      Math.abs(c.exposure - t.exposure) > 0.006 ||
+      Math.abs(c.cloudCover - t.cloudCover) > 0.01;
+    if (unsettled) this.envDirty = true;
     this.envTimer += dt;
-    if (this.envDirty && this.envTimer > 0.12) this.rebuildEnv();
+    if (this.envDirty && this.envTimer > 0.12) {
+      this.rebuildEnv();
+      this.envTimer = 0;
+    }
     void cameraPosition;
     void _c2;
     void damp;

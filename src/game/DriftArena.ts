@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { clamp, fbm2, Rng, smoothstep, valueNoise2 } from '../core/math';
 import type { GroundProvider, GroundSample } from '../physics/Ground';
-import { clampSurfaceGlare, type WorldMaterials } from './Textures';
+import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
 import { buildMountainsGeometry, buildPineGeometry, colorize, makeBannerTexture } from './Props';
+import { attachLakeReflection, LakeReflection } from './LakeReflection';
+import { buildContactShadeGeometry, createContactShadeMaterial, type ShadeSpot } from './ContactShade';
 
 export const ARENA_RADIUS = 58;
 export const ARENA_ICE_RADIUS = 30;
@@ -24,12 +26,15 @@ export class DriftArena implements GroundProvider {
   private readonly materials: THREE.Material[] = [];
   private readonly colliders: RAPIER.Collider[] = [];
   private readonly seed = 90210;
+  private readonly shadeMat: THREE.MeshBasicMaterial;
+  private lakeReflection: LakeReflection | null = null;
   private disposed = false;
 
   constructor(scene: THREE.Scene, rapierWorld: RAPIER.World, mats: WorldMaterials) {
     this.scene = scene;
     this.rapierWorld = rapierWorld;
     this.mats = mats;
+    this.shadeMat = createContactShadeMaterial();
     this.root.name = 'drift-arena';
     scene.add(this.root);
 
@@ -214,10 +219,23 @@ export class DriftArena implements GroundProvider {
       map: tex, color: 0xffffff, roughness: 0.3, metalness: 0.04, clearcoat: 0.9, clearcoatRoughness: 0.12,
       envMapIntensity: 1.2,
     });
+    // Planar mirror across the frozen lake (the ice circle around the world origin).
+    const padY = 0.012;
+    const lake = new LakeReflection({ planeY: padY, radius: ARENA_ICE_RADIUS });
+    this.lakeReflection = lake;
+    attachLakeReflection(padMat, lake);
     const pad = new THREE.Mesh(padGeo, padMat);
-    pad.position.y = 0.012;
+    pad.position.y = padY;
     pad.receiveShadow = true;
     pad.name = 'drift-pad';
+    // The pad renders its own mirrored view just before the main camera draws it. Car mirror
+    // cameras only have layer 0; the main camera also has layer 1 (live mirror glass).
+    pad.onBeforeRender = (renderer, scene, camera) => {
+      const cam = camera as THREE.PerspectiveCamera;
+      if (!pad.visible || !cam.isPerspectiveCamera) return;
+      if ((cam.layers.mask & 2) === 0) return;
+      lake.render(renderer, scene, cam, pad);
+    };
     this.root.add(pad);
     this.geometries.push(padGeo);
     this.materials.push(padMat);
@@ -243,7 +261,7 @@ export class DriftArena implements GroundProvider {
     const apronMat = new THREE.MeshStandardMaterial({
       map, normalMap: nmap, normalScale: new THREE.Vector2(0.9, 0.9), color: 0xe6eff8, roughness: 0.93, metalness: 0, envMapIntensity: 0.45,
     });
-    clampSurfaceGlare(apronMat);
+    clampSurfaceGlare(apronMat, GLARE_LIMIT, SNOW_SCATTER);
     this.apronTextures.push(map, nmap);
     const apron = new THREE.Mesh(apronGeo, apronMat);
     apron.receiveShadow = true;
@@ -256,7 +274,7 @@ export class DriftArena implements GroundProvider {
     const rng = new Rng(this.seed + 12);
     const bankGeo = new THREE.IcosahedronGeometry(1, 1);
     const bankMat = new THREE.MeshStandardMaterial({ color: 0xe9f1f8, roughness: 0.9, metalness: 0, flatShading: true, envMapIntensity: 0.5 });
-    clampSurfaceGlare(bankMat);
+    clampSurfaceGlare(bankMat, GLARE_LIMIT, SNOW_SCATTER);
     const count = 96;
     const inst = new THREE.InstancedMesh(bankGeo, bankMat, count);
     const m = new THREE.Matrix4();
@@ -358,6 +376,8 @@ export class DriftArena implements GroundProvider {
     const tmpQ = new THREE.Quaternion();
     const tmpP = new THREE.Vector3();
     const tmpS = new THREE.Vector3();
+    const shadeSpots: ShadeSpot[] = [];
+    const arenaGround = (x: number, z: number): number => clamp((Math.hypot(x, z) - 63) * 0.18, 0, 8);
     const placeTree = (inst: THREE.InstancedMesh, idx: number, rMin: number, rMax: number) => {
       const a = rng.range(0, Math.PI * 2);
       const rr = rMin + Math.pow(rng.next(), 1.2) * (rMax - rMin);
@@ -369,6 +389,8 @@ export class DriftArena implements GroundProvider {
       tmpS.set(sc, sc * rng.range(0.9, 1.2), sc);
       const mtx = new THREE.Matrix4().compose(tmpP, tmpQ, tmpS);
       inst.setMatrixAt(idx, mtx);
+      // Ambient occlusion: soft shade on the snow under the nearer pines.
+      if (rr < 125) shadeSpots.push({ x, z, radius: Math.max(1.2, 2.0 * sc), groundAt: arenaGround });
     };
     for (let i = 0; i < nearCount; i++) placeTree(near, i, 66, 125);
     for (let i = 0; i < farCount; i++) placeTree(far, i, 100, 200);
@@ -379,6 +401,14 @@ export class DriftArena implements GroundProvider {
     near.computeBoundingSphere();
     far.computeBoundingSphere();
     this.root.add(near, far);
+    const shadeGeo = buildContactShadeGeometry(shadeSpots, 8);
+    if (shadeGeo) {
+      const shade = new THREE.Mesh(shadeGeo, this.shadeMat);
+      shade.name = 'arena-tree-shade';
+      shade.renderOrder = 1;
+      this.root.add(shade);
+      this.geometries.push(shadeGeo);
+    }
   }
 
   private buildMountains(): void {
@@ -428,6 +458,10 @@ export class DriftArena implements GroundProvider {
     for (const t of this.apronTextures) t.dispose();
     for (const g of this.geometries) g.dispose();
     for (const m of new Set(this.materials)) m.dispose();
+    this.lakeReflection?.dispose();
+    this.lakeReflection = null;
+    this.shadeMat.map?.dispose();
+    this.shadeMat.dispose();
     this.mountains.geometry.dispose();
     (this.mountains.material as THREE.Material).dispose();
   }

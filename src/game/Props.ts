@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Rng } from '../core/math';
-import { clampSurfaceGlare, type WorldMaterials } from './Textures';
+import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
 import { PINE_SPECIES, type PineVariantId } from './Vegetation';
 import { box, cloneMat, colorize, merge, makeSignTexture, type SignKind } from './PropKit';
 
@@ -323,7 +323,7 @@ export const buildCabin = (mats: WorldMaterials): THREE.Group => {
 
   const snowMat = new THREE.MeshStandardMaterial({ color: 0xe8f1fa, roughness: 0.84, metalness: 0.0, envMapIntensity: 0.6 });
   const metalMat = new THREE.MeshStandardMaterial({ color: 0x24282d, roughness: 0.42, metalness: 0.8 });
-  clampSurfaceGlare(snowMat);
+  clampSurfaceGlare(snowMat, GLARE_LIMIT, SNOW_SCATTER);
   clampSurfaceGlare(metalMat);
   const buckets: [THREE.BufferGeometry[], THREE.MeshStandardMaterial][] = [
     [wood, new THREE.MeshStandardMaterial({ map: woodMap, normalMap: woodNrm, roughnessMap: woodRgh, roughness: 0.95, envMapIntensity: 0.5 })],

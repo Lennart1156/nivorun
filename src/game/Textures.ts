@@ -244,27 +244,57 @@ export const GLARE_LIMIT = 1.9;
 /** Radiance below which clampSurfaceGlare leaves a surface untouched (start of the soft knee). */
 export const GLARE_KNEE = 0.8;
 
+/** Snow subsurface-scattering glow strength shared by all snow surfaces (0..1). */
+export const SNOW_SCATTER = 0.16;
+
 /**
  * Adds a highlight roll-off to a lit surface material (snow, rails, roadside props). Radiance
  * above `max` is compressed smoothly into [GLARE_KNEE, max] instead of clipping, so a headlight
  * pool on a surface 1–2 m ahead of the car stays bright white with soft gradation and never
  * reaches the bloom pass threshold (2.35, see Engine.applyGraphics). Everything below the knee
  * is unchanged. `max` must be above the knee.
+ *
+ * `scatter` (0..1, optional) adds a snow subsurface-scattering glow: direct sunlight wraps past
+ * the shading terminator and shines through the snow when the sun is behind it, so the snow
+ * glows softly instead of ending in a hard shaded edge. 0 keeps the material to the glare
+ * roll-off only.
  */
-export const clampSurfaceGlare = (mat: THREE.MeshStandardMaterial, max = GLARE_LIMIT): void => {
+export const clampSurfaceGlare = (mat: THREE.MeshStandardMaterial, max = GLARE_LIMIT, scatter = 0): void => {
   if (!(max > GLARE_KNEE)) throw new RangeError(`clampSurfaceGlare: max ${max} must be above the knee ${GLARE_KNEE}`);
   const limit = max.toFixed(2);
   const knee = GLARE_KNEE.toFixed(2);
+  const rawScatter = Number.isFinite(scatter) ? Math.min(1, Math.max(0, scatter)) : 0;
+  const sss = rawScatter < 0.001 ? 0 : rawScatter;
+  const sssAmount = sss.toFixed(3);
   mat.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
+    if (sss > 0) {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vSnowGlowView;')
+        .replace('#include <project_vertex>', '#include <project_vertex>\nvSnowGlowView = - mvPosition.xyz;');
+    }
+    let injection = '';
+    if (sss > 0) {
+      injection +=
+        `#if NUM_DIR_LIGHTS > 0\n` +
+        `  vec3 snowGlowV = normalize(vSnowGlowView);\n` +
+        `  for (int i = 0; i < NUM_DIR_LIGHTS; i++) {\n` +
+        `    vec3 snowGlowL = directionalLights[i].direction;\n` +
+        `    float snowWrap = clamp(dot(normal, snowGlowL) * 0.5 + 0.5, 0.0, 1.0);\n` +
+        `    float snowBack = pow(clamp(dot(snowGlowV, -snowGlowL), 0.0, 1.0), 3.0);\n` +
+        `    outgoingLight += directionalLights[i].color * (snowWrap * snowWrap * 0.35 + snowBack * 0.6) * ${sssAmount};\n` +
+        `  }\n` +
+        `#endif\n`;
+    }
+    injection +=
       `float glareMax = max(outgoingLight.r, max(outgoingLight.g, outgoingLight.b));\n` +
       `if (glareMax > ${knee}) { float span = ${limit} - ${knee}; float over = glareMax - ${knee};\n` +
-      `  outgoingLight *= (${knee} + span * over / (over + span)) / glareMax; }\n` +
-      '#include <opaque_fragment>',
-    );
+      `  outgoingLight *= (${knee} + span * over / (over + span)) / glareMax; }\n`;
+    if (sss > 0) {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vSnowGlowView;');
+    }
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', injection + '#include <opaque_fragment>');
   };
-  mat.customProgramCacheKey = () => `glareClamp:${limit}`;
+  mat.customProgramCacheKey = () => (sss > 0 ? `glareClamp:${limit}:snow${sssAmount}` : `glareClamp:${limit}`);
 };
 
 export class WorldMaterials {
@@ -471,7 +501,9 @@ export class WorldMaterials {
       deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x9fb2c6), roughness: 1.0, envMapIntensity: 0.65 }),
     };
     // Light snow and ice on the carriageway: no bloom from the near-field headlight pool.
-    for (const id of ['packed_snow', 'loose_snow', 'deep_snow', 'ice'] as const) clampSurfaceGlare(this.roadMats[id]);
+    // The snow surfaces also glow softly in sunlight (subsurface scattering).
+    for (const id of ['packed_snow', 'loose_snow', 'deep_snow'] as const) clampSurfaceGlare(this.roadMats[id], GLARE_LIMIT, SNOW_SCATTER);
+    clampSurfaceGlare(this.roadMats.ice);
 
     // Terrain snow: vertex colours carry rock / dirt variation, the texture adds grain and normals.
     const snowMap = this.snow.map.clone(); snowMap.repeat.set(1, 1);
@@ -489,7 +521,7 @@ export class WorldMaterials {
       envMapIntensity: 0.42,
     });
     // Snowbanks next to the road must stay bright white, not bloom into a glare when lit closely.
-    clampSurfaceGlare(this.snowRunoffMat);
+    clampSurfaceGlare(this.snowRunoffMat, GLARE_LIMIT, SNOW_SCATTER);
   }
 
   /** Apply texture quality scaling to anisotropy (called when settings change). */

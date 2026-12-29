@@ -6,7 +6,9 @@ import { FINISH_LABELS } from '../src/ui/UI';
 import { SURFACES } from '../src/config/physics';
 import { ROAD_CORRIDOR } from '../src/config/environment';
 import * as THREE from 'three';
-import { GLARE_LIMIT, GLARE_KNEE, clampSurfaceGlare } from '../src/game/Textures';
+import { GLARE_LIMIT, GLARE_KNEE, SNOW_SCATTER, clampSurfaceGlare } from '../src/game/Textures';
+import { attachLakeReflection, LakeReflection, LAKE_REFLECTION_STRENGTH } from '../src/game/LakeReflection';
+import { buildContactShadeGeometry, CONTACT_SHADE_LIFT } from '../src/game/ContactShade';
 
 describe('NIVORUN 3.1 materials, paint finishes and glass', () => {
   it('offers metallic, gloss, pearl and matte finishes on every car with distinct PBR values', () => {
@@ -156,5 +158,123 @@ describe('NIVORUN 3.2 night glare on road-side snow and rail', () => {
     expect(rollOff(20)).toBeLessThanOrEqual(GLARE_LIMIT);
     expect(rollOff(20)).toBeGreaterThan(rollOff(6));
     expect(rollOff(6)).toBeGreaterThan(rollOff(GLARE_LIMIT));
+  });
+});
+
+describe('NIVORUN 3.3 snow scattering, ambient occlusion and lake planar reflection', () => {
+  it('adds snow subsurface scattering before the glare roll-off', () => {
+    expect(SNOW_SCATTER).toBeGreaterThan(0);
+    expect(SNOW_SCATTER).toBeLessThanOrEqual(1);
+    const plain = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(plain);
+    const snow = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(snow, GLARE_LIMIT, SNOW_SCATTER);
+    expect(snow.customProgramCacheKey()).not.toBe(plain.customProgramCacheKey());
+    expect(snow.customProgramCacheKey()).toBe(`glareClamp:${GLARE_LIMIT.toFixed(2)}:snow${SNOW_SCATTER.toFixed(3)}`);
+    // Scatter clamps to [0, 1]; zero, negative and non-finite scatter keep the glare-only program.
+    const none = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(none, GLARE_LIMIT, -2);
+    expect(none.customProgramCacheKey()).toBe(plain.customProgramCacheKey());
+    const nan = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(nan, GLARE_LIMIT, Number.NaN);
+    expect(nan.customProgramCacheKey()).toBe(plain.customProgramCacheKey());
+    const loud = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(loud, GLARE_LIMIT, 5);
+    const one = new THREE.MeshStandardMaterial();
+    clampSurfaceGlare(one, GLARE_LIMIT, 1);
+    expect(loud.customProgramCacheKey()).toBe(one.customProgramCacheKey());
+
+    const shader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    (snow.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, null);
+    // The snow hook composes with the real three.js vertex and fragment shaders.
+    expect(shader.vertexShader.match(/#include <common>/g)).toHaveLength(1);
+    expect(shader.vertexShader).toContain('varying vec3 vSnowGlowView;');
+    expect(shader.vertexShader).toContain('vSnowGlowView = - mvPosition.xyz;');
+    expect(shader.vertexShader.indexOf('vSnowGlowView =')).toBeLessThan(shader.vertexShader.lastIndexOf('#'));
+    const out = shader.fragmentShader;
+    expect(out).toContain('varying vec3 vSnowGlowView;');
+    expect(out).toContain('directionalLights[i].direction');
+    expect(out).toContain('snowWrap');
+    expect(out).toContain('snowBack');
+    expect(out.match(/#include <opaque_fragment>/g)).toHaveLength(1);
+    // Scatter is added before the glare clamp, so the glow can never push snow into bloom.
+    expect(out.indexOf('snowBack')).toBeGreaterThan(0);
+    expect(out.indexOf('snowBack')).toBeLessThan(out.indexOf('glareMax'));
+    expect(out.indexOf('glareMax')).toBeLessThan(out.indexOf('#include <opaque_fragment>'));
+    expect(out).toContain(`snowBack * 0.6) * ${SNOW_SCATTER.toFixed(3)}`);
+
+    // The glare-only path must not touch the vertex shader (used by the 3.2 test above).
+    const plainShader = { vertexShader: THREE.ShaderLib.standard.vertexShader, fragmentShader: THREE.ShaderLib.standard.fragmentShader };
+    (plain.onBeforeCompile as unknown as (s: typeof plainShader, r: unknown) => void)(plainShader, null);
+    expect(plainShader.vertexShader).not.toContain('vSnowGlowView');
+    expect(plainShader.fragmentShader).not.toContain('snowBack');
+  });
+
+  it('binds the frozen-lake planar reflection into the real physical shader', () => {
+    const mat = new THREE.MeshPhysicalMaterial();
+    const lake = new LakeReflection({ planeY: 0.012, radius: 30, resolution: 256 });
+    try {
+      attachLakeReflection(mat, lake);
+      expect(mat.customProgramCacheKey()).toBe('lakePlanarReflection');
+      expect(lake.uniforms.uLakeRadius.value).toBe(30);
+      expect(lake.uniforms.uLakeStrength.value).toBeCloseTo(LAKE_REFLECTION_STRENGTH, 6);
+      expect(lake.uniforms.uLakeStrength.value).toBeGreaterThan(0);
+      expect(lake.uniforms.uLakeStrength.value).toBeLessThanOrEqual(1);
+      expect(lake.uniforms.uLakeMap.value).toBe(lake.renderTarget.texture);
+      expect(lake.uniforms.uLakeMatrix.value).toBe(lake.textureMatrix);
+      expect(lake.renderTarget.width).toBe(256);
+      const shader = {
+        vertexShader: THREE.ShaderLib.physical.vertexShader, fragmentShader: THREE.ShaderLib.physical.fragmentShader,
+        uniforms: {} as Record<string, unknown>,
+      };
+      (mat.onBeforeCompile as unknown as (s: typeof shader, r: unknown) => void)(shader, null);
+      expect(shader.uniforms.uLakeMap).toBe(lake.uniforms.uLakeMap);
+      expect(shader.uniforms.uLakeMatrix).toBe(lake.uniforms.uLakeMatrix);
+      expect(shader.vertexShader.match(/#include <common>/g)).toHaveLength(1);
+      expect(shader.vertexShader.match(/#include <project_vertex>/g)).toHaveLength(1);
+      expect(shader.vertexShader).toContain('uniform mat4 uLakeMatrix;');
+      expect(shader.vertexShader).toContain('vLakeRefl = uLakeMatrix * lakeWorldPos;');
+      const out = shader.fragmentShader;
+      expect(out.match(/#include <common>/g)).toHaveLength(1);
+      expect(out.match(/#include <opaque_fragment>/g)).toHaveLength(1);
+      expect(out).toContain('uniform sampler2D uLakeMap;');
+      expect(out).toContain('texture2D(uLakeMap, lakeUv)');
+      expect(out).toContain('outgoingLight += lakeRefl * lakeWeight;');
+      expect(out.indexOf('texture2D(uLakeMap, lakeUv)')).toBeLessThan(out.indexOf('outgoingLight += lakeRefl'));
+      expect(out.indexOf('outgoingLight += lakeRefl')).toBeLessThan(out.indexOf('glareMax'));
+      expect(out.indexOf('glareMax')).toBeLessThan(out.indexOf('#include <opaque_fragment>'));
+      // The reflection is clamped to the same bloom-safe limit as the snow glare roll-off.
+      expect(out).toContain(GLARE_LIMIT.toFixed(2));
+      expect(out).toContain(GLARE_KNEE.toFixed(2));
+    } finally {
+      lake.dispose();
+    }
+  });
+
+  it('builds ground-conforming contact shade decals for the ambient occlusion under trees', () => {
+    const spots = [
+      { x: 2, z: -3, radius: 2.5, groundAt: (x: number, z: number) => 1 + 0.1 * x - 0.05 * z },
+      { x: 10, z: 4, radius: 0, groundAt: () => 9 }, // degenerate spot is ignored
+    ];
+    const geo = buildContactShadeGeometry(spots, 8);
+    expect(geo).not.toBeNull();
+    const pos = geo!.getAttribute('position');
+    const uv = geo!.getAttribute('uv');
+    const idx = geo!.getIndex()!;
+    expect(pos.count).toBe(1 + 8);
+    expect(uv.count).toBe(9);
+    expect(idx.count).toBe(8 * 3);
+    // Centre and rim follow the ground under the canopy, lifted just above the snow.
+    expect(pos.getY(0)).toBeCloseTo(spots[0].groundAt(2, -3) + CONTACT_SHADE_LIFT, 5);
+    expect(uv.getX(0)).toBeCloseTo(0.5, 5);
+    expect(uv.getY(0)).toBeCloseTo(0.5, 5);
+    for (let i = 1; i <= 8; i++) {
+      const x = pos.getX(i), z = pos.getZ(i);
+      expect(pos.getY(i)).toBeCloseTo(spots[0].groundAt(x, z) + CONTACT_SHADE_LIFT, 5);
+      expect(Math.hypot(x - 2, z + 3)).toBeCloseTo(2.5, 4);
+      expect(uv.getX(i)).toBeGreaterThanOrEqual(0);
+      expect(uv.getX(i)).toBeLessThanOrEqual(1);
+    }
+    expect(buildContactShadeGeometry([])).toBeNull();
   });
 });
