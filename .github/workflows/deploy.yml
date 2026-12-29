@@ -1,8 +1,6 @@
 name: Deploy NIVORUN to GitHub Pages
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -25,7 +23,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
-          cache: npm
 
       - name: Install dependencies (npm ci from committed lockfile)
         run: npm ci --no-audit --no-fund
