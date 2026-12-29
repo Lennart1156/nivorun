@@ -187,8 +187,8 @@ export class InputManager {
     return false;
   }
 
-  /** Consume a latched one-shot action (camera, reset, pause). Also checks gamepad. */
-  consume(action: 'camera' | 'reset' | 'pause'): boolean {
+  /** Consume a latched one-shot action (camera, reset, pause, lights, fog lights, wipers). Also checks gamepad. */
+  consume(action: 'camera' | 'reset' | 'pause' | 'lights' | 'fogLights' | 'wipers'): boolean {
     let got = false;
     if (this.latched.has(action)) {
       got = true;
