@@ -142,6 +142,8 @@ export class GameSession {
   private flipTimer = 0;
   private strengthTimer = 0;
   private weatherGrip = 1;
+  /** Manual wiper override; null = automatic (wipers run when it snows). */
+  wiperOverride: boolean | null = null;
   private lastGear = '';
   private lastSurface = '';
   private wasCountdown = true;
@@ -304,7 +306,7 @@ export class GameSession {
     }
 
     // Visual model follows physics once per rendered frame.
-    this.car.updateFromPhysics(this.vehicle, clamped, this.weather.snowRate > 0.08);
+    this.car.updateFromPhysics(this.vehicle, clamped, this.wipersActive());
     this.refreshProjection();
     this.updateDriftFrame(clamped);
 
@@ -475,6 +477,8 @@ export class GameSession {
     this.weather = weather;
     this.weatherGrip = WEATHER_GRIP[weather.id] ?? 1;
     this.vehicle.gripMultiplier = this.weatherGrip;
+    // A weather change returns the wipers to automatic (they run when it snows).
+    this.wiperOverride = null;
   }
 
   /** Swap the visual model (garage paint/wheels) without touching physics. */
@@ -526,6 +530,18 @@ export class GameSession {
     const s = clamp(sm.s + dx * tx + dz * tz, 0, rw.path.length - 0.01);
     const lat = dx * rx + dz * rz;
     return rw.heightAtSD(s, lat);
+  }
+
+  /** True when the wipers should run: manual override, else automatic in snowfall. */
+  wipersActive(): boolean {
+    return this.wiperOverride ?? this.weather.snowRate > 0.08;
+  }
+
+  /** Cycle the wiper switch: auto -> on -> off -> auto. Returns the new active state. */
+  toggleWipers(): boolean {
+    const cur = this.wipersActive();
+    this.wiperOverride = cur ? false : true;
+    return this.wiperOverride;
   }
 
   hudSurfaceName(): string {
