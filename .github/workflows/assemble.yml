@@ -1,0 +1,30 @@
+name: Assemble 3.1 split files
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Concatenate split files and push
+        run: |
+          set -e
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          cat src/core/Engine.part2 >> src/core/Engine.ts
+          cat e2e/smoke.part2 >> e2e/smoke.mjs
+          cat docs/VISUAL_QA_REPORT.part2 >> docs/VISUAL_QA_REPORT.md
+          git add src/core/Engine.ts e2e/smoke.mjs docs/VISUAL_QA_REPORT.md
+          git rm -q src/core/Engine.part2 e2e/smoke.part2 docs/VISUAL_QA_REPORT.part2
+          git commit -m "Assemble Engine, smoke test and visual QA report"
+          git rm -q .github/workflows/assemble.yml
+          git commit -m "Remove the temporary assemble workflow"
+          git push origin HEAD:main
