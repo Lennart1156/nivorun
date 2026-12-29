@@ -10,6 +10,9 @@ export const CAMERA_LABELS: Record<CameraMode, string> = {
   chase: 'CHASE', cockpit: 'COCKPIT', hood: 'HOOD', bumper: 'BUMPER', free: 'ORBIT',
 };
 
+/** Convert a 35 mm full-frame equivalent focal length to a vertical field of view in degrees (24 mm sensor height). */
+export const focalToFov = (mm: number): number => (2 * Math.atan(12 / Math.max(6, mm)) * 180) / Math.PI;
+
 const _p = new THREE.Vector3();
 const _q = new THREE.Quaternion();
 const _v = new THREE.Vector3();
@@ -19,7 +22,7 @@ const _up = new THREE.Vector3(0, 1, 0);
 
 export class CameraRig {
   readonly camera: THREE.PerspectiveCamera;
-  mode: CameraMode = 'chase';
+  mode: CameraMode = 'cockpit';
   yaw = 0;
   pitch = 0.3;
   distance = 9;
@@ -29,13 +32,16 @@ export class CameraRig {
   private initialized = false;
   private time = 0;
   private speedFov = 0;
+  /** Base field of view of the current mode before the speed kick (degrees). */
+  private baseFov = 56;
   private freeYaw = 0.6;
   private freePitch = 0.32;
   private freeDist = 9.5;
   /** Orbit-camera look-at height above the car origin (adjustable for close-ups). */
   freeHeight = 0.25;
-  private lastMode: CameraMode = 'chase';
+  private lastMode: CameraMode = 'cockpit';
   private shakeVec = new THREE.Vector3();
+  private headSway = 0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(54, aspect, 0.08, 1400);
@@ -56,10 +62,14 @@ export class CameraRig {
     return this.mode;
   }
 
-  snap(vehicle: VehiclePhysics): void {
+  snap(vehicle: VehiclePhysics, settings: CameraSettings | null = null): void {
     this.initialized = false;
+    this.speedFov = 0;
     this.yaw = Math.atan2(-vehicle.forward.x, -vehicle.forward.z);
-    this.update(0.016, vehicle, null, undefined, 0, 0, 0);
+    this.update(0.016, vehicle, settings, undefined, 0, 0, 0);
+    // Land on the exact field of view at once, with no damped swing from the preview camera.
+    this.camera.fov = (this.baseFov + this.speedFov * 9) * (settings?.fov ?? 1);
+    this.camera.updateProjectionMatrix();
   }
 
   addShake(amount: number): void {
@@ -105,15 +115,24 @@ export class CameraRig {
 
     if (this.mode === 'cockpit') {
       near = 0.06;
-      fovBase = 60;
+      // Lens focal length drives the cockpit field of view (21 mm ≈ 60° vertical by default).
+      fovBase = focalToFov(settings?.focalMm ?? 21);
+      const seatX = settings?.seatX ?? 0;
+      const seatY = settings?.seatY ?? 0;
+      const seatZ = settings?.seatZ ?? 0;
+      const tilt = settings?.tilt ?? 0;
       // Driver eye position in body coordinates (ground origin), left-hand drive.
-      const eyeH = spec.bodyStyle === 'coupe' ? 0.98 : spec.bodyStyle === 'hatch' ? 1.08 : 1.04;
-      const eyeZ = spec.bodyStyle === 'coupe' ? 0.6 : 0.47;
-      _off.set(-0.34, eyeH - 0.62, bodyOffsetZ + eyeZ);
+      const eyeH = spec.bodyStyle === 'coupe' ? 1.12 : spec.bodyStyle === 'hatch' ? 1.24 : 1.2;
+      const eyeZ = spec.bodyStyle === 'coupe' ? 0.62 : 0.52;
+      // The torso leans outward in a corner (subtle lateral G sway).
+      const yawRate = vehicle.angularVelocity ? vehicle.angularVelocity.y : 0;
+      const swayTarget = clamp(-yawRate * vehicle.forwardSpeed * 0.0032, -0.03, 0.03);
+      this.headSway = damp(this.headSway, swayTarget, 5, dt);
+      _off.set(-0.34 + seatX + this.headSway, eyeH - 0.62 + seatY, bodyOffsetZ + eyeZ + seatZ);
       _p.copy(_off).applyQuaternion(q).add(carPos);
       cam.position.copy(_p);
       // Look forward, slightly down toward the road and into turns.
-      _v.set(steerSmooth * 0.2, -0.07, -6).applyQuaternion(q).add(_p);
+      _v.set(steerSmooth * 0.2, -0.07 + tilt, -6).applyQuaternion(q).add(_p);
       cam.up.set(0, 1, 0).applyQuaternion(q);
       cam.lookAt(_v);
       // Gentle head bob from suspension and acceleration.
@@ -218,6 +237,7 @@ export class CameraRig {
     }
 
     // Speed FOV: widen with velocity; cockpit/hood/bumper get a little extra.
+    this.baseFov = fovBase;
     const targetFov = (fovBase + this.speedFov * 9) * fovMul;
     cam.fov = damp(cam.fov, targetFov, 5, dt);
     if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }

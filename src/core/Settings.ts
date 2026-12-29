@@ -28,6 +28,22 @@ export interface CameraSettings {
   height: number;
   fov: number;
   shake: number;
+  /** Cockpit seat offsets in metres (+seatZ moves the eye forward, +seatY up, +seatX right). */
+  seatX: number;
+  seatY: number;
+  seatZ: number;
+  /** Cockpit view tilt in radians (positive looks up). */
+  tilt: number;
+  /** Cockpit lens focal length, 35 mm full-frame equivalent. */
+  focalMm: number;
+  /** Radial barrel distortion strength (0 = none). */
+  distortion: number;
+  /** Vignette amount (0 = none). */
+  vignette: number;
+  /** Chromatic aberration strength (0 = off by default). */
+  chromatic: number;
+  /** Live side and rear-view mirrors (off saves GPU time). */
+  mirrors: boolean;
 }
 
 export interface AudioSettings {
@@ -50,7 +66,10 @@ export type ActionName =
   | 'shiftDown'
   | 'camera'
   | 'reset'
-  | 'pause';
+  | 'pause'
+  | 'lights'
+  | 'fogLights'
+  | 'wipers';
 
 export interface ControlSettings {
   bindings: Record<ActionName, string>;
@@ -125,12 +144,16 @@ export const defaultSettings = (): Settings => {
   const basePreset = typeof navigator !== 'undefined' && defaultIsMobile() ? 'medium' : 'high';
   return {
     graphics: { ...QUALITY_PRESETS[basePreset] },
-    camera: { distance: 1.0, height: 1.0, fov: 1.0, shake: 1.0 },
+    camera: {
+      distance: 1.0, height: 1.0, fov: 1.0, shake: 1.0,
+      seatX: 0, seatY: 0, seatZ: 0, tilt: 0, focalMm: 21, distortion: 0.12, vignette: 0.5, chromatic: 0, mirrors: true,
+    },
     audio: { master: 0.8, engine: 0.8, tires: 0.75, wind: 0.55, ambience: 0.55, sfx: 0.8, muted: false },
     controls: {
       bindings: {
         throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space',
         shiftUp: 'ShiftLeft', shiftDown: 'ControlLeft', camera: 'KeyC', reset: 'KeyR', pause: 'Escape',
+        lights: 'KeyL', fogLights: 'KeyJ', wipers: 'KeyV',
       },
       transmission: 'auto',
       steeringSensitivity: 1.0,
@@ -138,7 +161,7 @@ export const defaultSettings = (): Settings => {
       touchControls: 'auto',
       vibration: true,
     },
-    game: { weather: 'clear', driverName: 'DRIVER' },
+    game: { weather: 'after_dark', driverName: 'DRIVER' },
   };
 };
 
@@ -217,6 +240,15 @@ export const loadSettings = (): Settings => {
   c.height = clamp(c.height, 0.6, 1.6);
   c.fov = clamp(c.fov, 0.8, 1.3);
   c.shake = clamp(c.shake, 0, 1.5);
+  c.seatX = clamp(c.seatX, -0.12, 0.12);
+  c.seatY = clamp(c.seatY, -0.08, 0.16);
+  c.seatZ = clamp(c.seatZ, -0.22, 0.22);
+  c.tilt = clamp(c.tilt, -0.14, 0.14);
+  c.focalMm = clamp(c.focalMm, 14, 40);
+  c.distortion = clamp(c.distortion, 0, 0.5);
+  c.vignette = clamp(c.vignette, 0, 0.85);
+  c.chromatic = clamp(c.chromatic, 0, 0.004);
+  if (typeof c.mirrors !== 'boolean') c.mirrors = true;
   const a = loaded.audio;
   for (const k of ['master', 'engine', 'tires', 'wind', 'ambience', 'sfx'] as const) a[k] = clamp(a[k], 0, 1);
   const ctrl = loaded.controls;
@@ -224,7 +256,7 @@ export const loadSettings = (): Settings => {
   if (!['auto', 'on', 'off'].includes(ctrl.touchControls)) ctrl.touchControls = 'auto';
   ctrl.steeringSensitivity = clamp(ctrl.steeringSensitivity, 0.5, 1.6);
   ctrl.steeringDeadzone = clamp(ctrl.steeringDeadzone, 0, 0.3);
-  if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'clear';
+  if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'after_dark';
   return loaded;
 };
 
