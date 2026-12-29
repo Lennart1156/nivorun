@@ -6,7 +6,7 @@ export interface PaintColor {
   hex: number;
 }
 
-export type PaintFinish = 'metallic' | 'gloss' | 'matte';
+export type PaintFinish = 'metallic' | 'gloss' | 'pearl' | 'matte';
 
 export interface WheelStyle {
   id: 'aero' | 'mesh' | 'five' | 'dish' | 'steel';
@@ -138,7 +138,7 @@ export const VEHICLES: VehicleSpec[] = [
       { id: 'graphite', name: 'Storm Graphite', hex: 0x2b3037 },
       { id: 'gold', name: 'Midnight Gold', hex: 0xa77a2c },
     ],
-    finishes: ['metallic', 'gloss', 'matte'],
+    finishes: ['metallic', 'gloss', 'pearl', 'matte'],
     wheelStyles: [
       { id: 'five', name: 'Five Spoke' },
       { id: 'mesh', name: 'Rally Mesh' },
@@ -205,7 +205,7 @@ export const VEHICLES: VehicleSpec[] = [
       { id: 'silver', name: 'Polar Silver', hex: 0xb6bcc2 },
       { id: 'black', name: 'Onyx Black', hex: 0x17191c },
     ],
-    finishes: ['gloss', 'metallic', 'matte'],
+    finishes: ['gloss', 'metallic', 'pearl', 'matte'],
     wheelStyles: [
       { id: 'dish', name: 'Deep Dish' },
       { id: 'steel', name: 'Classic Steel' },
@@ -272,7 +272,7 @@ export const VEHICLES: VehicleSpec[] = [
       { id: 'moss', name: 'Moss Green', hex: 0x46573e },
       { id: 'storm', name: 'Storm Grey', hex: 0x555d66 },
     ],
-    finishes: ['gloss', 'metallic', 'matte'],
+    finishes: ['gloss', 'metallic', 'pearl', 'matte'],
     wheelStyles: [
       { id: 'mesh', name: 'Rally Mesh' },
       { id: 'five', name: 'Five Spoke' },
