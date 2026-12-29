@@ -111,7 +111,7 @@ export const QUALITY_LABELS: { id: QualityPreset; label: string; note: string }[
   { id: 'ultra', label: 'ULTRA', note: 'High-end GPUs · 4K shadows' },
 ];
 
-export const FINISH_LABELS: Record<PaintFinish, string> = { metallic: 'Metallic', gloss: 'Gloss', matte: 'Matte' };
+export const FINISH_LABELS: Record<PaintFinish, string> = { metallic: 'Metallic', gloss: 'Gloss', pearl: 'Pearl', matte: 'Matte' };
 
 export const WEATHER_GLYPHS: Record<WeatherId, string> = {
   after_dark: '✧', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
