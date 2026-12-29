@@ -81,6 +81,7 @@ export interface DiagData {
 export const ACTION_LABELS: Record<ActionName, string> = {
   throttle: 'Throttle', brake: 'Brake / Reverse', left: 'Steer Left', right: 'Steer Right', handbrake: 'Handbrake',
   shiftUp: 'Shift Up', shiftDown: 'Shift Down', camera: 'Camera', reset: 'Reset Car', pause: 'Pause',
+  lights: 'Headlights', fogLights: 'Fog Lights', wipers: 'Wipers',
 };
 
 export const KEY_NAMES: Record<string, string> = {
@@ -113,7 +114,7 @@ export const QUALITY_LABELS: { id: QualityPreset; label: string; note: string }[
 export const FINISH_LABELS: Record<PaintFinish, string> = { metallic: 'Metallic', gloss: 'Gloss', matte: 'Matte' };
 
 export const WEATHER_GLYPHS: Record<WeatherId, string> = {
-  clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
+  after_dark: '✧', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
 };
 
 export const MODE_ORDER: GameMode[] = ['sprint', 'endless', 'drift', 'free'];
