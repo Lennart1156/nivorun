@@ -76,6 +76,7 @@ export const SURFACES: Record<SurfaceId, SurfaceProps> = {
 
 /** Weather multipliers applied on top of the surface friction. */
 export const WEATHER_GRIP: Record<string, number> = {
+  after_dark: 0.9,
   clear: 1.0,
   overcast: 0.97,
   snowfall: 0.9,

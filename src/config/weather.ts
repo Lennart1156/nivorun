@@ -1,4 +1,4 @@
-export type WeatherId = 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night';
+export type WeatherId = 'after_dark' | 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night';
 
 export interface WeatherPreset {
   id: WeatherId;
@@ -34,6 +34,15 @@ export interface WeatherPreset {
 }
 
 export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
+  after_dark: {
+    id: 'after_dark', name: 'Kaldvik After Dark', tagline: 'Deep blue night, snowfall through the headlights, black pines.',
+    zenith: 0x03060f, horizon: 0x0b1830, ground: 0x060c17, sunColor: 0x9db8ea,
+    sunIntensity: 0.36, sunElevationDeg: 34, sunAzimuthDeg: 122,
+    hemiSky: 0x24395f, hemiGround: 0x070d18, hemiIntensity: 0.52, ambientIntensity: 0.2,
+    fogColor: 0x0a1424, fogDensity: 0.0042, cloudCover: 0.34, cloudSoftness: 0.5,
+    snowRate: 0.62, snowSpeed: 1.05, snowOpacity: 0.74, snowSize: 1.55,
+    exposure: 1.34, envIntensity: 0.48, bloom: 0.6, windStrength: 0.5, grip: 0.9, aurora: 0.42,
+  },
   clear: {
     id: 'clear', name: 'Polar Clear', tagline: 'Low sun, long blue shadows and sharp air.',
     zenith: 0x1d4f8f, horizon: 0xbfd9ee, ground: 0x9fb4c9, sunColor: 0xfff0d8,
@@ -90,4 +99,4 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
   },
 };
 
-export const WEATHER_ORDER: WeatherId[] = ['clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+export const WEATHER_ORDER: WeatherId[] = ['after_dark', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
