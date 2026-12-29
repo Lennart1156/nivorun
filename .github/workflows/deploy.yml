@@ -1,6 +1,8 @@
 name: Deploy NIVORUN to GitHub Pages
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -45,6 +47,9 @@ jobs:
 
       - name: Browser end-to-end tests against the production build
         run: npm run test:e2e
+
+      - name: Road corridor visual audit (no vegetation on the carriageway)
+        run: npm run test:corridor
 
       - name: Upload test screenshots and reports
         if: always()
