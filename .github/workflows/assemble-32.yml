@@ -1,0 +1,75 @@
+name: Assemble 3.2 upload parts
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Rejoin split files and verify hashes
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Fix the one transcription difference in report part 3 (backticks around GameSession).
+          sed -i 's/real GameSession physics/real `GameSession` physics/' docs/VISUAL_QA_REPORT.md.part3
+
+          rejoin() {
+            out="$1"; shift
+            cat "$@" > "$out.tmp"
+            mv "$out.tmp" "$out"
+          }
+
+          rejoin docs/VISUAL_QA_REPORT.md docs/VISUAL_QA_REPORT.md.part1 docs/VISUAL_QA_REPORT.md.part2 docs/VISUAL_QA_REPORT.md.part3
+          rejoin src/core/Engine.ts src/core/Engine.ts src/core/Engine.ts.part2
+          rejoin src/game/RoadWorld.ts src/game/RoadWorld.ts src/game/RoadWorld.ts.part2
+          rejoin src/physics/VehiclePhysics.ts src/physics/VehiclePhysics.ts src/physics/VehiclePhysics.ts.part2
+          rejoin e2e/smoke.mjs e2e/smoke.mjs e2e/smoke.mjs.part2
+
+          rm -f docs/VISUAL_QA_REPORT.md.part1 docs/VISUAL_QA_REPORT.md.part2 docs/VISUAL_QA_REPORT.md.part3 \
+                src/core/Engine.ts.part2 src/game/RoadWorld.ts.part2 src/physics/VehiclePhysics.ts.part2 e2e/smoke.mjs.part2
+
+          check() {
+            got=$(git hash-object "$1")
+            echo "$1 $got"
+            if [ "$got" != "$2" ]; then
+              echo "HASH MISMATCH for $1: got $got, expected $2"
+              exit 1
+            fi
+          }
+          check docs/VISUAL_QA_REPORT.md 4506c4f2565d6600626b477e9caa61328bd50036
+          check src/core/Engine.ts 74024946393a57a3800714827e7511d922dde897
+          check src/game/RoadWorld.ts f706f7db7eb5deb126e8e7c215dcde98e77875d0
+          check src/physics/VehiclePhysics.ts 839bf054b09e3c2a6553fef836a963b0b053ca0c
+          check e2e/smoke.mjs d5a8520d77f958504e0b55500f3dc51311fda351
+          echo "All assembled files match the expected hashes."
+
+      - name: Commit assembled files
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A docs src e2e
+          MSG=$(printf 'Assemble NIVORUN 3.2 sources and QA report from upload parts\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
+
+      - name: Remove this temporary workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git rm .github/workflows/assemble-32.yml
+          MSG=$(printf 'Remove temporary assemble workflow\n\n🤖 Generated with Freebuff\nCo-Authored-By: Freebuff <noreply@freebuff.com>')
+          git commit -m "$MSG"
+          git push origin HEAD:main
