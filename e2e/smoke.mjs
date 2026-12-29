@@ -158,24 +158,29 @@ try {
   await page.click('#screen-garage [data-action="screen"][data-screen="modes"]');
   await page.waitForTimeout(300);
   // Every weather button switches the live preview weather (including Polar Night).
-  const weatherIds = ['clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+  const weatherIds = ['after_dark', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
   const weatherSeen = [];
+  const weatherNames = {};
   for (const wid of weatherIds) {
     await page.click(`#screen-modes [data-action="weather"][data-weather="${wid}"]`);
     await page.waitForFunction((id) => window.__nivorun.weather.id === id && window.__nivorun.settings.game.weather === id && window.__nivorun.session.weather.id === id, wid, { timeout: 20000 });
     weatherSeen.push(wid);
+    weatherNames[wid] = await page.evaluate((id) => document.querySelector(`#screen-modes [data-weather="${id}"] .w-name`)?.textContent?.trim(), wid);
   }
   const wNight = await page.evaluate(() => ({
     sky: window.__nivorun.sky.weather,
     name: document.querySelector('#screen-modes [data-weather="night"] .w-name')?.textContent?.trim(),
     active: document.querySelectorAll('#screen-modes .weather-btn.active').length,
     aurora: window.__nivorun.weather.aurora,
+    buttons: document.querySelectorAll('#screen-modes .weather-btn').length,
   }));
-  check('weather switcher covers all six presets incl. Polar Night', weatherSeen.length === 6 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5, JSON.stringify(wNight));
+  check('weather switcher covers all seven presets incl. After Dark and Polar Night', weatherSeen.length === 7 && weatherSeen[0] === 'after_dark' && wNight.buttons === 7 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5 && weatherNames.after_dark === 'KALDVIK AFTER DARK', JSON.stringify({ wNight, dark: weatherNames.after_dark }));
   await page.click('#screen-modes [data-action="weather"][data-weather="overcast"]');
   await page.waitForFunction(() => window.__nivorun.weather.id === 'overcast', null, { timeout: 15000 });
   await page.click('#screen-modes [data-action="start"][data-mode="sprint"]');
   await page.waitForFunction(() => window.__nivorun.state === 'playing', null, { timeout: 60000 });
+  const startCam = await page.evaluate(() => ({ cam: window.__nivorun.rig.mode, minimal: document.querySelector('#hud').classList.contains('minimal'), fov: +window.__nivorun.rig.camera.fov.toFixed(1), seat: !!window.__nivorun.session.car.mirrorMeshes.left }));
+  check('every driving session starts in the cockpit with the slim HUD and a lens FOV', startCam.cam === 'cockpit' && startCam.minimal === true && startCam.fov > 45 && startCam.fov < 75 && startCam.seat, JSON.stringify(startCam));
   const sprint = await page.evaluate(() => window.__autopilot(window.__nivorun.session, 175, 0));
   check('sprint completes all six splits and the finish', sprint.state === 'finished' && sprint.reason === 'finish' && sprint.splits === 6 && sprint.timer > 70 && sprint.timer < 175, JSON.stringify(sprint));
   await page.waitForFunction(() => window.__nivorun.state === 'results', null, { timeout: 60000 });
@@ -257,13 +262,48 @@ try {
   await page.click('#screen-modes [data-action="start"][data-mode="free"]');
   await page.waitForFunction(() => window.__nivorun.state === 'playing', null, { timeout: 60000 });
   const free = await page.evaluate(() => window.__autopilot(window.__nivorun.session, 30, 90));
+
+  // ---- 3.0 LIGHTING + COCKPIT CONTROLS: headlights, high beam, fog lights, wipers, live mirrors
+  await page.evaluate(() => { const s = window.__nivorun.session; s.car.headMode = 1; s.car.fogOn = false; });
+  await page.waitForFunction(() => window.__nivorun.session.car.headMode === 1 && window.__nivorun.session.car.spots[0].intensity > 50, null, { timeout: 45000 });
+  const hlLow = await page.evaluate(() => ({ mode: window.__nivorun.session.car.headMode, spot: window.__nivorun.session.car.spots[0].intensity, dash: window.__nivorun.session.car.dashCtx ? window.__nivorun.session.car.dashTex.image.width : 0 }));
+  await page.keyboard.press('KeyL');
+  await page.waitForFunction(() => window.__nivorun.session.car.headMode === 2 && window.__nivorun.session.car.spots[0].intensity > 200, null, { timeout: 45000 });
+  const hlHigh = await page.evaluate(() => ({ mode: window.__nivorun.session.car.headMode, spot: window.__nivorun.session.car.spots[0].intensity, power: window.__nivorun.session.car.beams[0]?.material.uniforms.uPower.value, dist: window.__nivorun.session.car.spots[0].distance }));
+  await page.keyboard.press('KeyL');
+  await page.waitForFunction(() => window.__nivorun.session.car.headMode === 0 && window.__nivorun.session.car.spots[0].intensity === 0, null, { timeout: 45000 });
+  const hlOff = await page.evaluate(() => ({ mode: window.__nivorun.session.car.headMode, spot: window.__nivorun.session.car.spots[0].intensity, visible: window.__nivorun.session.car.beams[0]?.visible }));
+  await page.keyboard.press('KeyL');
+  await page.waitForFunction(() => window.__nivorun.session.car.headMode === 1 && window.__nivorun.session.car.spots[0].intensity > 50, null, { timeout: 45000 });
+  const hlBack = await page.evaluate(() => ({ mode: window.__nivorun.session.car.headMode, spot: window.__nivorun.session.car.spots[0].intensity }));
+  check('L cycles headlights low -> high -> off -> low with spot + cone changes', hlLow.mode === 1 && hlHigh.spot > hlLow.spot && hlHigh.dist > 100 && hlLow.spot > 50 && hlOff.spot === 0 && hlOff.visible === false && hlBack.spot > 50 && hlLow.dash === 512, JSON.stringify({ hlLow, hlHigh, hlOff, hlBack }));
+  await page.keyboard.press('KeyJ');
+  await page.waitForFunction(() => window.__nivorun.session.car.fogOn === true && window.__nivorun.session.car.spots[0].angle > 0.8, null, { timeout: 45000 });
+  const fogOn = await page.evaluate(() => ({ on: window.__nivorun.session.car.fogOn, angle: window.__nivorun.session.car.spots[0].angle, dist: window.__nivorun.session.car.spots[0].distance }));
+  await page.keyboard.press('KeyJ');
+  await page.waitForFunction(() => window.__nivorun.session.car.fogOn === false, null, { timeout: 45000 });
+  check('J toggles fog lights (wider, shorter beam)', fogOn.on === true && fogOn.angle > 0.8 && fogOn.dist < 70, JSON.stringify(fogOn));
+  await page.keyboard.press('KeyV');
+  await page.waitForFunction(() => window.__nivorun.session.wipersActive() === true && window.__nivorun.session.car.wipersOn === true, null, { timeout: 45000 });
+  const wp1 = await page.evaluate(() => ({ active: window.__nivorun.session.wipersActive(), rot: window.__nivorun.session.car.wiperSweeps[0].rotation.y }));
+  await page.waitForTimeout(2200);
+  const wp2 = await page.evaluate(() => ({ rot: window.__nivorun.session.car.wiperSweeps[0].rotation.y, ctrl: window.__nivorun.session.wiperOverride }));
+  check('V switches the wipers on and they sweep over the windscreen', wp1.active && wp2.ctrl === true && Math.abs(wp2.rot - wp1.rot) > 0.005, `${wp1.rot.toFixed(3)} -> ${wp2.rot.toFixed(3)}`);
+  await page.keyboard.press('KeyV');
+  await page.waitForFunction(() => window.__nivorun.session.wipersActive() === false, null, { timeout: 45000 });
+  await page.waitForFunction(() => { const e = window.__nivorun; return !!e.mirrorRTs && !!e.session.car.mirrorMats.left.map && !!e.session.car.mirrorMats.right.map && !!e.session.car.mirrorMats.center.map; }, null, { timeout: 60000 });
+  const mir = await page.evaluate(() => { const e = window.__nivorun; const m = e.session.car.mirrorMats; return { hasMap: !!(m.left.map && m.right.map && m.center.map), meshes: !!(e.session.car.mirrorMeshes.left && e.session.car.mirrorMeshes.right && e.session.car.mirrorMeshes.center), on: e.settings.camera.mirrors, size: `${e.mirrorRTs.left.width}x${e.mirrorRTs.left.height}` }; });
+  check('live mirror render targets feed the glass materials', mir.hasMap && mir.meshes && mir.on === true && mir.size === '192x96', JSON.stringify(mir));
+  // Back to the cockpit so the camera cycle starts from the default view.
+  await page.evaluate(() => { window.__nivorun.rig.setMode('cockpit'); window.__nivorun.rig.snap(window.__nivorun.session.vehicle); });
+  await page.waitForTimeout(600);
   const cam0 = await page.evaluate(() => window.__nivorun.rig.mode);
   await page.keyboard.press('KeyC');
   await page.waitForFunction((m) => window.__nivorun.rig.mode !== m, cam0, { timeout: 45000 });
   const cam1 = await page.evaluate(() => window.__nivorun.rig.mode);
-  check('camera cycles with C (chase -> cockpit)', cam0 === 'chase' && cam1 === 'cockpit', `${cam0} -> ${cam1}`);
-  const camSeq = [cam1];
-  for (let i = 0; i < 4; i++) {
+  check('camera cycles with C (cockpit -> hood; cockpit is the default)', cam0 === 'cockpit' && cam1 === 'hood', `${cam0} -> ${cam1}`);
+  const camSeq = [cam0, cam1];
+  for (let i = 0; i < 3; i++) {
     await page.keyboard.press('KeyC');
     await page.waitForFunction((m) => window.__nivorun.rig.mode !== m, camSeq[camSeq.length - 1], { timeout: 45000 });
     camSeq.push(await page.evaluate(() => window.__nivorun.rig.mode));
@@ -310,7 +350,8 @@ try {
   await page.evaluate(() => { window.__pad = window.__mkPad([0, 0, 0, 0], { 9: 1 }); });
   await waitState(page, ['paused']);
   await page.evaluate(() => { window.__pad = window.__mkPad([0, 0, 0, 0], {}); });
-  await page.waitForTimeout(600);
+  // Wait until at least two frames sampled the released button, so the next press is a fresh edge.
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(null)))));
   await page.evaluate(() => { window.__pad = window.__mkPad([0, 0, 0, 0], { 9: 1 }); });
   await waitState(page, ['playing']);
   await page.evaluate(() => { window.__pad = window.__mkPad([0, 0, 0, 0], {}); });
@@ -328,8 +369,24 @@ try {
   await page.waitForFunction(() => window.__nivorun.settings.graphics.preset === 'medium', null, { timeout: 30000 });
   const presetSaved = await page.evaluate(() => JSON.parse(localStorage.getItem('nivorun.settings.v1')).graphics.preset);
   await page.click('.preset-btn[data-preset="low"]');
+  await page.click('.settings-tab[data-tab="camera"]');
+  await page.waitForSelector('[data-path="camera.focalMm"]');
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-path="camera.focalMm"]');
+    el.value = '28'; el.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('input[data-path="camera.mirrors"]').click();
+  });
+  await page.waitForFunction(() => window.__nivorun.settings.camera.focalMm === 28 && window.__nivorun.settings.camera.mirrors === false, null, { timeout: 15000 });
+  const camSet = await page.evaluate(() => { const raw = JSON.parse(localStorage.getItem('nivorun.settings.v1')).camera; return { mm: raw.focalMm, mirrors: raw.mirrors, out: document.querySelector('output[data-out="camera.focalMm"]')?.textContent }; });
+  check('camera/lens slider and mirror toggle save to storage', camSet.mm === 28 && camSet.mirrors === false && /28 mm/.test(camSet.out || ''), JSON.stringify(camSet));
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-path="camera.focalMm"]');
+    el.value = '21'; el.dispatchEvent(new Event('input', { bubbles: true }));
+    document.querySelector('input[data-path="camera.mirrors"]').click();
+  });
+  await page.waitForFunction(() => window.__nivorun.settings.camera.focalMm === 21 && window.__nivorun.settings.camera.mirrors === true, null, { timeout: 15000 });
   await page.click('.settings-tab[data-tab="controls"]');
-  await page.waitForSelector('[data-action="bind"][data-bind="throttle"]');
+  await page.waitForSelector('[data-action="bind"][data-bind="lights"]');
   await page.click('[data-action="bind"][data-bind="throttle"]');
   await page.waitForTimeout(150);
   await page.keyboard.press('KeyI');
