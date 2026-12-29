@@ -144,7 +144,13 @@ export class CarVisual {
           uv.push(c / cols, r / (rowsN - 1));
         }
         if (r > 0) {
+          const dzRow = (z1 - z0) / (rowsN - 1);
+          const zMid = z - dzRow * 0.5;
+          // The shell is open across the cabin (top deck columns 6..9) so the interior, dashboard and
+          // seats are not hidden under a flat paint deck; the glasshouse and roof cover the opening.
+          const openCabin = zMid > cabin.zWsBase + 0.02 && zMid < cabin.zRwBase + 0.02;
           for (let c = 0; c < cols; c++) {
+            if (openCabin && c >= 6 && c <= 9) continue;
             const c1 = (c + 1) % cols;
             const a = (r - 1) * cols + c, a1 = (r - 1) * cols + c1;
             const b = r * cols + c, b1 = r * cols + c1;
@@ -397,13 +403,14 @@ export class CarVisual {
       // floor + door cards + rear bulk
       rb(interior, cabMidBase.x * 1.7, 0.035, cabLen * 0.95, 0, floorY, (cabin.zWsBase + cabin.zRwBase) / 2, 0.015, 0, 0, 0, 1);
       for (const sx of [-1, 1]) {
-        rb(interior, 0.035, 0.52, cabLen * 0.82, sx * (cabMidBase.x * 0.93), floorY + 0.27, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.05, 0.012, 0, 0, 0, 1);
-        bx(alu, 0.02, 0.022, cabLen * 0.52, sx * (cabMidBase.x * 0.915), belt - 0.02, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.1);
+        rb(interior, 0.05, 0.74, cabLen * 0.86, sx * (halfW * 0.955), floorY + 0.37, (cabin.zWsBase + cabin.zRwBase) / 2, 0.014, 0, 0, 0, 2);
+        bx(alu, 0.02, 0.022, cabLen * 0.52, sx * (halfW * 0.93), belt - 0.02, (cabin.zWsBase + cabin.zRwBase) / 2 + 0.1);
       }
-      // dashboard: the top roll sits below the driver's sightline so the steering wheel and the
-      // cluster stay clear of it; the lower stack fills down to the floor.
-      rb(interior, cabMidBase.x * 1.86, 0.2, 0.4, 0, belt - 0.085, dashZ, 0.055, 0, 0, 0, 3);
-      rb(interior, cabMidBase.x * 1.8, 0.42, 0.3, 0, floorY + 0.23, dashZ - 0.04, 0.04, 0, 0, 0, 2);
+      // dashboard: a solid knee panel runs from the floor up into the top roll so no sight line can
+      // pass through the car to the road; the top roll sits below the driver's sightline so the
+      // steering wheel and the cluster stay clear of it.
+      rb(interior, cabMidBase.x * 1.86, 0.2, 0.46, 0, belt - 0.085, dashZ, 0.055, 0, 0, 0, 3);
+      rb(interior, halfW * 1.9, 0.6, 0.36, 0, floorY + 0.32, dashZ - 0.02, 0.04, 0, 0, 0, 2);
       bx(alu, cabMidBase.x * 1.5, 0.014, 0.02, 0, belt - 0.045, dashZ + 0.203);
       // instrument binnacle: eyebrow hood, side cheeks and a dark recessed back plate
       rb(interior, 0.46, 0.045, 0.26, driverX, belt + 0.17, dashZ + 0.055, 0.02, 0.05, 0, 0, 2);
