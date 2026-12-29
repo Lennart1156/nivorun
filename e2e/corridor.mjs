@@ -13,12 +13,12 @@
 //     the same camera, LOD set and buffer resolution.
 //
 //  B) OVERHEAD sweep ("overhead"): a nadir camera 90 m straight above the road, stepping along the
-//     WHOLE stage (every ~88 m, overlapping ~96 m windows, both ends included). The mask is the
-//     projected carriageway ribbon itself and only tree/bush instances are drawn (flat green on
-//     black), so a tree that stands, leans or overhangs above the road is counted even though it
-//     would hide the asphalt behind it (which the driver check cannot see). Gantries, signs, poles
-//     and rocks are not part of that pass, and vertical trees kept outside the corridor cannot
-//     project into the ribbon from above.
+//     stage (every ~88 m, overlapping ~96 m windows). The mask is the projected carriageway ribbon
+//     itself and only tree/bush/rock instances are drawn (foliage flat green, rocks flat blue on
+//     black), so a tree or rock that stands, leans or overhangs above the road is counted even
+//     though it would hide the asphalt behind it (which the driver check cannot see). Gantries,
+//     signs, snow poles and other structures are not part of that pass, and objects kept outside
+//     the corridor cannot project into the ribbon from above.
 //
 // Saves one 1280x720 screenshot per station (shots/corridor-*.png) and shots/corridor-report.json.
 //
@@ -156,31 +156,37 @@ const DRIVER_AUDIT_IN_PAGE = ({ wantSpans }) => {
 };
 
 /**
- * Overhead-view audit, runs inside the page. A vegetation-only pass renders every tree (near and
- * far LOD) and bush instance in flat green on black; the projected carriageway ribbon polygon is
- * scan-filled in CSS pixels and every green buffer pixel is tested against it. Overhead gantries,
- * signs, snow poles, rocks and any other structure are not part of the vegetation pass, so they
- * can never be mistaken for foliage, and a tree standing on the road is found even though it
- * would hide the asphalt behind it.
+ * Overhead-view audit, runs inside the page. A vegetation-and-rock-only pass renders every tree
+ * (near and far LOD) and bush instance in flat green and every rock instance in flat blue on
+ * black; the projected carriageway ribbon polygon is scan-filled in CSS pixels and every foliage
+ * or rock buffer pixel is tested against it. Overhead gantries, signs, snow poles and any other
+ * structure are not part of that pass, so they can never be mistaken for an obstruction, and a
+ * tree or rock standing on the road is found even though it would hide the asphalt behind it.
  */
 const OVERHEAD_VEG_IN_PAGE = ({ left, right, cssW, cssH }) => {
   const e = window.__nivorun;
   const s = e.session, renderer = e.renderer, scene = s.scene, rw = s.roadWorld, cam = e.rig.camera;
   const vegMats = new Set([rw.treeMat, rw.farTreeMat, rw.bushMat]);
+  const rockMats = new Set([rw.rockMat]);
   const keep = new Set();
-  rw.root.traverse((o) => { if (o.isInstancedMesh && vegMats.has(o.material)) keep.add(o); });
+  rw.root.traverse((o) => { if (o.isInstancedMesh && (vegMats.has(o.material) || rockMats.has(o.material))) keep.add(o); });
   const Basic = s.car.mirrorMats.left.constructor;
   const green = new Basic({ color: 0x00ff00, fog: false, toneMapped: false });
+  const blue = new Basic({ color: 0x0000ff, fog: false, toneMapped: false });
   const restore = [];
+  const matRestore = [];
   scene.traverse((o) => {
     if (o === scene) return;
     if (o.isMesh || o.isInstancedMesh || o.isSprite || o.isPoints || o.isLine) {
       restore.push([o, o.visible]);
       o.visible = keep.has(o);
+      if (keep.has(o)) {
+        matRestore.push([o, o.material]);
+        o.material = rockMats.has(o.material) ? blue : green;
+      }
     }
   });
-  const prevOverride = scene.overrideMaterial, prevFog = scene.fog, prevBg = scene.background;
-  scene.overrideMaterial = green;
+  const prevFog = scene.fog, prevBg = scene.background;
   scene.fog = null;
   scene.background = null;
   let W = 0, H = 0, buf = null;
@@ -192,11 +198,12 @@ const OVERHEAD_VEG_IN_PAGE = ({ left, right, cssW, cssH }) => {
     buf = new Uint8Array(W * H * 4);
     gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, buf);
   } finally {
-    scene.overrideMaterial = prevOverride;
+    for (const [o, m] of matRestore) o.material = m;
     scene.fog = prevFog;
     scene.background = prevBg;
     for (const [o, v] of restore) o.visible = v;
     green.dispose();
+    blue.dispose();
   }
   // Scan-fill the ribbon polygon into CSS-pixel row intervals (even-odd).
   const rows = Array.from({ length: cssH }, () => []);
@@ -217,8 +224,8 @@ const OVERHEAD_VEG_IN_PAGE = ({ left, right, cssW, cssH }) => {
       if (x1 > x0) { rows[y].push([x0, x1]); inside += Math.floor(x1) - Math.ceil(x0) + 1; }
     }
   }
-  // Test every visible green buffer pixel against the ribbon intervals.
-  let greenPx = 0;
+  // Test every visible foliage (green) or rock (blue) buffer pixel against the ribbon intervals.
+  let greenPx = 0, rockPx = 0;
   const hits = [];
   for (let yGl = 0; yGl < H; yGl++) {
     const yCss = Math.floor((1 - (yGl + 0.5) / H) * cssH + 0.5);
@@ -226,16 +233,20 @@ const OVERHEAD_VEG_IN_PAGE = ({ left, right, cssW, cssH }) => {
     if (!row.length) continue;
     for (let x = 0; x < W; x++) {
       const o = (yGl * W + x) * 4;
-      if (!(buf[o + 1] > 120 && buf[o] < 90 && buf[o + 2] < 90)) continue;
+      const r = buf[o], g = buf[o + 1], b = buf[o + 2];
+      const isGreen = g > 120 && r < 90 && b < 90;
+      const isBlue = b > 120 && r < 90 && g < 90;
+      if (!isGreen && !isBlue) continue;
       const xCss = ((x + 0.5) / W) * cssW;
       let hit = false;
       for (const iv of row) { if (xCss >= iv[0] && xCss <= iv[1]) { hit = true; break; } }
       if (!hit) continue;
-      greenPx++;
-      if (hits.length < 8) hits.push({ x: Math.round(xCss), y: yCss, rgb: [buf[o], buf[o + 1], buf[o + 2]], kind: 'green' });
+      const kind = isGreen ? 'green' : 'rock';
+      if (isGreen) greenPx++; else rockPx++;
+      if (hits.length < 8) hits.push({ x: Math.round(xCss), y: yCss, rgb: [r, g, b], kind });
     }
   }
-  return { width: W, height: H, inside, green: greenPx, brown: 0, veg: greenPx, sample: hits };
+  return { width: W, height: H, inside, green: greenPx, rock: rockPx, brown: 0, veg: greenPx + rockPx, sample: hits };
 };
 
 /**
@@ -334,8 +345,8 @@ export async function runCorridorAudit(page, {
         counts = r;
         spans = r.spans;
       } else {
-        // 2b) Overhead view: vegetation-only pass (flat green trees/bushes on black) against the
-        //     projected carriageway ribbon; then let the normal beauty frame render for the screenshot.
+        // 2b) Overhead view: vegetation-and-rock pass (flat green trees/bushes, flat blue rocks) against
+        //     the projected carriageway ribbon; then let the normal beauty frame render for the screenshot.
         counts = await page.evaluate(OVERHEAD_VEG_IN_PAGE, {
           left: mask.left, right: mask.right, cssW: mask.W, cssH: mask.H,
         });
@@ -345,12 +356,12 @@ export async function runCorridorAudit(page, {
       await page.screenshot({ path: shotsDir ? join(shotsDir, `${name}.png`) : undefined, timeout: 180000 });
       const row = {
         name, s: st.s, mode, width: counts.width, height: counts.height, inside: counts.inside,
-        green: counts.green, brown: counts.brown, veg: counts.veg, sample: counts.sample,
+        green: counts.green, brown: counts.brown, rock: counts.rock ?? 0, veg: counts.veg, sample: counts.sample,
         roadPct: counts.inside > 0 ? +((100 * counts.veg) / counts.inside).toFixed(4) : 0,
       };
       if (debug) { row.mask = { left: mask.left, right: mask.right }; if (spans) row.maskSpans = spans; }
       results.push(row);
-      log(`corridor ${name} [${mode}]: roadPx=${row.inside} green=${row.green} brown=${row.brown} (${row.roadPct}%)`);
+      log(`corridor ${name} [${mode}]: roadPx=${row.inside} green=${row.green} brown=${row.brown} rock=${row.rock} (${row.roadPct}%)`);
     }
   } finally {
     await page.evaluate(() => {
@@ -434,13 +445,13 @@ if (isMain) {
     const blind = results.filter((r) => r.inside < 500);
     report.ok = bad.length === 0 && blind.length === 0 && report.consoleErrors.length === 0;
     console.log('\nroad corridor audit');
-    console.log('station                              view       road px   green   brown   result');
+    console.log('station                              view       road px   green   brown    rock   result');
     for (const r of results) {
-      console.log(`${r.name.padEnd(36)} ${r.mode.padEnd(9)} ${String(r.inside).padStart(8)} ${String(r.green).padStart(7)} ${String(r.brown).padStart(7)}   ${r.veg === 0 ? 'PASS' : 'FAIL'}`);
+      console.log(`${r.name.padEnd(36)} ${r.mode.padEnd(9)} ${String(r.inside).padStart(8)} ${String(r.green).padStart(7)} ${String(r.brown).padStart(7)} ${String(r.rock).padStart(7)}   ${r.veg === 0 ? 'PASS' : 'FAIL'}`);
     }
-    console.log(`\n${results.length} stations, ${results.reduce((a, r) => a + r.inside, 0)} carriageway pixels checked, ${results.reduce((a, r) => a + r.veg, 0)} vegetation pixels, ${report.consoleErrors.length} console errors, ${report.consoleWarnings.length} warnings`);
+    console.log(`\n${results.length} stations, ${results.reduce((a, r) => a + r.inside, 0)} carriageway pixels checked, ${results.reduce((a, r) => a + r.veg, 0)} vegetation/rock pixels (${results.reduce((a, r) => a + r.rock, 0)} rock), ${report.consoleErrors.length} console errors, ${report.consoleWarnings.length} warnings`);
     if (blind.length) console.error('corridor mask too small at:', blind.map((r) => r.name).join(', '));
-    if (bad.length) console.error('vegetation pixels on the carriageway at:', bad.map((r) => `${r.name} (${JSON.stringify(r.sample)})`).join(' | '));
+    if (bad.length) console.error('vegetation or rock pixels on the carriageway at:', bad.map((r) => `${r.name} (${JSON.stringify(r.sample)})`).join(' | '));
     if (report.consoleErrors.length) console.error('console errors:', report.consoleErrors.slice(0, 3).join(' | '));
     exitCode = report.ok ? 0 : 1;
   } catch (err) {
