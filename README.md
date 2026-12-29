@@ -2,7 +2,7 @@
 
 A realistic 3D winter rally game that runs entirely in the browser. Built with TypeScript,
 Three.js (WebGL2), Rapier 3D physics and synthesized Web Audio. Drive three original machines
-over the frozen **Kaldvik Pass** across six weather conditions and seven surface types.
+over the frozen **Kaldvik Pass** across seven weather conditions and seven surface types.
 
 **Play now:** https://lennart1156.github.io/nivorun/
 
@@ -27,9 +27,9 @@ over the frozen **Kaldvik Pass** across six weather conditions and seven surface
 - **Seven surfaces**, each with its own friction, rolling resistance, Pacejka-style tyre curve,
   spray/dust, particle and skid-audio character: dry asphalt, wet asphalt, packed snow, loose
   snow, deep snow, ice, gravel.
-- **Six weather systems** that change light, fog, snowfall, exposure and global grip live:
-  Polar Clear, Overcast, Snowfall, Whiteout, Freezing Fog and **Polar Night** (stars, aurora ribbons
-  and headlights cutting through the dark).
+- **Seven weather systems** that change light, fog, snowfall, exposure and global grip live:
+  **Kaldvik After Dark** (the default night preset), Polar Clear, Overcast, Snowfall, Whiteout,
+  Freezing Fog and **Polar Night** (stars, aurora ribbons and headlights cutting through the dark).
 
 ### Vehicles (all original, fictional designs)
 | Car | Layout | Engine | Power / Torque | Weight | Gearbox |
@@ -108,6 +108,9 @@ for master, engine, tyres, wind, ambience and effects.
 | Camera cycle | C | Y | CAM |
 | Reset to road | R | X | RESET |
 | Pause | Esc | Start | pause button |
+| Headlights (low / high / off) | L | — | — |
+| Fog lights | J | — | — |
+| Wipers (override) | V | — | — |
 
 Keys can be rebound in Settings → Controls. URL parameters `?quality=low|medium|high|ultra` and
 `?adaptive=0` override the saved preset for low-power devices or QA.
@@ -125,9 +128,10 @@ Keys can be rebound in Settings → Controls. URL parameters `?quality=low|mediu
   scratch roughness map, sculpted mirror housings, soft volumetric headlight cones, darker
   mountain silhouettes with rim light, a moon disc with halo, soft-edged aurora curtains,
   cracked asphalt, stronger surface-specific tyre tracks and snow spray.
-- **Adaptive quality** drops render scale, shadows and particle density automatically when frame
-  time rises, with a second stage that reduces snow/spray particles on very slow devices; can be
-  disabled.
+- **Adaptive quality** lowers the render scale in steps when the average frame rate falls below
+  40 FPS, and on very slow devices (below 34 FPS at the minimum scale) also reduces snow and
+  spray particle density; it raises the scale again above 57 FPS, restores the particles above
+  52 FPS once the scale is back at 100 %, and can be disabled.
 - **Diagnostics overlay** (`F3`): FPS, frame time, draw calls, triangles, geometries, textures,
   active quality, render scale and streamed chunk count.
 - 100 % procedural assets — no external models, textures, sounds or fonts to download.
@@ -181,7 +185,8 @@ npm run dev        # http://localhost:3004
   extension, and point projection / frame interpolation.
 - `road.test.ts` (8 tests) — Kaldvik surface coverage and bridge feature; smooth heading, grade
   and curvature; orthonormal frames; road projection; terrain vertex colours; endless road
-  variety/smoothness; completeness of all six weather presets including Polar Night; surface
+  variety/smoothness; completeness of all seven weather presets (incl. Kaldvik After Dark and Polar
+  Night); surface
   parameter sanity.
 - `corridor.test.ts` (6 tests) — road-corridor rules: geometry bounds vs corridor constants,
   every generated tree, rock and bush in all Kaldvik chunks stays outside `roadHalfWidth +
@@ -195,9 +200,11 @@ npm run dev        # http://localhost:3004
 ### Browser smoke test (`e2e/smoke.mjs` — 39 checks)
 Drives the **production build** in headless Chromium and checks 39 behaviours end-to-end: live
 menu preview, WebGL2 initialisation and relative asset URLs, garage switching all three cars and
-customising paint / finish / wheel style / wheel colour, all six weather buttons incl. Polar
-Night, full sprint with splits and results, pause menu with live weather switch, R reset, DNF
+customising paint / finish / wheel style / wheel colour, pearl finish and physical PBR glass,
+all seven weather buttons (incl. Kaldvik After Dark and Polar Night), full sprint with splits and
+results, pause menu with live weather switch, R reset, DNF
 end-run, endless road streaming, drift scoring and timer results, free drive with running timer,
+headlight low / high / off cycle, fog lights, wipers, live mirror render targets,
 all five camera modes, keyboard input, browser resizing, gamepad (stubbed
 `navigator.getGamepads`), audio unlock, settings & key rebinding persistence, statistics reset,
 diagnostics hook on `window.__nivorun`, mobile 390 px layout + touch controls, and zero console
@@ -234,15 +241,16 @@ For driver views one synchronous browser step renders a chroma-key pass (road me
 everything else depth-testing normally) and the real game frame through the engine's
 post-processing pipeline from the same camera and LOD set, then compares both buffers pixel for
 pixel. A pixel fails when the road surface is visible there and the game frame is conifer green
-or bark brown. Overhead views do not look at colours of the beauty frame: a vegetation-only pass
-renders every tree (near and far LOD) and bush instance in flat green on black, and any green
-pixel inside the scan-filled carriageway ribbon fails. A tree standing, leaning or overhanging
-above the road is therefore caught even though it would hide the asphalt behind it, and gantries,
-poles and rocks cannot be misread as foliage.
+or bark brown. Overhead views do not look at colours of the beauty frame: a vegetation-and-rock-only pass
+renders every tree (near and far LOD) and bush instance in flat green and every rock instance in
+flat blue on black, and any foliage or rock pixel inside the scan-filled carriageway ribbon fails.
+A tree or rock standing, leaning or overhanging above the road is therefore caught even though it
+would hide the asphalt behind it, and gantries, poles and signs cannot be misread as an
+obstruction.
 Screenshots are saved as `shots/corridor-*.png`, numbers in `shots/corridor-report.json`; any
-vegetation pixel, empty mask or console error exits with code 1. `shots/corridor-negative-control-bad-corridor.png`
+vegetation or rock pixel, empty mask or console error exits with code 1. `shots/corridor-negative-control-bad-corridor.png`
 shows the deliberate control run with the corridor pushed onto the road, where the audit fails
-(1,121 vegetation pixels at the s = 222 m overhead station).
+(1,121 foliage pixels and 331 rock pixels at the s = 222 m overhead station).
 
 ## Project structure
 ```
@@ -292,6 +300,11 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
   in the project report come from a software rasteriser (SwiftShader) and are not GPU benchmarks.
 - CI runs the 29-station corridor audit on every push; the full 20-view 1080p visual capture is a
   manual QA step (software GL needs about 1-2.5 minutes per 1080p frame, too slow for CI).
+- Corridor audit coverage: the 20 overhead stations (46–1718 m, ±47 m window) sweep 0–1765 m of
+  the 1803 m stage from above; the last ~38 m behind the flying finish is covered only by the
+  final driver-perspective station. The overhead mask is inset 0.25 m from the asphalt edge
+  (±4.35 m), so snow poles, rails and the bank crest are not audited; the corridor rule itself
+  keeps every tree, rock and bush centre at least `4.6 + 2.2 + radius` m from the centreline.
 - The Fjelldal 240 RS shows a raised rear panel behind the roof in the garage preview. This is
   unchanged from 3.0 (`shots/` is not in the repository; see the visual QA report, section 8).
 - Mirror housings are static; mirrors can be switched on/off in Settings, not aimed per pixel.
