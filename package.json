@@ -12,7 +12,8 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests",
     "test": "vitest run",
-    "test:e2e": "node e2e/smoke.mjs"
+    "test:e2e": "node e2e/smoke.mjs",
+    "test:corridor": "node e2e/corridor.mjs"
   },
   "dependencies": {
     "@dimforge/rapier3d-compat": "^0.21.0",

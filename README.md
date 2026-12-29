@@ -48,7 +48,7 @@ All three cars remain original fictional designs.
 ### Garage
 - Live 3D inspection of each car with orbiting camera, studio lighting and stats (power, grip,
   drift, stability).
-- Paint colour, finish (gloss / metallic / matte), wheel style and wheel colour for every car.
+- Paint colour, finish (gloss / metallic / pearl / matte), wheel style and wheel colour for every car.
   Selections are saved locally and appear in-game immediately.
 
 ### Driving model
@@ -89,7 +89,7 @@ for master, engine, tyres, wind, ambience and effects.
   shadow resolution, anti-aliasing, bloom, motion blur, colour grading, adaptive quality,
   show-FPS diagnostics, render scale, resolution cap, effects density, view distance, texture
   quality. *Camera:* distance, height, field of view, shake. *Audio:* master, engine, tyres,
-  wind, ambience, effects volumes and mute. *Controls:* keyboard rebinding for ten actions,
+  wind, ambience, effects volumes and mute. *Controls:* keyboard rebinding for thirteen actions (incl. headlights, fog lights, wipers),
   gearbox (auto / manual), steering sensitivity, stick deadzone, touch controls
   (auto / on / off), gamepad vibration. *Game:* default weather and driver name. All saved to
   `localStorage`.
@@ -116,8 +116,18 @@ Keys can be rebound in Settings → Controls. URL parameters `?quality=low|mediu
 - WebGL2 renderer with PMREM environment lighting, PCF soft shadows, ACES filmic tone mapping,
   bloom post-processing, instanced pines/rocks/poles, distance LODs, chunked streaming road
   segments, feather particles and tyre tracks.
+- **3.1 road corridor:** every tree, rock and bush is generated outside a configurable safety
+  corridor around the whole road centreline (`src/config/environment.ts`, `src/game/Vegetation.ts`).
+  Three procedurally generated pine variants (classic, slim, bushy) and snow-capped roadside
+  bushes reuse per-chunk instancing; near/far LODs follow the same exclusion rule.
+- **3.1 visual upgrade:** physical PBR windscreen glass with live mirror render targets and
+  backlit cockpit switches, metallic / gloss / pearl (iridescent) / matte paint with a procedural
+  scratch roughness map, sculpted mirror housings, soft volumetric headlight cones, darker
+  mountain silhouettes with rim light, a moon disc with halo, soft-edged aurora curtains,
+  cracked asphalt, stronger surface-specific tyre tracks and snow spray.
 - **Adaptive quality** drops render scale, shadows and particle density automatically when frame
-  time rises; can be disabled.
+  time rises, with a second stage that reduces snow/spray particles on very slow devices; can be
+  disabled.
 - **Diagnostics overlay** (`F3`): FPS, frame time, draw calls, triangles, geometries, textures,
   active quality, render scale and streamed chunk count.
 - 100 % procedural assets — no external models, textures, sounds or fonts to download.
@@ -153,8 +163,9 @@ npm run dev        # http://localhost:3004
 | `npm run lint` | ESLint over `src` and `tests` |
 | `npm test` | Vitest unit tests (physics + road path) |
 | `npm run test:e2e` | Browser smoke test (needs Playwright + Chromium; starts its own preview server) |
+| `npm run test:corridor` | Road-corridor visual pixel audit along Kaldvik Pass (driver + overhead views, needs a production build) |
 
-### Unit tests (`tests/` — 34 tests in 4 files)
+### Unit tests (`tests/` — 52 tests in 7 files)
 - `physics.test.ts` (8 tests) — real Rapier + `VehiclePhysics` simulations: settling on the
   suspension at rest; acceleration, gear shifts and braking to a stop; left/right steering yaw
   response; rotation under handbrake + steering; surface grip ordering (asphalt > packed snow >
@@ -172,9 +183,17 @@ npm run dev        # http://localhost:3004
   and curvature; orthonormal frames; road projection; terrain vertex colours; endless road
   variety/smoothness; completeness of all six weather presets including Polar Night; surface
   parameter sanity.
+- `corridor.test.ts` (6 tests) — road-corridor rules: geometry bounds vs corridor constants,
+  every generated tree, rock and bush in all Kaldvik chunks stays outside `roadHalfWidth +
+  shoulderBuffer + objectRadius`, rejection at tight curves/crests, endless-road seeds, and a
+  wider configurable corridor.
+- `render.test.ts` (7 tests) — metallic/gloss/pearl/matte finish table (pearl iridescence, matte
+  roughness), physical PBR glass recipe, surface-specific tyre-track colours, headlight/fog-lamp
+  beam table, and corridor configuration margins.
+- `cockpit.test.ts` (5 tests) — cockpit geometry and dashboard canvas contracts.
 
-### Browser smoke test (`e2e/smoke.mjs` — 32 checks)
-Drives the **production build** in headless Chromium and checks 32 behaviours end-to-end: live
+### Browser smoke test (`e2e/smoke.mjs` — 39 checks)
+Drives the **production build** in headless Chromium and checks 39 behaviours end-to-end: live
 menu preview, WebGL2 initialisation and relative asset URLs, garage switching all three cars and
 customising paint / finish / wheel style / wheel colour, all six weather buttons incl. Polar
 Night, full sprint with splits and results, pause menu with live weather switch, R reset, DNF
@@ -193,14 +212,37 @@ The smoke test finds Playwright's Chromium automatically (or `CHROME_PATH`). It 
 preview server on port 4173 and writes screenshots of each stage to `shots/` (git-ignored).
 
 ### Visual QA capture (`e2e/visual.mjs`)
-Runs the production build at `high` quality, captures the twelve inspection views (menu, garage,
-full exterior, front / rear three-quarter, wheels, cockpit, Kaldvik clear, snowfall, night,
-drift spray, road close-up) plus heavy snow, fog, overcast and all three garage cars, and writes
-frame-time / draw-call / triangle / memory measurements to `shots/visual-metrics.json`.
+Runs the production build at `high` quality, captures the 20 inspection views (menu, garage,
+exterior front/rear three-quarter, full car, wheel, cockpit day/night, dashboard illumination,
+headlights, forest night, heavy snow, dense fog, polar night aurora, tyre tracks, drift spray,
+ice and snow close-ups, side mirror, all three garage cars) plus the mobile views, and writes
+frame-time / draw-call / triangle / memory measurements to `shots/visual-metrics.json`. It also
+runs the road-corridor audit (`e2e/corridor.mjs`).
 
 ```bash
 npm run build && node e2e/visual.mjs        # VISUAL_QUALITY=high|ultra
+npm run build && npm run test:corridor      # corridor pixel audit only (29 stations, ~4-6 min on software GL)
 ```
+
+#### Road-corridor audit (`e2e/corridor.mjs`)
+Checks the **production build** along Kaldvik Pass in overcast daylight with the car and HUD
+hidden: 9 driver-perspective stations (2.6 m above the road at the opening straight, bends,
+crest, bridge approach, final hairpin approach and final straight) and 20 overhead stations
+(nadir camera 90 m above the road, one station every 88 m from s = 46 m to s = 1718 m, each
+auditing the projected carriageway ribbon ±47 m along the road).
+For driver views one synchronous browser step renders a chroma-key pass (road meshes magenta,
+everything else depth-testing normally) and the real game frame through the engine's
+post-processing pipeline from the same camera and LOD set, then compares both buffers pixel for
+pixel. A pixel fails when the road surface is visible there and the game frame is conifer green
+or bark brown. Overhead views do not look at colours of the beauty frame: a vegetation-only pass
+renders every tree (near and far LOD) and bush instance in flat green on black, and any green
+pixel inside the scan-filled carriageway ribbon fails. A tree standing, leaning or overhanging
+above the road is therefore caught even though it would hide the asphalt behind it, and gantries,
+poles and rocks cannot be misread as foliage.
+Screenshots are saved as `shots/corridor-*.png`, numbers in `shots/corridor-report.json`; any
+vegetation pixel, empty mask or console error exits with code 1. `shots/corridor-negative-control-bad-corridor.png`
+shows the deliberate control run with the corridor pushed onto the road, where the audit fails
+(1,121 vegetation pixels at the s = 222 m overhead station).
 
 ## Project structure
 ```
@@ -209,13 +251,16 @@ src/
   core/                   Engine (game loop, renderer, state machine), Settings, Input, math
   config/                 physics.ts (surfaces, tyres, assists), vehicles.ts (3 cars), weather.ts
   physics/                rapier.ts, Ground.ts, VehiclePhysics.ts, TireMath.ts, VehicleTypes.ts
-  game/                   RoadPath, Textures, Props, RoadWorld, Sky, Effects, DriftArena, GameSession
-  vehicles/               CarModel, CarBodyKit, CarMaterials, CarStyleExterior, CarVisualParts
+  config/environment.ts   Road-corridor rule + vegetation placement constants (3.1)
+  game/                   RoadPath, Vegetation (3.1), Textures, Props, RoadWorld, Sky, Effects, DriftArena, GameSession
+  vehicles/               CarModel, CarBodyKit, CarMaterials, CarStyleExterior, CarVisualParts, HeadlightState (3.1)
   cameras/CameraRig.ts    chase / cockpit / hood / bumper / orbit cameras
   audio/AudioEngine.ts    synthesized engine, tyres, wind, impacts, music
   ui/UI.ts + style.css    HUD, menus, garage, settings, stats, credits, results, touch
-tests/                    Vitest unit tests
+tests/                    Vitest unit tests (incl. corridor.test.ts, render.test.ts, cockpit.test.ts)
 e2e/smoke.mjs             Playwright browser smoke test
+e2e/corridor.mjs          Road-corridor visual pixel audit (3.1)
+e2e/visual.mjs            Visual QA capture (20 views + mobile + corridor audit)
 public/                   favicon.svg, ASSET_LICENSES.md
 .github/workflows/        deploy.yml (GitHub Pages)
 ```
@@ -231,8 +276,9 @@ Pushing to `main` (or running the workflow manually) triggers **Deploy NIVORUN t
 The workflow checks out the repository, sets up Node.js 22 with npm caching, installs the exact
 dependency tree with `npm ci` from the committed `package-lock.json`, installs the Playwright
 Chromium browser, runs `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and the
-browser end-to-end suite (`npm run test:e2e`) against the production preview, uploads the test
-screenshots as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The Vite
+browser end-to-end suite (`npm run test:e2e`) and the road-corridor visual audit (`npm run
+test:corridor`) against the production preview, uploads the test screenshots and corridor report
+as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The Vite
 `base` is `./`, so the build works under the `/nivorun/` project subpath.
 
 ## Known limitations
@@ -244,6 +290,11 @@ screenshots as an artifact, and only then publishes `dist/` with `actions/deploy
 - The target hardware for the 60 FPS goal is a desktop with an NVIDIA RTX 3070 Ti 8 GB and 16 GB
   RAM at 1920x1080. That GPU was not available in the build environment; the frame-time numbers
   in the project report come from a software rasteriser (SwiftShader) and are not GPU benchmarks.
+- CI runs the 29-station corridor audit on every push; the full 20-view 1080p visual capture is a
+  manual QA step (software GL needs about 1-2.5 minutes per 1080p frame, too slow for CI).
+- The Fjelldal 240 RS shows a raised rear panel behind the roof in the garage preview. This is
+  unchanged from 3.0 (`shots/` is not in the repository; see the visual QA report, section 8).
+- Mirror housings are static; mirrors can be switched on/off in Settings, not aimed per pixel.
 - Synchronous npm 11 `npm install` without a lockfile failed in CI with `edgesOut`. The fix is a
   committed `package-lock.json` generated on Node 22 plus `npm ci`; no npm version upgrade is
   needed in the workflow.
