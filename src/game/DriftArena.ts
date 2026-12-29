@@ -381,7 +381,7 @@ export class DriftArena implements GroundProvider {
 
   private buildMountains(): void {
     const geo = buildMountainsGeometry(11);
-    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, flatShading: true, envMapIntensity: 0.55 });
+    const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, flatShading: true, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.28 });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.frustumCulled = false;
     mesh.name = 'arena-mountains';
