@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PHYSICS } from '../config/physics';
 import { clamp } from '../core/math';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
+import { headlightBeam } from './HeadlightState';
 import { CarVisual } from './CarModel';
 
 export interface DashLamps {
@@ -206,41 +207,33 @@ export const installCarVisualParts = (): void => {
     if (spin) spin.rotation.z = v.steerAngle * 3.0;
     // lights
     const braking = v.brake > 0.05 || v.handbrake > 0.3;
-    this.tailMat.emissiveIntensity = braking ? 3.4 : 0.8;
-    this.reverseMat.emissiveIntensity = v.gear === -1 ? 2.8 : 0.04;
     const mode = this.headMode, fog = this.fogOn;
-    // Low beam stays under the bloom threshold so daylight running lights do not veil the view;
-    // the high beam is the HDR emitter that blooms.
-    this.headMat.emissiveIntensity = mode === 0 ? 0.03 : mode === 2 ? 4.6 : 1.9;
+    // Pure beam table (src/vehicles/HeadlightState.ts): low beam stays under the bloom threshold so
+    // daylight running lights do not veil the view; the high beam is the HDR emitter that blooms.
+    const beam = headlightBeam(mode, fog);
+    this.tailMat.emissiveIntensity = braking ? beam.tailBrake : beam.tailIdle;
+    this.reverseMat.emissiveIntensity = v.gear === -1 ? beam.reverseOn : 0.04;
+    this.headMat.emissiveIntensity = beam.lensEmissive;
     const frontTip = -this.spec.model.length / 2;
-    const on = mode > 0 || fog;
-    let ang = mode === 2 ? 0.4 : 0.5;
-    let dist = mode === 2 ? 140 : 85;
-    let inten = mode === 2 ? 360 : 165;
-    let pen = mode === 2 ? 0.5 : 0.58;
-    if (fog) { ang = Math.max(ang, 0.86); dist = Math.min(dist, 64); inten *= 0.8; pen = 0.8; }
-    if (mode === 0 && fog) { inten = 120; dist = 48; ang = 0.9; }
     for (let i = 0; i < this.spots.length; i++) {
       const sp = this.spots[i];
       const sx = i === 0 ? -1 : 1;
-      sp.intensity = on ? inten : 0;
-      sp.distance = dist;
-      sp.angle = ang;
-      sp.penumbra = pen;
-      sp.color.setHex(mode === 2 ? 0xfff6e6 : 0xfff0d2);
-      const ty = mode === 2 ? -0.12 : fog ? -0.7 : -0.42;
-      const tz = mode === 2 ? 60 : fog ? 14 : 28;
-      sp.target.position.set(sx * 0.55, ty, frontTip - tz);
+      sp.intensity = beam.intensity;
+      sp.distance = beam.distance;
+      sp.angle = beam.angle;
+      sp.penumbra = beam.penumbra;
+      sp.color.setHex(beam.colorHex);
+      sp.target.position.set(sx * 0.55, beam.targetY, frontTip - beam.targetZ);
       sp.target.updateMatrixWorld();
     }
     // additive light cones: visible only when snow or fog scatters the beam
     const atmo = this.beamAtmo + (fog ? 0.35 : 0);
     for (const b of this.beams) {
       const m = b.material as THREE.ShaderMaterial;
-      m.uniforms.uPower.value = on ? (mode === 2 ? 0.27 : 0.17) * Math.min(1.4, atmo) : 0;
+      m.uniforms.uPower.value = beam.conePower * Math.min(1.4, atmo);
       m.uniforms.uTime.value += dt;
-      b.visible = on && m.uniforms.uPower.value > 0.01;
-      b.scale.set(1, mode === 2 ? 1.06 : 0.92, 1);
+      b.visible = beam.on && m.uniforms.uPower.value > 0.01;
+      b.scale.set(1, beam.coneYScale, 1);
     }
     // wipers
     if (wipers !== this.wipersOn) this.wipersOn = wipers;
@@ -260,7 +253,7 @@ export const installCarVisualParts = (): void => {
       this.dashTimer = 0.08;
       this.lastGear = gear;
       this.drawDash(v.speedKmh, v.rpm, v.boost, gear, v.throttle, this.spec.engine.redlineRpm, {
-        handbrake: v.handbrake > 0.3, high: mode === 2, lightsOn: on, brake: braking && v.gear !== -1,
+        handbrake: v.handbrake > 0.3, high: mode === 2, lightsOn: beam.on, brake: braking && v.gear !== -1,
         left: v.steerInput > 0.55, right: v.steerInput < -0.55,
       });
     }
