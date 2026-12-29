@@ -64,6 +64,102 @@ export const getGrainNormal = (): THREE.CanvasTexture => {
   return t;
 };
 
+/** Base grey of the paint roughness map: texel 0.86 turns material roughness into effective roughness. */
+export const SCRATCH_BASE = 0.86;
+
+let scratchTex: THREE.CanvasTexture | null = null;
+/**
+ * Lightly weathered clearcoat: a mostly smooth roughness map with sparse hairline wash swirls and
+ * micro scratches (slightly rougher than the surrounding paint). Subtle on purpose; it only shows
+ * under direct light and makes the finish read as a real painted panel rather than a mirror.
+ */
+export const getScratchRoughness = (): THREE.CanvasTexture => {
+  if (scratchTex) return scratchTex;
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = n; c.height = n;
+  const ctx = c.getContext('2d')!;
+  const base = Math.round(SCRATCH_BASE * 255);
+  ctx.fillStyle = `rgb(${base},${base},${base})`;
+  ctx.fillRect(0, 0, n, n);
+  let s = 90210;
+  const rnd = (): number => { s = (Math.imul(s, 1103515245) + 12345) >>> 0; return s / 4294967296; };
+  ctx.lineCap = 'round';
+  // Hairline wash swirls.
+  for (let i = 0; i < 70; i++) {
+    const cx = rnd() * n, cy = rnd() * n;
+    const r = 6 + rnd() * 26;
+    const a0 = rnd() * Math.PI * 2;
+    ctx.strokeStyle = `rgba(255,255,255,${0.10 + rnd() * 0.18})`;
+    ctx.lineWidth = 0.5 + rnd() * 0.8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, a0, a0 + 0.5 + rnd() * 1.5);
+    ctx.stroke();
+    // wrap the swirl so the tile stays seamless at the edges
+    if (cx < r) { ctx.beginPath(); ctx.arc(cx + n, cy, r, a0, a0 + 0.9); ctx.stroke(); }
+    if (cy < r) { ctx.beginPath(); ctx.arc(cx, cy + n, r, a0, a0 + 0.9); ctx.stroke(); }
+  }
+  // Short straight stone chips / fine scratches.
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * n, y = rnd() * n, a = rnd() * Math.PI * 2, len = 4 + rnd() * 20;
+    ctx.strokeStyle = `rgba(255,255,255,${0.12 + rnd() * 0.22})`;
+    ctx.lineWidth = 0.5 + rnd() * 0.7;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + Math.cos(a) * len, y + Math.sin(a) * len);
+    ctx.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(3, 3);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 4;
+  scratchTex = t;
+  return t;
+};
+
+export interface PaintFinishDef {
+  metalness: number;
+  roughness: number;
+  clearcoat: number;
+  clearcoatRoughness: number;
+  /** Metallic flake normal strength. */
+  flake: number;
+  envMapIntensity: number;
+  /** Thin-film pearl interference (MeshPhysicalMaterial iridescence). */
+  iridescence: number;
+  iridescenceIOR: number;
+  /** Secondary colour shift mixed into the base colour for pearl finishes. */
+  pearlTint: number;
+}
+
+/**
+ * Paint finishes:
+ * - metallic: deep flake base under a glossy clearcoat (strong specular reflections)
+ * - gloss: solid colour, very smooth clearcoat, low metalness (sharp environment reflections)
+ * - pearl: semi-metallic base + iridescent clearcoat that shifts hue at grazing angles
+ * - matte: flat diffuse finish, almost no clearcoat and soft reflections
+ */
+export const FINISH_DEFS: Record<PaintFinish, PaintFinishDef> = {
+  metallic: { metalness: 0.78, roughness: 0.34, clearcoat: 1.0, clearcoatRoughness: 0.04, flake: 0.09, envMapIntensity: 1.35, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+  gloss: { metalness: 0.22, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.028, flake: 0.02, envMapIntensity: 1.35, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+  pearl: { metalness: 0.46, roughness: 0.23, clearcoat: 1.0, clearcoatRoughness: 0.034, flake: 0.055, envMapIntensity: 1.5, iridescence: 0.42, iridescenceIOR: 1.9, pearlTint: 0.1 },
+  matte: { metalness: 0.2, roughness: 0.58, clearcoat: 0.16, clearcoatRoughness: 0.48, flake: 0.015, envMapIntensity: 0.85, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+};
+
+/** Physical glass parameters shared by windscreen, side and rear glass (PBR, not a blue overlay). */
+export const GLASS_PBR = {
+  color: 0x0e161d,
+  roughness: 0.035,
+  opacity: 0.28,
+  clearcoat: 1.0,
+  clearcoatRoughness: 0.03,
+  envMapIntensity: 1.35,
+  ior: 1.52,
+  reflectivity: 0.62,
+  specularIntensity: 1.0,
+} as const;
+
 export interface CarMaterials {
   paint: THREE.MeshPhysicalMaterial;
   black: THREE.MeshStandardMaterial;
@@ -85,6 +181,8 @@ export interface CarMaterials {
   well: THREE.MeshStandardMaterial;
   tire: THREE.MeshStandardMaterial;
   lens: THREE.MeshPhysicalMaterial;
+  /** Warm night backlighting for switches, knobs and steering-wheel buttons. */
+  backlight: THREE.MeshStandardMaterial;
 }
 
 /**
@@ -94,19 +192,22 @@ export interface CarMaterials {
  */
 export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentHex: number): CarMaterials => {
   const colorEntry = spec.paints.find((p) => p.id === config.color) ?? spec.paints[0];
-  const finishDefs: Record<PaintFinish, { metalness: number; roughness: number; clearcoat: number; clearcoatRoughness: number; flake: number }> = {
-    metallic: { metalness: 0.78, roughness: 0.34, clearcoat: 1.0, clearcoatRoughness: 0.04, flake: 0.09 },
-    gloss: { metalness: 0.22, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.028, flake: 0.02 },
-    matte: { metalness: 0.2, roughness: 0.58, clearcoat: 0.18, clearcoatRoughness: 0.48, flake: 0.015 },
-  };
-  const fp = finishDefs[config.finish] ?? finishDefs.metallic;
+  const fp = FINISH_DEFS[config.finish] ?? FINISH_DEFS.metallic;
+  const paintColor = new THREE.Color(colorEntry.hex);
+  if (fp.pearlTint > 0) {
+    // Pearl paints get a cool violet-blue flip in the base colour; iridescence adds the angle shift.
+    paintColor.lerp(new THREE.Color(0x8fa6d8), fp.pearlTint);
+  }
 
   const paint = new THREE.MeshPhysicalMaterial({
-    color: colorEntry.hex, metalness: fp.metalness, roughness: fp.roughness,
+    color: paintColor, metalness: fp.metalness, roughness: fp.roughness / SCRATCH_BASE,
+    roughnessMap: getScratchRoughness(),
     clearcoat: fp.clearcoat, clearcoatRoughness: fp.clearcoatRoughness,
     normalMap: getFlakeNormal(), normalScale: new THREE.Vector2(fp.flake, fp.flake),
     clearcoatNormalMap: getFlakeNormal(), clearcoatNormalScale: new THREE.Vector2(fp.flake * 0.3, fp.flake * 0.3),
-    envMapIntensity: config.finish === 'matte' ? 0.9 : 1.35, reflectivity: 0.62,
+    envMapIntensity: fp.envMapIntensity, reflectivity: 0.62,
+    iridescence: fp.iridescence, iridescenceIOR: fp.iridescenceIOR,
+    iridescenceThicknessMinimum: fpHueMin(fp), iridescenceThicknessMaximum: fpHueMax(fp),
   });
 
   const grain = getGrainNormal();
@@ -117,9 +218,10 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
   const trim = new THREE.MeshStandardMaterial({ color: 0x2b3037, roughness: 0.34, metalness: 0.78, envMapIntensity: 0.95 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.06, metalness: 1.0, envMapIntensity: 1.8 });
   const glass = new THREE.MeshPhysicalMaterial({
-    color: 0x0a1218, roughness: 0.06, metalness: 0.0, transparent: true, opacity: 0.34,
-    clearcoat: 0.6, clearcoatRoughness: 0.08, envMapIntensity: 0.5, ior: 1.52, reflectivity: 0.55,
-    specularIntensity: 1.0, side: THREE.DoubleSide, depthWrite: false,
+    color: GLASS_PBR.color, roughness: GLASS_PBR.roughness, metalness: 0.0, transparent: true, opacity: GLASS_PBR.opacity,
+    clearcoat: GLASS_PBR.clearcoat, clearcoatRoughness: GLASS_PBR.clearcoatRoughness, envMapIntensity: GLASS_PBR.envMapIntensity,
+    ior: GLASS_PBR.ior, reflectivity: GLASS_PBR.reflectivity, specularIntensity: GLASS_PBR.specularIntensity,
+    specularColor: new THREE.Color(0xffffff), side: THREE.DoubleSide, depthWrite: false,
   });
   const housing = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.28, metalness: 0.6, envMapIntensity: 0.85 });
   const head = new THREE.MeshStandardMaterial({ color: 0xe8f1ff, emissive: 0xd6e6ff, emissiveIntensity: 3.4, roughness: 0.1, metalness: 0.1, toneMapped: true });
@@ -144,8 +246,19 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
     color: 0xf2f7ff, roughness: 0.04, metalness: 0.0, transparent: true, opacity: 0.32, clearcoat: 1.0,
     clearcoatRoughness: 0.02, envMapIntensity: 2.2, depthWrite: false, side: THREE.DoubleSide,
   });
+  // Warm amber switch / knob backlighting: glows softly in the dark, barely visible in daylight.
+  const backlight = new THREE.MeshStandardMaterial({
+    color: 0x2a1608, emissive: 0xff9448, emissiveIntensity: 0.85, roughness: 0.5, metalness: 0.1,
+  });
   return {
     paint, black, gloss, trim, chrome, glass, housing, head, tail, reverse, amber, mirror,
-    interior, seat, seatAccent, alu, exhaust, well, tire, lens,
+    interior, seat, seatAccent, alu, exhaust, well, tire, lens, backlight,
   };
 };
+
+function fpHueMin(fp: PaintFinishDef): number {
+  return fp.iridescence > 0 ? 220 : 100;
+}
+function fpHueMax(fp: PaintFinishDef): number {
+  return fp.iridescence > 0 ? 560 : 140;
+}
