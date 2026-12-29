@@ -36,11 +36,12 @@ const tileFbm = (u: number, v: number, basePeriod: number, octaves: number, seed
   let norm = 0;
   let p = basePeriod;
   for (let o = 0; o < octaves; o++) {
-    sum += amp * tileValue(u, v, p, seed + o * 79);
+    sum += amp * tileValue(u, v, basePeriod * (1 << o), seed + o * 79);
     norm += amp;
     amp *= 0.5;
     p *= 2;
   }
+  void p;
   return sum / norm;
 };
 
@@ -171,6 +172,65 @@ const addIceCracks = (canvas: HTMLCanvasElement, seed: number, scale = 1): void 
   }
 };
 
+/** Draws tar-sealed seams, hairline cracks and pale aggregate specks into the asphalt albedo canvas. */
+const addAsphaltCracks = (canvas: HTMLCanvasElement, seed: number, scale = 1): void => {
+  const ctx = canvas.getContext('2d')!;
+  const n = canvas.width;
+  let s = seed >>> 0;
+  const rnd = (): number => {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+  ctx.lineCap = 'round';
+  // Repaired seams: slightly darker, wider wandering bands.
+  for (let c = 0; c < 5; c++) {
+    let x = rnd() * n, y = rnd() * n, ang = rnd() * Math.PI * 2;
+    ctx.strokeStyle = `rgba(18,20,24,${0.18 + rnd() * 0.12})`;
+    ctx.lineWidth = (1.4 + rnd() * 1.6) * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    for (let k = 0; k < 14; k++) {
+      ang += (rnd() - 0.5) * 0.7;
+      x += Math.cos(ang) * (14 + rnd() * 22) * scale;
+      y += Math.sin(ang) * (14 + rnd() * 22) * scale;
+      ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+  // Fine cracks, some with a side branch.
+  for (let c = 0; c < 22; c++) {
+    let x = rnd() * n, y = rnd() * n, ang = rnd() * Math.PI * 2;
+    ctx.strokeStyle = `rgba(13,15,19,${0.3 + rnd() * 0.3})`;
+    ctx.lineWidth = (0.5 + rnd() * 0.9) * scale;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    const segs = 5 + Math.floor(rnd() * 9);
+    for (let k = 0; k < segs; k++) {
+      ang += (rnd() - 0.5) * 0.9;
+      const len = (4 + rnd() * 13) * scale;
+      x += Math.cos(ang) * len;
+      y += Math.sin(ang) * len;
+      ctx.lineTo(x, y);
+      if (k === Math.floor(segs / 2) && rnd() < 0.75) {
+        const bx = x + Math.cos(ang + 0.8) * len * 0.9;
+        const by = y + Math.sin(ang + 0.8) * len * 0.9;
+        ctx.moveTo(x, y);
+        ctx.lineTo(bx, by);
+        ctx.moveTo(x, y);
+      }
+    }
+    ctx.stroke();
+  }
+  // Pale aggregate / salt flecks that catch low light.
+  ctx.fillStyle = 'rgba(188,194,203,0.32)';
+  for (let i = 0; i < Math.round(130 * scale); i++) {
+    const x = rnd() * n, y = rnd() * n;
+    ctx.beginPath();
+    ctx.arc(x, y, (0.45 + rnd() * 0.95) * Math.max(0.5, scale), 0, Math.PI * 2);
+    ctx.fill();
+  }
+};
+
 export const ROAD_REPEAT_V = 1 / 7; // one texture tile every 7 m along the road
 
 export class WorldMaterials {
@@ -223,6 +283,10 @@ export class WorldMaterials {
       height: (u, v) => hash(Math.floor(u * 256), Math.floor(v * 256), 17) * 0.6 + tileFbm(u, v, 26, 3, 71) * 0.4,
       roughness: (u, v) => 0.78 + tileFbm(u, v, 20, 3, 81) * 0.14,
     }));
+    // Cracks, sealed seams and aggregate break up the repeating tarmac pattern (dry + wet asphalt
+    // share this procedural set; the wet material adds its own low roughness for a rain sheen).
+    addAsphaltCracks(this.asphalt.map.image as HTMLCanvasElement, 53, Math.max(0.5, size / 512));
+    this.asphalt.map.needsUpdate = true;
 
     this.packedSnow = track(proceduralSet({
       size, anisotropy: an, normalStrength: 1.25,
