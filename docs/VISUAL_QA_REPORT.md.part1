@@ -1,0 +1,159 @@
+# NIVORUN 3.2 — Visual QA & Stability Report
+
+Report date: 2026-12-29. Build under test: production bundle `dist/assets/index-COTSSt-i.js`
+(5,290,860 bytes, sha256 `97f37583cb704d21a5d4c01c6aecd52e9559476923eabd9e242800f0046757ff`,
+`index-BxOIKYjL.css` unchanged) from `npm run build` (Vite production build).
+
+NIVORUN 3.2 is a **stability release**: it changes no art, models, textures, shaders or CSS
+(Priority 2 visual work was deliberately not started while the Endless Rally world could stop).
+Part B below is the unchanged 3.1 visual audit; it is still valid because the renderer, assets and
+CSS are identical. Part A adds the 3.2 stability results, the new tests and the 20 km browser drive.
+
+---
+
+# Part A — NIVORUN 3.2 Endless Rally stability
+
+## A.1 What was broken (root causes, verified on the 3.1 code)
+
+| Symptom | Root cause |
+| --- | --- |
+| World stops several km out in Endless Rally (reported around 5,500 m) | **Sample-index drift + crash in `RoadChunks.buildRoadMesh`.** `frameAt()`, `buildRoadMesh()` and `query()` derived sample indices as `floor(s/2)` / `round(s/2)` (uniform 2.000 m spacing), but `appendSegment()` spaces samples at `seg.length / round(seg.length/2)` (1.96–2.0 m). The error grows with distance (≈2 samples ≈ 5 m at 5 km, ≈6 samples ≈ 12 m at 15 km). `buildRoadMesh` did not clamp its start index: when a 160 m chunk boundary `s0` fell past the last sample (`round(s0/2) > samples.length − 1`), `path.samples[i0].surface` threw `TypeError: Cannot read properties of undefined (reading 'surface')` inside `RoadWorld.update()`. Because `nextChunkToBuild` was only advanced after a successful build, **every following frame threw at the same chunk and no chunk was ever built again** — the world visually ended there. A replay of the old streaming rules with the shipped seed hits this at chunk 94 (`s0` = 15,040 m, `samples` = 7,517, car at s ≈ 13,683 m) for any frame rate; the first hit boundary depends on the seed's segment lengths (path overshoot over the 520 m extension), so the reporting run hit it near 5.5 km. Secondary streaming bugs: only **one chunk per frame** was built, and the chunk at the path end was built cut at the current path length and never completed when the path grew (unbuilt stretches, e.g. 1,109.9 → 1,120 m and 2,161 → 2,240 m). |
+| Car falls through the ground / resets on its own | **Absolute altitude floor in `GameSession.checkRecovery`:** `if (v.position.y < ground − 9 || v.position.y < −30) reset('offroadReset')`. The Endless road descends below −30 m altitude (shipped seed: below −30 m from s ≈ 727 m, down to −109 m at 24 km in the 3.1 generator), so the car was reset every time it drove below that height. The reset placed the car with the drifted `frameAt()`/`project()` (≈3 m ahead and 0.17 m high around 5 km), so it spawned ungrounded, fell below the ground surface and reset again (probe on the 3.1 bundle: resets 1 → 889, y −29.9 → −106 m, grounded wheels 0) — the “falling through the ground” loop. |
+| False “off road” warnings and jumps | `nearestIndex(x, z, hint)` expected a sample index but was called with the previous station in **metres**, so its ±14-sample window moved ahead of the car and it fell back to a **global nearest-point search** nearly every query. The global search snaps to whichever road section is closest: where the generator let two sections pass close (other seeds: sections 1–4 m apart), the station jumped 10–12 km and the lateral offset became large → false `|lateral| > 34 m` for 2.2 s → automatic reset. `project()` also added the along-track offset at the nearest sample without segment projection. |
+
+## A.2 What changed (code)
+
+| File | Change |
+| --- | --- |
+| `src/game/RoadPath.ts` | Every sample stores its exact arc length; new `indexAt(s)` (fast probe + binary search on exact `s`), `frameAt()` uses it. New `project(x, z, hintS)`: expanding rings [8, 16, 32, 64, 96] m around the previous station with exact segment projection, accepted while the nearest point is within the ring and within 48 m (continuity tracking); global coarse + fine search only for spawn/reset/large jumps. Endless generator: deterministic self-overlap guard (`appendSafe`: segment, mirrored bend, tight bend, long curl, short straight; new material stays ≥ 36 m from road samples ≥ 160 m back along the road; steer-away bias before straights and bends) and an altitude grade bias (max ±0.012) that keeps the generated road inside a height band. |
+| `src/game/RoadChunks.ts` | `buildRoadMesh` and `railActive` use `path.indexAt()`; start/end sample indices clamped (`i0 = clamp(indexAt(s0), 0, last−1)`, `i1 = clamp(indexAt(s1), i0+1, last)`). |
+| `src/game/RoadWorld.ts` | Endless streaming rewritten: path kept ≥ 1,500 m ahead (extended in 520 m steps), **complete 160 m chunks only**, coverage built unconditionally to car + 700 m with a 4 ms/frame budget for further chunks up to 1,500 m, chunks unloaded beyond 420 m behind (and far ahead after a backward jump), `buildStaticChunks()` for Kaldvik, `buildChunk(index, s0, s1)`, shared rail snow material, `query()` uses `project()` with the station hint and finite guards, diagnostics (`loadedChunkIndices`, `chunkCursor`, `chunkGaps()`, extended `stats`). |
+| `src/game/GameSession.ts` | Tracked projection (`path.project(x, z, force ? −1 : s)`; `force` only on spawn/reset), recovery uses `isBelowGroundRecovery()`, dev ground debug (`?debug=1`): ring buffer (240 frames, every 6 ticks and on zero-grounded frames), max 12 incidents, `groundDebugReport()`. |
+| `src/physics/GroundRecovery.ts` (new) | `GROUND_FALL_DEPTH = 9`, `isBelowGroundRecovery(vehicleY, groundHeight, depth)` — true only for non-finite `y` or `y < ground − 9`; **no absolute altitude floor**. |
+| `src/physics/Ground.ts`, `src/game/DriftArena.ts` | `GroundSample.pathIndex` field (set by every ground provider). |
+| `src/physics/VehiclePhysics.ts` | Per-wheel ground record `wheelGround[4]` (height, normal, surface, on-road, station, lateral, path index, hint, grounded), `groundFaults` counter, finite repair guard after each ground query, sanitised station hints, `onRoad` = majority of grounded wheels, `groundSnapshot()`. |
+| `src/core/Telemetry.ts`, `src/core/Engine.ts` | Ground debug report included in `window.__nivorun.debugState().ground` when `?debug=1`. |
+| `tests/world32.test.ts`, `tests/physics32.test.ts` (new) | 13 + 4 new unit tests (see A.3). |
+| `e2e/longdrive.mjs` (new), `package.json`, `.github/workflows/deploy.yml` | 20 km long-distance browser drive (`npm run test:long`) and its CI step. |
+| `README.md` | 3.2 features, scripts, unit tests (69), long-drive test, ground debug, known limitation note. |
+
+## A.3 Automated tests on the final build
+
+| Check | Command | Result |
+| --- | --- | --- |
+| TypeScript | `npm run typecheck` | pass, 0 errors |
+| ESLint | `npm run lint` | pass, 0 errors / 0 warnings |
+| Unit tests | `npm test` | **69 / 69 pass** in 9 files (adds `world32.test.ts` 13 tests, `physics32.test.ts` 4 tests; the 52 existing tests are unchanged) |
+| Production build | `npm run build` | pass, `dist/assets/index-COTSSt-i.js` (sha256 `97f37583…`) + `index-BxOIKYjL.css` |
+| Browser smoke | `npm run test:e2e` | **39 / 39 checks pass** on the production build (Chromium/SwiftShader, desktop + 390 px touch; the resize check now waits for the resize handler instead of a fixed delay; 0 console errors / warnings) |
+| Corridor audit | `npm run test:corridor` | **29 / 29 stations PASS** — 2,501,643 carriageway pixels checked, 0 vegetation / rock pixels, 0 console errors (9 driver + 20 overhead stations) |
+| Long-distance drive | `npm run test:long` | **PASS** — 6/6 checkpoints to 20,000 m, 0 failures (A.4) |
+
+New unit tests (`tests/world32.test.ts`): streams complete, gap-free chunks past 5,500 / 10,000 / 20,000 m for seeds 20261228 and 7 (path ahead, contiguous chunk indices, build-ahead ≥ car + 700 m, bounded unload, exact ground at the car); forward jump to 9,000 m and backward jump to 4,500 m catch-up; exact station → sample mapping on Kaldvik and Endless (37 m steps: `projectGlobal(frameAt(s))` returns s within 0.01 m, lateral within 0.25 m for a 4 m offset); deterministic generation independent of extension granularity; self-overlap and altitude bounds (default seeds: 0 fallbacks, min self distance > 40 m and y inside [−120, 120] over 24 km; seeds 99, 4711, 12345, 31337 clean over 6 km); continuity tracking on a synthetic U-turn whose legs are 14 m apart (a point 10 m inside leg 1 is 4 m from leg 2: the global search picks leg 2 at s > 200 m, the tracked search keeps leg 1 at s ≈ 70 m, lateral −10 m; `RoadWorld.query` returns the same ground as `heightAtSD` and stays on leg 1, hint values stay in sync); continuous finite ground across every 160 m chunk boundary for two seeds (stations within 0.2 m on the road and 0.45 m off-road, lateral within 0.2 m, height steps below 1.6 m/m, normal ny > 0.2); four-wheel ground on sharp curves and at road ends; built endless chunk at 3,400 m: near-LOD trees all outside the whole-road corridor, near/far instance counts equal for all three pine variants; corridor rules on a straight road, a 27 m hairpin (inside and outside) and at chunk boundaries / far chunks for five seeds.
+
+`tests/physics32.test.ts`: recovery rule cases (deep altitude is not a fall; depth below local ground is); four-wheel settling at 4 km and 8 km (4 grounded wheels, all on road, normals ny > 0.9, same surface as the road, station and hint in sync); autopilot drive with real Rapier physics on seeds 20261228, 7, 99, 4711 (0 ground faults, 0 non-finite values, > 1 km driven, ≥ 3 wheels in support for all but < 0.6 s, no support loss > 0.4 s, off-road < 5 % of steps, station jump < 1.2 m per step, recovery flag off); a synthetic road descending at −5.5 % to below −45 m altitude where the car stays supported (the old `y < −30` floor would have reset it).
+
+## A.4 Long-distance browser drive (local run, 1280 × 720, medium, SwiftShader, `?debug=1`)
+
+`npm run build && npm run test:long` — real Endless Rally session started from the menu, driven with the look-ahead autopilot in live `playing` state (real `GameSession.update` + `RoadWorld.update`); 0 failures, 0 console errors. Max distance reached: **s = 20,000.01 m**. Total road altitude band during the drive: **−44.5 m … +43.0 m** (the old −30 m floor would have reset the car from 5,400 m on).
+
+| Checkpoint | Car s (m) | Lateral (m) | km/h | Car y / road y (m) | Generated path (m / samples) | Loaded chunks | Resets | Ground faults | Chunk gaps | Max support loss (s) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 5,400 m | 5400.2 | −0.28 | 51.9 | −22.6 / −23.2 | 7,109.1 / 3,553 | 31–43 | 0 | 0 | 0 | 0.000 |
+| 5,500 m | 5500.2 | −0.11 | 62.3 | −24.2 / −24.8 | 7,109.1 / 3,553 | 31–43 | 0 | 0 | 0 | 0.000 |
+| 5,600 m | 5600.1 | −1.11 | 46.5 | −19.9 / −20.5 | 7,109.1 / 3,553 | 32–43 | 0 | 0 | 0 | 0.000 |
+| 8,000 m | 8000.2 | 1.56 | 61.2 | 21.2 / 20.6 | 9,862.7 / 4,928 | 47–59 | 0 | 0 | 0 | 0.050 |
+| 10,000 m | 10000.2 | 1.06 | 43.4 | 13.7 / 13.0 | 11,573.6 / 5,780 | 59–71 | 0 | 0 | 0 | 0.050 |
+| 20,000 m | 20000.0 | −1.44 | 78.0 | −21.8 / −22.5 | 21,741.2 / 10,867 | 122–134 | 0 | 0 | 0 | 0.083 |
+
+Other drive statistics: path stayed 1,509–1,863 m ahead of the car (target 1,500 m); 12–13 chunks loaded at all times, always one contiguous range; generated path 21,741 m with 10,867 samples at 20 km; **max support loss 0.083 s and only off-road** (on-road support loss 0.000 s; 4.55 s off-road in total); max station change 0.41 m per physics step; 75,658 physics steps. `shots/longdrive-report.json` holds every checkpoint.
+
+Ground debug trace (`?debug=1`, read from `window.__nivorun.debugState().ground` at 20 km): enabled, **0 incidents**, 30 recent frames; last frame at s = 20,005.4: world position y = −22.22 m, vertical velocity −1.10 m/s, distance 19,997.4 m, lateral −1.18 m, grounded wheels 4/4, ground below −22.74 m, path length 21,741.2 m, loaded chunks 122 … 134, chunk cursor (next chunk) 130; wheel 0: height −22.89 m, normal (−0.050, 0.999, 0.003), surface ice, on road, station 20,008.48 m, lateral −1.74 m, path index 9,997, hint 20,008.48 m, grounded. All required fields (world position, vertical velocity, road distance, lateral, ground height + normal per wheel, grounded wheel count, query path indices, generated path length, loaded chunk indices, chunk-generation position) are present.
+
+Screenshots (real game camera, 1280 × 720, after the checkpoint): `shots/longdrive-5400.png`, `shots/longdrive-5500.png`, `shots/longdrive-5600.png`, `shots/longdrive-8000.png`, `shots/longdrive-10000.png`, `shots/longdrive-20000.png`.
+
+## A.5 Before / after
+
+- **Before (3.1 build):** the Endless world crashed out of `RoadWorld.update` once a chunk boundary passed the sample array (browser probe: session.s ≈ 13,682 m, `path.length` 15,046.6 m, 7,517 samples), and the `y < −30` floor produced reset loops with 0 grounded wheels; the 3.1 visual captures are the `shots/01-*` … `shots/20-*`, `shots/mobile-*` and `shots/corridor-*` files.
+- **After (3.2 build):** `shots/longdrive-5400.png` … `shots/longdrive-20000.png` (Endless Rally HUD at 5.50 km and 10.00 km shows “5.50 KM” / “10.00 KM”, cockpit camera, snow road, forest, rails and night sky rendered at the live stations) and `shots/longdrive-report.json`. No visual regression is expected from 3.2 because no art or CSS file changed; the 3.1 corridor and 3.1 view captures still describe the same visuals.
+
+## A.6 Known limitation of the 3.2 generator
+
+- The self-overlap guard keeps generated road sections apart on the shipped seed (0 fallbacks, no two sections more than 160 m apart along the road come within 40 m of each other over 24 km) and on seed 7; on some other test seeds a rare crossing can still occur beyond ~8 km (first fallback: seed 99 ≈ 13.5 km, seed 4711 ≈ 9.4 km, seed 12345 ≈ 20 km). Continuity tracking keeps driving, ground sampling and the corridor rules correct there, but the two road ribbons can visibly overlap at that far point.
+
+## A.7 Quality checks and deployment (see Part B for the 3.1 audit)
+
+The workflow `.github/workflows/deploy.yml` runs for every push to `main` (and manually):
+checkout → Node 22 → `npm ci` → Playwright Chromium → `npm run typecheck` → `npm run lint` →
+`npm test` (69) → `npm run build` → `npm run test:e2e` → `npm run test:corridor` →
+**`npm run test:long` (new in 3.2)** → upload `shots/` artifact → Pages artifact → deploy.
+The long drive is a blocking step: a reset, ground fault, support loss, chunk gap, stalled
+session, path look-ahead loss or console error fails the job before the site is published.
+
+---
+
+# Part B — NIVORUN 3.1 — Visual QA Report
+
+Report date: 2026-12-29. Build under test for Part B: production bundle `dist/assets/index-CncG4X0R.js`
+(Vite production build, `npm run build`). Previous report (3.0) is archived at the end of this file.
+
+## 1. Scope and environment
+
+| Item | Value |
+| --- | --- |
+| Views captured | 20 required 1080p views (`shots/01` … `shots/20-vehicle-*`) + 3 mobile views (`shots/mobile-*`) |
+| Corridor audit | 29 stations on Kaldvik Pass (`shots/corridor-01` … `shots/corridor-29`, 1280 × 720, `?quality=medium&adaptive=0`) + 1 negative-control screenshot |
+| Desktop viewport | 1920 × 1080, device pixel ratio 1, `?quality=high&adaptive=0` |
+| Mobile viewport | 390 × 844, DPR 2, touch, `?quality=medium&adaptive=0` |
+| Browser | Chromium (Playwright) with SwiftShader software GL |
+| Renderer string | `ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)` |
+| Machine | CPU-only VM, no hardware GPU (all frame times are software-rasteriser numbers, not GPU benchmarks) |
+| Capture tools | `e2e/visual.mjs` (20 views + mobile + corridor audit), `e2e/corridor.mjs` (corridor audit alone), `e2e/smoke.mjs` (39 browser checks) |
+
+**Method notes**
+
+- `shots/` is git-ignored. CI uploads it as the artifact `nivorun-e2e-screenshots` (14 days);
+  `shots/corridor-report.json` holds the machine-readable corridor audit, `shots/visual-metrics.json`
+  the render statistics.
+- Before/after images for this cycle: `shots/v3.0-before/` holds the 3.0 screenshots (same view
+  names) and the new `shots/0*`/`1*`/`20-*` files hold 3.1. `shots/corridor-negative-control-bad-corridor.png`
+  is the deliberate broken-corridor control (see §2.4).
+- The 1080p capture is slow on software GL (1–2.5 min per view). Views 01–05 were captured by
+  `node e2e/visual.mjs`; views 06–20 and the three mobile views were captured in a staged resume
+  pass on the same build after a Cloud runner restart (temporary local helper, not committed).
+  All 20 desktop and 3 mobile views come from the same production bundle `index-CncG4X0R.js`;
+  `shots/visual-metrics.json` records the staged capture in its `base` field.
+- No external or copyrighted assets were added (no RAVE34, no downloaded models, textures, fonts or
+  audio). Everything new is procedural code in this repository; `public/ASSET_LICENSES.md` was
+  updated.
+- No hardware GPU is available here, so no 60 FPS claim is made; see §7.
+
+## 2. Road corridor — no vegetation on the carriageway
+
+### 2.1 Rule (single source of truth)
+
+`src/config/environment.ts` defines `ROAD_CORRIDOR` and
+
+```
+clearance(centre) >= roadHalfWidth + shoulderBuffer + objectRadius
+```
+
+- `roadHalfWidth = 4.6 m` (imported from `RoadPath.ts`, the same value the road mesh and physics use).
+- `shoulderBuffer = 2.2 m` — ploughed snowbank, marker poles (0.55 m outside the edge), guardrail
+  (0.86 m outside the edge) and a safety margin. Trees therefore keep their whole canopy at least
+  2.2 m outside the asphalt; low bushes use `bushShoulderBuffer = 1.5 m` (still clear of poles and rail).
+- `objectRadius` is computed **per instance** from the real geometry bound and instance scale:
+  pines `(pineCanopyBase · bough + pineStemOffset) · scale · xzScale` with three species
+  (`classic` bough 1.0, `slim` 0.84, `bushy` 1.1; heights 11.4 / 12.1 / 10.4 m; different tier counts
+  and snow loads), rocks `1.36 · max(sx, sz)`, bushes `0.85 · scale`.
+- The lateral offset is drawn starting **at** that per-tree clearance (`need`), so the config is
+  authoritative: widening or narrowing the corridor moves the forest edge.
+- The authoritative distance check is `distanceToRoadCentre(path, x, z)` in `src/game/Vegetation.ts`:
+  the exact horizontal distance from the object centre to the **whole road centreline polyline**
+  (global segment projection `nearestIndex(x, z, -1)` plus exact projection on the neighbouring
+  segments). A local hint window was tested first and rejected: at a hairpin it missed the other
+  branch by up to 2.97 m. Curves, crests, bridge approaches and nearby road sections are therefore
+  all covered.
+- The same generator is used for every chunk (streamed or pre-built), for near and far LOD instancing
+  (the LOD `InstancedMesh` pair is built from the same accepted placement list) and for endless-road
+  chunks (seeded per chunk). Trees, rocks and bushes are rejected before any 
