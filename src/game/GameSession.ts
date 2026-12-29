@@ -6,6 +6,7 @@ import { getVehicle, type VehicleSpec } from '../config/vehicles';
 import type { CarConfig } from '../core/Settings';
 import { clamp, wrapAngle } from '../core/math';
 import { VehiclePhysics, type SpawnPose, type VehicleInput } from '../physics/VehiclePhysics';
+import { isBelowGroundRecovery } from '../physics/GroundRecovery';
 import { CarVisual } from '../vehicles/CarModel';
 import type { WorldMaterials } from './Textures';
 import {
@@ -79,6 +80,28 @@ export interface SessionEvent {
 
 export type SessionState = 'countdown' | 'running' | 'finished';
 
+/** One recorded ground-support sample of the dev debug mode (?debug=1). */
+export interface GroundDebugFrame {
+  t: number;
+  state: SessionState;
+  x: number; y: number; z: number; vy: number;
+  distanceM: number; s: number; lateral: number;
+  groundedWheels: number; speedKmh: number; resets: number;
+  /** Local ground height under the car's projected position. */
+  groundBelow: number;
+  pathLength: number;
+  loadedChunks: number[];
+  nextChunk: number;
+  wheels: { height: number; nx: number; ny: number; nz: number; surface: string; onRoad: boolean; s: number; lateral: number; pathIndex: number; hint: number; grounded: boolean }[];
+}
+
+/** Ground-support diagnostics report (dev debug mode only). */
+export interface GroundDebugReport {
+  enabled: boolean;
+  incidents: GroundDebugFrame[];
+  recent: GroundDebugFrame[];
+}
+
 export interface SessionOptions {
   scene: THREE.Scene;
   mats: WorldMaterials;
@@ -136,6 +159,13 @@ export class GameSession {
   nextEndlessGate = 0;
 
   events: SessionEvent[] = [];
+  /** Dev debug mode (?debug=1): records ground-support diagnostics. Off in normal play. */
+  readonly groundDebugEnabled: boolean;
+  private groundTrace: GroundDebugFrame[] = [];
+  private groundIncidents: GroundDebugFrame[] = [];
+  private groundTraceTick = 0;
+  private lowSupport = 0;
+  private incidentOpen = false;
   private accumulator = 0;
   private shiftUpEdge = false;
   private shiftDownEdge = false;
@@ -154,6 +184,13 @@ export class GameSession {
   private offroadTimer = 0;
 
   constructor(opts: SessionOptions) {
+    let debugParam = false;
+    try {
+      debugParam = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1';
+    } catch {
+      debugParam = false;
+    }
+    this.groundDebugEnabled = debugParam;
     this.mode = opts.mode;
     this.spec = getVehicle(opts.vehicleId);
     this.weather = opts.weather;
@@ -229,8 +266,11 @@ export class GameSession {
     }
     const path = this.path!;
     const p = this.vehicle.position;
-    void force;
-    const pr = path.project(p.x, p.z);
+    // Continuity-aware projection: use the previous station as the tracking hint so the reported
+    // distance, lateral offset and streaming position stay on the section the car is driving on,
+    // even where the road passes close to an earlier section. `force` (spawn / reset) re-acquires
+    // globally.
+    const pr = path.project(p.x, p.z, force ? -1 : this.s);
     this.s = pr.s;
     this.lateral = pr.lateral;
     const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
@@ -298,6 +338,7 @@ export class GameSession {
       steps++;
     }
     if (this.accumulator > PHYSICS.fixedDt * 3) this.accumulator = 0;
+    if (this.groundDebugEnabled && this.mode !== 'drift') this.recordGroundDebug(clamped);
 
     // Lightweight per-frame checks
     if (this.state === 'running') {
@@ -418,9 +459,11 @@ export class GameSession {
     _up.set(0, 1, 0).applyQuaternion(v.quaternion);
     if (_up.y < 0.2 && v.speedKmh < 14) this.flipTimer += dt; else this.flipTimer = 0;
     if (this.flipTimer > 1.6) { this.reset('offroadReset'); return; }
-    // Fell into the ravine / below the world
+    // Fell into the ravine / below the local ground. The test is relative to the ground surface at
+    // the car's position: there is NO absolute world-altitude floor, because Endless Rally keeps
+    // generating valid road far below the start altitude (a fixed limit caused reset loops).
     const ground = this.roadWorld!.heightAtSD(clamp(this.s, 0, path.length - 0.01), clamp(this.lateral, -40, 40));
-    if (v.position.y < ground - 9 || v.position.y < -30) { this.reset('offroadReset'); return; }
+    if (isBelowGroundRecovery(v.position.y, ground)) { this.reset('offroadReset'); return; }
 
     // Sprint checkpoints and finish
     if (this.mode === 'sprint') {
@@ -522,14 +565,56 @@ export class GameSession {
   groundHeightAt(x: number, z: number): number {
     if (this.arena) return 0;
     const rw = this.roadWorld!;
-    const idx = rw.path.nearestIndex(x, z, -1);
-    const sm = rw.path.samples[idx];
-    const tx = -Math.sin(sm.heading), tz = -Math.cos(sm.heading);
-    const rx = Math.cos(sm.heading), rz = -Math.sin(sm.heading);
-    const dx = x - sm.x, dz = z - sm.z;
-    const s = clamp(sm.s + dx * tx + dz * tz, 0, rw.path.length - 0.01);
-    const lat = dx * rx + dz * rz;
-    return rw.heightAtSD(s, lat);
+    // Track from the session station so the camera stays on the car's road section.
+    const pr = rw.path.project(x, z, this.s);
+    const len = rw.path.length;
+    return rw.heightAtSD(clamp(pr.s, 0, Math.max(0, len - 0.01)), clamp(pr.lateral, -98, 98));
+  }
+
+  private groundDebugFrame(): GroundDebugFrame {
+    const v = this.vehicle;
+    const rw = this.roadWorld;
+    const len = this.path ? this.path.length : 0;
+    const snap = v.groundSnapshot();
+    return {
+      t: Math.round(this.timer * 1000) / 1000, state: this.state,
+      x: snap.x, y: snap.y, z: snap.z, vy: snap.vy,
+      distanceM: this.distanceM, s: this.s, lateral: this.lateral, groundedWheels: snap.groundedWheels,
+      speedKmh: v.speedKmh, resets: this.resetCount,
+      groundBelow: rw ? rw.heightAtSD(clamp(this.s, 0, Math.max(0, len - 0.01)), clamp(this.lateral, -40, 40)) : 0,
+      pathLength: len, loadedChunks: rw ? rw.loadedChunkIndices : [], nextChunk: rw ? rw.chunkCursor : -1,
+      wheels: snap.wheels,
+    };
+  }
+
+  /** Dev debug mode: sample the ground support at 10 Hz and keep an incident snapshot on loss of support. */
+  private recordGroundDebug(dt: number): void {
+    const v = this.vehicle;
+    this.groundTraceTick++;
+    const lost = v.groundedWheels === 0 && this.state === 'running';
+    if (lost) this.lowSupport += dt; else this.lowSupport = 0;
+    if (v.groundedWheels >= 2) this.incidentOpen = false;
+    const due = this.groundTraceTick % 6 === 0 || lost;
+    const frame = due ? this.groundDebugFrame() : null;
+    if (frame) {
+      this.groundTrace.push(frame);
+      if (this.groundTrace.length > 240) this.groundTrace.shift();
+    }
+    const sinking = frame ? frame.y < frame.groundBelow - 1.2 : false;
+    if (!this.incidentOpen && frame && ((lost && this.lowSupport >= 0.1) || sinking)) {
+      this.incidentOpen = true;
+      this.groundIncidents.push(frame);
+      if (this.groundIncidents.length > 12) this.groundIncidents.shift();
+    }
+  }
+
+  /** Ground-support diagnostics; empty unless the session runs in dev debug mode (?debug=1). */
+  groundDebugReport(): GroundDebugReport {
+    return {
+      enabled: this.groundDebugEnabled,
+      incidents: this.groundIncidents.map((f) => ({ ...f })),
+      recent: this.groundTrace.slice(-30).map((f) => ({ ...f })),
+    };
   }
 
   /** True when the wipers should run: manual override, else automatic in snowfall. */
