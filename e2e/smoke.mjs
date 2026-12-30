@@ -184,7 +184,7 @@ try {
   await page.click('#screen-garage [data-action="screen"][data-screen="modes"]');
   await page.waitForTimeout(300);
   // Every weather button switches the live preview weather (including Polar Night).
-  const weatherIds = ['after_dark', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+  const weatherIds = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
   const weatherSeen = [];
   const weatherNames = {};
   for (const wid of weatherIds) {
@@ -200,7 +200,7 @@ try {
     aurora: window.__nivorun.weather.aurora,
     buttons: document.querySelectorAll('#screen-modes .weather-btn').length,
   }));
-  check('weather switcher covers all seven presets incl. After Dark and Polar Night', weatherSeen.length === 7 && weatherSeen[0] === 'after_dark' && wNight.buttons === 7 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5 && weatherNames.after_dark === 'KALDVIK AFTER DARK', JSON.stringify({ wNight, dark: weatherNames.after_dark }));
+  check('weather switcher covers all eight presets incl. Winter Day and Polar Night', weatherSeen.length === 8 && weatherSeen[0] === 'after_dark' && weatherSeen[1] === 'winter_day' && wNight.buttons === 8 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5 && weatherNames.after_dark === 'KALDVIK AFTER DARK' && weatherNames.winter_day === 'WINTER DAY', JSON.stringify({ wNight, dark: weatherNames.after_dark, day: weatherNames.winter_day }));
   await page.click('#screen-modes [data-action="weather"][data-weather="overcast"]');
   await page.waitForFunction(() => window.__nivorun.weather.id === 'overcast', null, { timeout: 15000 });
   await page.click('#screen-modes [data-action="start"][data-mode="sprint"]');
