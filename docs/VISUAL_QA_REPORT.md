@@ -878,9 +878,10 @@ Honest reading of these numbers:
 # Part E — NIVORUN 4.0 Graphics Stages 3–5 (snow & road materials, landscape, paint highlight)
 
 Status: **stage 3, stage 4 and the paint-glare part of stage 5 delivered**; effects (stage 6) and
-the performance part of stage 7 are delivered in Part F below.
-Not started: imported GLB car model and dirt decals (rest of stage 5), KTX2 / Meshopt.
-Physics, grip and game logic are untouched.
+the performance part of stage 7 are delivered in Part F below, the stage-5 dirt decals and the
+glTF/GLB car evaluation in Part G.
+Not installed: imported GLB car model (see G.5); KTX2 / Meshopt are not used (no glTF mesh, no
+image-file textures). Physics, grip and game logic are untouched.
 
 ## E.1 Scope
 
@@ -962,10 +963,10 @@ unchanged.
 # Part F — NIVORUN 4.0 Graphics Stages 6–7 (Winter Day effects, mood, performance presets)
 
 Status: **stage 6 and the performance part of stage 7 delivered**.
-Not started: imported GLB car model and dirt decals (rest of stage 5), KTX2 / Meshopt compression
-(stage 7 asset part: there is no glTF mesh and no image-file texture to compress — every mesh and
-texture is generated in code, the only third-party asset is the HDRI). Physics, grip and game
-logic are untouched (`winter_day` grip 1.0 = Polar Clear).
+Stage-5 dirt decals and the glTF/GLB car evaluation follow in Part G. KTX2 / Meshopt compression
+(stage 7 asset part) is not used: there is no glTF mesh and no image-file texture to compress —
+every mesh and texture is generated in code, the only third-party asset is the HDRI. Physics,
+grip and game logic are untouched (`winter_day` grip 1.0 = Polar Clear).
 
 ## F.1 Scope
 
@@ -1022,8 +1023,96 @@ Frame times are not compared (SwiftShader on a shared VM, no GPU; no 60 fps clai
 
 ## F.5 Known limits
 
-- No imported GLB car, no dirt/snow accumulation decals (rest of stage 5).
+- Dirt/snow decals and the glTF/GLB car evaluation are covered in Part G.
 - KTX2 and Meshopt are not used: the game has no glTF assets; the HDRI stays Radiance RGBE (only
 the 1k/2k split is new).
 - Grass/rock detail, textured mountain faces, alpha-card pines: unchanged procedural geometry.
 - Still no GPU measurement; frame rates on real hardware were not measured.
+
+---
+
+# Part G — NIVORUN 4.0 Graphics Stage 5 remainder (rally dirt decals, glTF/GLB car evaluation)
+
+Status: **rally dirt and snow decals delivered** on all three cars; the imported GLB car was
+evaluated and **not installed** (see G.5). No physics, grip or gameplay values changed
+(`winter_day` grip 1.0 = Polar Clear).
+
+## G.1 Scope
+
+| Stage | Content |
+| --- | --- |
+| 5 (part) | Rally dirt and snow decals on the lower body: slush spray behind the front and rear wheels and a low grime / salt / snow band along the sills, on all three cars |
+| 5 (GLB part) | Evaluation of reachable CC0 glTF/GLB car sources for an imported car body; decision recorded in G.5 |
+
+## G.2 What changed
+
+| File | Change |
+| --- | --- |
+| `src/vehicles/CarDirt.ts` | New. Builds one merged decal mesh per car from three ribbons per side (front-wheel spray, rear-wheel spray, sill band), each an 18 × 7 grid that follows the lofted body side profile 8 mm outside the shell (`shellLowY`, `sideSurfaceX`, same rules as the body loft). 512 × 512 RGBA atlas painted with Canvas 2D at first use (three 256 px cells: rear spray, front spray, sill film; slush `#3e342a`, salt `#989a9a`, snow `#ecf0f4`); `MeshStandardMaterial`, alpha-blended (`transparent`, `opacity` 1, `depthWrite` off, `DoubleSide`, polygon offset, `renderOrder` 1 before the glass at 3, `receiveShadow`), registered with CSM + height fog like every other car material. |
+| `src/vehicles/CarModel.ts` | Creates the dirt decal mesh (`createCarDirt(spec)`) and adds it to the car body group; geometry and material are tracked for disposal. |
+| `tests/dirt.test.ts` | New: pins the patch layout per vehicle (front spray, rear spray, sill band), guarantees every patch is at least `wheelRadius + 0.10 m` clear of both axles and inside the body length, checks that the ribbons sit on the lower side panel just outside the shell, and pins the merged mesh layout (vertex/index counts, atlas UV range 0..1, both sides covered, decals below 0.75 m). |
+| `docs/VISUAL_ART_DIRECTION.md` | §11: dirt and snow decal target. |
+| `README.md`, `public/ASSET_LICENSES.md` | Vehicle description and asset register: procedural dirt decal atlas as original work. |
+
+No new third-party assets; `CREDITS.md` is unchanged.
+
+## G.3 Numbers (1280×720, medium, software GL / SwiftShader)
+
+Before = Part F build (`shots/after-stage6/`), After = this build (`shots/after-stage5dirt/`).
+
+| View | Calls before | Calls after | Triangles before | Triangles after |
+| --- | --- | --- | --- | --- |
+| cockpit | 362 | 364 | 666,054 | 668,502 |
+| chase | 377 | 379 | 674,564 | 677,012 |
+| front34 | 238 | 240 | 510,428 | 512,876 |
+| wide-road | 242 | 244 | 516,336 | 518,784 |
+| sun-back | 241 | 243 | 509,628 | 512,076 |
+| sun-front | 483 | 485 | 754,276 | 756,724 |
+
+Every view: +2 draw calls (the decal mesh is drawn once in the main view and once in the live
+mirror render target) and +2,448 triangles (1,224 per car pass: 3 patches × 2 sides × 17 × 6
+quads × 2), +1 geometry, textures unchanged (91; 104 in sun-front as before), points unchanged
+(3,232). Diagnostics unchanged: `casc: "S1024 S1024 S1024"`, `far: 110`, `tone: 4` (ACES),
+`exposure: 0.92`, `env: true`, 0 console errors. Frame times are not compared (SwiftShader on a
+shared VM, no GPU; no 60 fps claim).
+
+## G.4 What changed in the screenshots
+
+- **Vargen R-7 (default, Winter Day)**: behind the front wheel a grey-brown slush fan with light
+  salt and snow flecks now sits on the lower door; a thin salt/snow line runs along the sill. The
+  decal reads as road dirt from a winter pass, not as paint damage, and stays inside the wheel
+  arch and below the shoulder line. It is clearly visible in the front three-quarter view and on
+  the side panels in the garage; from directly behind (chase) the side decals are almost hidden by
+  the rear bumper and the side skirt.
+- **Cockpit**: unchanged (the decal mesh sits outside the body; the dashboard, gauges and view are
+  identical).
+- **Other weather presets**: the decal material is a normal lit material, so it follows the
+  lighting, shadows and fog of every preset.
+
+## G.5 glTF/GLB car evaluation (not installed)
+
+The brief asks for GLB/glTF vehicle assets, prefers Blender-authored original vehicle GLBs when
+Blender is available, and says to continue with the procedural modelling architecture when it is
+not. No Blender exists in this environment (`which blender` finds nothing). The CC0 glTF/GLB car
+sources that are reachable without an account were checked as an alternative:
+
+| Source | License | Format | Why it was not used |
+| --- | --- | --- | --- |
+| Zuujis "free game assets — cars" (six racing cars, e.g. Skipjack) | CC0-1.0 | GLB, ~0.7 MB each, 10 flat materials, ~23k triangles, separate wheels, no textures | Stylised low/mid-poly sports cars with a generic interior; replacing the three bespoke procedural cars would lose the cockpit (instrument cluster, steering wheel, wipers, live mirrors, roll cage, plates, rally lamp pod) or need a full rework of all cockpit views |
+| Khronos glTF-Sample-Assets "ToyCar" | CC0-1.0 | GLB, 5.4 MB | Toy-style hot rod with flames, not a road car, no interior |
+| Khronos "CarConcept" | CC-BY-4.0 + Khronos logos | GLB, 11.8 MB | Not CC0; carries Khronos logos / trademarks |
+| Spectral GT RS (GitHub) | CC0-1.0 | GLB, 4.7 MB, 263 objects | Stylised concept racer; a single car that does not fit the three fictional models |
+| Kenney Car Kit, Quaternius Cars | CC0-1.0 | GLB packs | Cartoon low-poly, no interior; kenney.nl answers the sandbox with HTTP 403 |
+
+Verdict: no reachable CC0 GLB is better than the current procedural fleet; installing one would
+be a visible downgrade and would break the cockpit. The procedural cars stay, and the dirt decals
+work on all three. Integrating a specific CC0 GLB (for example Zuujis Skipjack as the Vargen R-7
+exterior with the cockpit kept) remains possible on request.
+
+## G.6 Known limits
+
+- Dirt decals are static (always present), not driven by surface contact or distance driven; the
+  rear bumper face, roof and windows carry no decal; the sill band is partly hidden behind the
+  side skirt.
+- No imported GLB car (G.5); KTX2 / Meshopt still not applicable (no glTF mesh, no image textures).
+- Pines, mountain faces, alpha cards and GPU frame-rate measurement: unchanged from Part F.

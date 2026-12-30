@@ -45,6 +45,9 @@ and flared arches, clearcoat flake paint, tinted reflective glass, housings, gri
 lamps, mirrors, plates, exhausts and wing; detailed wheels with tyres, tread bump, sidewall
 lettering, five rim styles, centre caps, lug nuts, brake discs and calipers; and a full interior
 with dashboard, live instrument display, steering wheel, seats, roll cage and rear-view mirror.
+Rally dirt and snow decals (slush spray behind the wheels, a salt/grime band along the sills) are
+painted procedurally into a 512 × 512 atlas and laid over the lower body panels as one merged,
+semi-transparent mesh per car (`src/vehicles/CarDirt.ts`).
 All three cars remain original fictional designs.
 
 ### Nitro boost (NIVORUN 4.0)

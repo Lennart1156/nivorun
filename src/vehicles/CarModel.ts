@@ -10,6 +10,7 @@ import { BodyKey, styleOf, keyAt, Bucket, _m4, _e, _q, _v, prep, place, rb, bx, 
 import { buildStyleExterior } from './CarStyleExterior';
 import { installCarVisualParts } from './CarVisualParts';
 import { createCarMaterials } from './CarMaterials';
+import { createCarDirt } from './CarDirt';
 import { NitroFX } from './NitroFX';
 
 export interface CarVisualOptions {
@@ -614,6 +615,14 @@ export class CarVisual {
         this.body.add(sweep);
         this.wiperSweeps.push(spin);
       }
+    }
+
+    // -------------------------------------------------------------- rally dirt and snow decals (stage 5)
+    {
+      const dirt = createCarDirt(spec);
+      this.body.add(dirt);
+      this.geometries.push(dirt.geometry);
+      this.materials.push(dirt.material as THREE.Material);
     }
 
     // -------------------------------------------------------------- merge buckets into meshes

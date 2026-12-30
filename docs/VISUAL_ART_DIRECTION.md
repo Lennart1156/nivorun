@@ -176,6 +176,13 @@ Saturation stays near 1.08; no synthetic magenta/teal washes.
 - **Car paint**: the clearcoat sun glint is rolled off below the bloom threshold
   (`PAINT_HIGHLIGHT_LIMIT = 2.2`) so a low sun behind the bonnet gives a crisp highlight, not a
   large white bloom patch.
+- **Dirt and snow decals**: lower-body slush spray behind the front and rear wheels on both sides
+  and a low grime / salt / snow band along the sills. One merged decal mesh per car (three ribbons
+  per side, 18 × 7 grid, 8 mm outside the body shell, 512 × 512 RGBA atlas painted with Canvas 2D,
+  three cells: rear spray, front spray, sill film), alpha-blended with depth write off, rendered
+  after the opaque body and before the glass, registered with CSM and height fog. Every patch stays
+  at least `wheelRadius + 0.10 m` clear of each axle and inside the body length, so no decal floats
+  over a wheel or in the air.
 
 ## 12. Effects, mood and performance targets (NIVORUN 4.0, stages 6–7)
 
