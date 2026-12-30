@@ -330,17 +330,23 @@ export class WorldMaterials {
     const an = this.anisotropy;
     const track = (set: ProceduralSet) => { this.owned.push(set); return set; };
 
+    // PBR snow: bright neutral albedo, gentle low-frequency relief (a strong high-frequency bump
+    // broke the sunlit snow into dark blue facets) and a roughness map with cold ice-crystal
+    // sparkle points that catch the low sun.
     this.snow = track(proceduralSet({
-      size, anisotropy: an, repeatX: 1, repeatY: 1, normalStrength: 1.6,
+      size, anisotropy: an, repeatX: 1, repeatY: 1, normalStrength: 0.14,
       albedo: (u, v) => {
-        const n = tileFbm(u, v, 6, 4, 11);
-        const fine = tileValue(u, v, 96, 23);
-        const sparkle = fine > 0.955 ? 20 : 0;
-        const base = 198 + (n - 0.5) * 38 + sparkle;
-        return [base + 2, base + 10, base + 28];
+        const n = tileFbm(u, v, 5, 4, 11);
+        const fine = tileValue(u, v, 64, 23);
+        const sparkle = fine > 0.975 ? 6 : 0;
+        const base = 226 + (n - 0.5) * 20 + (fine - 0.5) * 4 + sparkle;
+        return [base + 2, base + 4, base + 8];
       },
-      height: (u, v) => tileFbm(u, v, 9, 4, 31) * 0.7 + tileValue(u, v, 48, 7) * 0.3,
-      roughness: (u, v) => 0.78 + tileFbm(u, v, 14, 3, 41) * 0.14,
+      height: (u, v) => tileFbm(u, v, 4, 3, 31) * 0.8 + tileValue(u, v, 14, 7) * 0.2,
+      roughness: (u, v) => {
+        const fine = tileValue(u, v, 64, 23);
+        return 0.8 + tileFbm(u, v, 10, 3, 41) * 0.14 - (fine > 0.975 ? 0.14 : 0);
+      },
     }));
 
     this.asphalt = track(proceduralSet({
@@ -359,8 +365,10 @@ export class WorldMaterials {
     addAsphaltCracks(this.asphalt.map.image as HTMLCanvasElement, 53, Math.max(0.5, size / 512));
     this.asphalt.map.needsUpdate = true;
 
+    // Ploughed packed snow: clean white surface, two compacted grey-blue wheel ruts with a snowy
+    // centre ridge and plough edge, polished (low roughness) inside the ruts.
     this.packedSnow = track(proceduralSet({
-      size, anisotropy: an, normalStrength: 1.25,
+      size, anisotropy: an, normalStrength: 0.7,
       albedo: (u, v) => {
         const n = tileFbm(u, v, 5, 4, 101);
         const streak = tileValue(u, v, 60, 0);
@@ -369,45 +377,47 @@ export class WorldMaterials {
         const l1 = Math.exp(-Math.pow((u - 0.405 - wave) / 0.052, 2));
         const l2 = Math.exp(-Math.pow((u - 0.595 + wave) / 0.052, 2));
         const lane = Math.min(1, l1 + l2);
-        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.6 ? 0.4 : 0;
-        let r = 226 + (n - 0.5) * 26;
-        let g = 236 + (n - 0.5) * 24;
-        let b = 248 + (n - 0.5) * 18;
-        const d = Math.min(1, lane * (0.35 + streak * 0.3) + icePatch * 0.25);
-        r = r + (150 - r) * d;
-        g = g + (176 - g) * d;
-        b = b + (204 - b) * d;
+        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.68 ? 0.28 : 0;
+        let r = 230 + (n - 0.5) * 16;
+        let g = 234 + (n - 0.5) * 14;
+        let b = 240 + (n - 0.5) * 10;
+        const d = Math.min(1, lane * (0.34 + streak * 0.26) + icePatch * 0.22);
+        r = r + (196 - r) * d;
+        g = g + (207 - g) * d;
+        b = b + (220 - b) * d;
         return [r, g, b];
       },
       height: (u, v) => {
         const wave = 0.022 * Math.sin(v * Math.PI * 4 + 0.7);
         const lane = Math.exp(-Math.pow((u - 0.405 - wave) / 0.06, 2)) + Math.exp(-Math.pow((u - 0.595 + wave) / 0.06, 2));
-        return tileFbm(u, v, 12, 4, 141) * 0.55 + tileValue(u, v, 44, 151) * 0.25 - Math.min(1, lane) * 0.25;
+        return tileFbm(u, v, 12, 4, 141) * 0.6 + tileValue(u, v, 44, 151) * 0.18 - Math.min(1, lane) * 0.24;
       },
       roughness: (u, v) => {
         const wave = 0.022 * Math.sin(v * Math.PI * 4 + 0.7);
         const lane = Math.exp(-Math.pow((u - 0.405 - wave) / 0.055, 2)) + Math.exp(-Math.pow((u - 0.595 + wave) / 0.055, 2));
-        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.6 ? 0.35 : 0;
-        return 0.82 - Math.min(1, lane) * 0.26 - icePatch;
+        const icePatch = tileFbm(u, v, 4, 3, 131) > 0.68 ? 0.1 : 0;
+        // Matte compacted snow with only a slight sheen in the polished ruts (a glossy rut
+        // mirrored the blue sky and turned the whole road into a blue-grey patchwork).
+        return 0.86 - Math.min(1, lane) * 0.14 - icePatch;
       },
     }));
 
     this.looseSnow = track(proceduralSet({
-      size, anisotropy: an, normalStrength: 2.1,
+      size, anisotropy: an, normalStrength: 1.1,
       albedo: (u, v) => {
         const n = tileFbm(u, v, 14, 4, 161);
         const clump = tileValue(u, v, 42, 171);
         const wave = 0.02 * Math.sin(v * Math.PI * 6 + 0.4);
         const lane = Math.exp(-Math.pow((u - 0.40 - wave) / 0.07, 2)) + Math.exp(-Math.pow((u - 0.60 + wave) / 0.07, 2));
-        let r = 222 + (n - 0.5) * 34 + (clump - 0.5) * 10;
-        let g = 232 + (n - 0.5) * 28;
-        let b = 246 + (n - 0.5) * 20;
+        let r = 226 + (n - 0.5) * 26 + (clump - 0.5) * 8;
+        let g = 232 + (n - 0.5) * 22;
+        let b = 240 + (n - 0.5) * 16;
         const d = Math.min(1, lane * (0.4 + n * 0.35));
-        r += (140 - r) * d; g += (165 - g) * d; b += (195 - b) * d;
+        r += (162 - r) * d; g += (178 - g) * d; b += (198 - b) * d;
         return [r, g, b];
       },
       height: (u, v) => tileFbm(u, v, 18, 4, 181) * 0.65 + tileValue(u, v, 64, 191) * 0.35,
-      roughness: (u, v) => 0.85 + tileFbm(u, v, 20, 2, 201) * 0.1,
+      roughness: (u, v) => 0.82 + tileFbm(u, v, 20, 2, 201) * 0.12,
     }));
 
     this.gravel = track(proceduralSet({
@@ -501,11 +511,11 @@ export class WorldMaterials {
     this.roadMats = {
       dry_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, roughness: 0.95, envMapIntensity: 0.8 }),
       wet_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8c97a3), roughness: 0.42, envMapIntensity: 1.25 }),
-      packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.85, 0.85), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8fa3b8), roughness: 1.0, envMapIntensity: 0.85 }),
-      loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xafc0d2), roughness: 1.0, envMapIntensity: 0.7 }),
+      packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xdce5ee), roughness: 1.0, envMapIntensity: 0.65 }),
+      loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.55, 0.55), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xe4ebf2), roughness: 1.0, envMapIntensity: 0.7 }),
       gravel: mkRoad(this.gravel, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, roughness: 1.0, envMapIntensity: 0.65 }),
-      ice: mkRoad(this.iceCracked, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xa8c9e4), roughness: 0.5, envMapIntensity: 1.35 }),
-      deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x9fb2c6), roughness: 1.0, envMapIntensity: 0.65 }),
+      ice: mkRoad(this.iceCracked, { normalScale: new THREE.Vector2(0.3, 0.3), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xaed0e8), roughness: 0.5, envMapIntensity: 1.25 }),
+      deep_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.6, 0.6), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xd9e2ec), roughness: 1.0, envMapIntensity: 0.65 }),
     };
     // Light snow and ice on the carriageway: no bloom from the near-field headlight pool.
     // The snow surfaces also glow softly in sunlight (subsurface scattering).
@@ -524,8 +534,8 @@ export class WorldMaterials {
       vertexColors: true,
       roughness: 1.0,
       metalness: 0.0,
-      normalScale: new THREE.Vector2(0.95, 0.95),
-      envMapIntensity: 0.42,
+      normalScale: new THREE.Vector2(0.5, 0.5),
+      envMapIntensity: 0.45,
     });
     // Snowbanks next to the road must stay bright white, not bloom into a glare when lit closely.
     clampSurfaceGlare(this.snowRunoffMat, GLARE_LIMIT, SNOW_SCATTER);

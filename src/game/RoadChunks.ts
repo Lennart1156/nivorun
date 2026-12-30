@@ -115,34 +115,38 @@ export const terrainColor = (seed: number, s: number, d: number, rel: number, dh
   const slope = Math.hypot(dhds, dhdd);
   const n = fbm2(s * 0.045 + 2.1, d * 0.05 + 4.7, 3, seed + 61);
   const fine = valueNoise2(s * 0.22, d * 0.3, seed + 67);
-  let r = 0.73 + (n - 0.5) * 0.16 + (fine - 0.5) * 0.05;
-  let g = 0.80 + (n - 0.5) * 0.13;
-  let b = 0.93 - (n - 0.5) * 0.07;
-  // Ploughed snowbank is slightly greyer near the road
+  // Clean cold snow: bright near-white with gentle cool variation. The old base colour was
+  // strongly blue and dark, so every shaded facet read as a navy blotch in low sun.
+  let r = 0.88 + (n - 0.5) * 0.07 + (fine - 0.5) * 0.025;
+  let g = 0.905 + (n - 0.5) * 0.06 + (fine - 0.5) * 0.02;
+  let b = 0.95 + (n - 0.5) * 0.04;
+  // Ploughed snowbank is slightly greyer and denser near the road
   const bank = smoothstep(0, 0.7, u) * (1 - smoothstep(1.0, 3.4, u));
-  r = lerp(r, 0.66, bank * 0.34);
-  g = lerp(g, 0.73, bank * 0.34);
-  b = lerp(b, 0.83, bank * 0.34);
+  r = lerp(r, 0.8, bank * 0.3);
+  g = lerp(g, 0.84, bank * 0.3);
+  b = lerp(b, 0.89, bank * 0.3);
   // Exposed rock on steep slopes
   const rockNoise = valueNoise2(s * 0.085 + 6.3, d * 0.09 + 1.9, seed + 71);
-  const rock = smoothstep(0.46, 0.96, slope + (rockNoise - 0.5) * 0.45) * smoothstep(4.5, 12, a);
+  const rock = smoothstep(0.55, 1.05, slope + (rockNoise - 0.5) * 0.4) * smoothstep(6, 14, a);
   if (rock > 0.001) {
-    const rk = 0.17 + rockNoise * 0.08;
+    const rk = 0.36 + rockNoise * 0.1;
     r = lerp(r, rk * 1.08, rock);
     g = lerp(g, rk * 1.11, rock);
     b = lerp(b, rk * 1.2, rock);
   }
-  // Frozen brush / dirt patches away from the road
-  const brush = smoothstep(0.62, 0.8, valueNoise2(s * 0.032 + 9.1, d * 0.045 + 3.3, seed + 73)) * smoothstep(7, 18, a) * (1 - rock * 0.5);
+  // Small frozen brush / gravel patches away from the road (kept subtle and small-scale).
+  const brush = smoothstep(0.68, 0.86, valueNoise2(s * 0.12 + 9.1, d * 0.14 + 3.3, seed + 73)) * smoothstep(10, 24, a) * (1 - rock * 0.6);
   if (brush > 0.002) {
-    r = lerp(r, 0.4, brush * 0.72);
-    g = lerp(g, 0.37, brush * 0.72);
-    b = lerp(b, 0.33, brush * 0.72);
+    const k = brush * 0.5;
+    r = lerp(r, 0.58, k);
+    g = lerp(g, 0.56, k);
+    b = lerp(b, 0.55, k);
   }
-  // Under the trees the snow is a little bluer / darker
+  // Under the trees the snow sits a little cooler against the sun.
   const forest = smoothstep(12, 34, a) * smoothstep(0.35, 0.65, valueNoise2(s * 0.025, d * 0.03, seed + 75));
-  r *= 1 - forest * 0.16;
-  g *= 1 - forest * 0.11;
+  r *= 1 - forest * 0.07;
+  g *= 1 - forest * 0.05;
+  b *= 1 - forest * 0.02;
   out.setRGB(clamp(r, 0, 1.3), clamp(g, 0, 1.3), clamp(b, 0, 1.3));
   void rel;
 };
