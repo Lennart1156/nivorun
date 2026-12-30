@@ -924,6 +924,14 @@ Frame times are not compared: these runs used the fallback headless-shell Chromi
 Chromium could not load its libraries on this VM after a restart) and the shared VM load varied
 by a factor of ~3 between runs. No GPU frame rate and no 60 fps claim is made.
 
+CI note: during the deploy runs for this stage the Endless long-drive browser test failed twice
+without a physics change (once the autopilot was pushed off the road at 10.2 km, once the car
+collected ground-debug incidents while coasting uncontrolled during a slow screenshot). Cause:
+the engine loop ran real animation frames with neutral input between autopilot calls and during
+the checkpoint screenshots, so the drive depended on render timing. `e2e/longdrive.mjs` now
+freezes the simulation while the autopilot is not stepping it; all limits and checks are
+unchanged.
+
 ## E.4 What changed in the screenshots
 
 - **Snow terrain**: sunlit snow now reads clean white with soft blue shadows; the large dark blue

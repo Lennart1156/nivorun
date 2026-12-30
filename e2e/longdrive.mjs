@@ -76,16 +76,25 @@ const INSTALL_DRIVER = () => {
     prevResets: session.resetCount,
     stallT: 0,
     reverseT: 0,
+    stepping: false,
     checkpointSamples: [],
   };
   st.sessions.add(session);
+  // The engine loop keeps rendering real animation frames between driver calls and during the
+  // checkpoint screenshots. With neutral input those frames coasted the car off the autopilot line
+  // (and crashed it during a slow software-GL screenshot), so the drive depended on render timing.
+  // The simulation now advances only while the autopilot steps it.
+  const engineUpdate = session.update.bind(session);
+  session.update = (dt, input) => { if (st.stepping) engineUpdate(dt, input); };
 
   window.__ldDrive = (targetS, maxSteps) => {
     let n = 0;
-    // Real animation frames run between driver calls; do not count their motion as a step jump.
+    // Real animation frames between driver calls render the frozen state; they do not move the car.
     st.prevS = session.s;
     st.prevTimer = session.timer;
     let done = session.s >= targetS;
+    st.stepping = true;
+    try {
     while (!done && n < maxSteps) {
       n++;
       const yaw = Math.atan2(-v.forward.x, -v.forward.z);
@@ -151,6 +160,9 @@ const INSTALL_DRIVER = () => {
         st.runLossOnRoad = 0;
       }
       done = session.s >= targetS || session.state !== 'running';
+    }
+    } finally {
+      st.stepping = false;
     }
     const idxs = rw.loadedChunkIndices;
     const stats = rw.stats;
