@@ -176,3 +176,21 @@ Saturation stays near 1.08; no synthetic magenta/teal washes.
 - **Car paint**: the clearcoat sun glint is rolled off below the bloom threshold
   (`PAINT_HIGHLIGHT_LIMIT = 2.2`) so a low sun behind the bonnet gives a crisp highlight, not a
   large white bloom patch.
+
+## 12. Effects, mood and performance targets (NIVORUN 4.0, stages 6–7)
+
+- **Diamond dust**: Winter Day carries sparse drifting ice crystals (`snowRate` 0.12, slow, low
+  opacity). They read as sunlit warm-white specks against the dark pines, not as a snowfall.
+  Windscreen frost only builds up in real snowfall (`snowRate` > 0.25).
+- **Spray and powder**: particles are tinted from the preset sun intensity. In bright sun, snow
+  spray is a warm sun-lit white and gravel dust a light warm brown; at night and in overcast the
+  original cool night colours stay. Particle pool (900) and the quality/adaptive scaling are
+  unchanged.
+- **Mood**: per-weather grade overrides (Winter Day saturation 1.11 / contrast 1.065, defaults
+  1.08 / 1.045), a slightly stronger sun bloom (0.22) and sun-side haze (0.40). Snow and paint
+  stay below the bloom threshold, so only the sun, sky highlights and lit particles bloom.
+- **HDRI quality follows the texture quality preset**: low/medium load the derived 1k copy
+  (`passendorf_snow_1k.hdr`, 1.39 MB), high/ultra load the 2k original (5.51 MB); the other
+  resolution is fetched on demand when the setting changes. KTX2 and Meshopt are not used: the game
+  has no glTF meshes and no image-file textures to compress; all geometry and textures are
+  generated in code.

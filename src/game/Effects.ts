@@ -259,6 +259,10 @@ class TrackRibbon {
 // ---------------------------------------------------------------------------------------------
 
 const MAX_SPRAY = 900;
+/** Sunlit particle tints for bright daylight presets, blended in over the night-tuned base colours. */
+const DAY_SPRAY = new THREE.Color(1.05, 1.03, 0.99);
+const DAY_DUST = new THREE.Color(0.88, 0.78, 0.66);
+const DAY_PLAIN = new THREE.Color(0.96, 0.97, 0.98);
 const _bq = new THREE.Vector3();
 export interface BeamState { on: boolean; high: boolean; dusk?: number; }
 
@@ -393,6 +397,8 @@ export class Effects {
     // --- snowfall
     const rate = weather.snowRate;
     const snowVisible = rate > 0.01;
+    // 0 at night / overcast, 1 in full low winter sun: sunlit crystals and snow powder read brighter.
+    const day = clamp((weather.sunIntensity - 1.5) / 3, 0, 1);
     // --- headlight beam state for flakes
     const bu = this.snowMat.uniforms;
     const bm = !!(beam && beam.on && vehicle);
@@ -417,6 +423,8 @@ export class Effects {
         u.uTime.value = time;
         u.uSpeed.value = weather.snowSpeed * (0.7 + rate * 0.8);
         u.uOpacity.value = clamp(weather.snowOpacity * (0.45 + 0.55 * rate), 0, 1);
+        // Daylight: sunlit ice crystals read slightly warm white instead of cool night white.
+        (u.uColor.value as THREE.Color).setRGB(0.95 + 0.045 * day, 0.97 + 0.005 * day, 1.0 - 0.06 * day);
         u.uPixelRatio.value = pixelRatio;
         const box = u.uBox.value as THREE.Vector3;
         box.set(weather.id === 'heavy_snow' ? 52 : 64, 30, weather.id === 'heavy_snow' ? 52 : 64);
@@ -459,7 +467,7 @@ export class Effects {
         const dustFactor = surf.dust * clamp(slide + speed / 55, 0, 1) * this.effectsQuality;
         const emit = sprayFactor + dustFactor;
         if (emit > 0.04 && speed > 2.5) {
-          this.emitAcc[i] += emit * dt * 64;
+          this.emitAcc[i] += emit * dt * 72;
           const n = Math.min(7, Math.floor(this.emitAcc[i]));
           this.emitAcc[i] -= n;
           for (let k = 0; k < n; k++) {
@@ -473,7 +481,7 @@ export class Effects {
             const up = (isDust ? 1.0 : 1.8) + this.rng.next() * 2.2 * emit;
             const svx = -vx * 0.24 + (this.rng.next() - 0.5) * 2.4 + vehicle.angularVelocity.y * 0.4;
             const svz = -vz * 0.24 + (this.rng.next() - 0.5) * 2.4;
-            this.emitSpray(sx, sy, sz, svx, up, svz, (isDust ? 0.75 : 1.0) + this.rng.next() * 1.0, 0.55 + this.rng.next() * 0.5);
+            this.emitSpray(sx, sy, sz, svx, up, svz, (isDust ? 0.85 : 1.15) + this.rng.next() * 1.15, 0.7 + this.rng.next() * 0.6);
           }
         }
       }
@@ -482,6 +490,8 @@ export class Effects {
       if (rs.spray > 0.3) this.sprayColor.setRGB(0.9, 0.95, 1.0);
       else if (rs.dust > 0.3) this.sprayColor.setRGB(0.62, 0.56, 0.5);
       else this.sprayColor.setRGB(0.82, 0.86, 0.9);
+      // Bright daylight: powder thrown by the tyres is lit by the sun and reads brighter and warmer.
+      if (day > 0.01) this.sprayColor.lerp(rs.spray > 0.3 ? DAY_SPRAY : rs.dust > 0.3 ? DAY_DUST : DAY_PLAIN, day);
       (this.sprayMat.uniforms.uColor.value as THREE.Color).copy(this.sprayColor);
     } else {
       for (const t of this.tracks) t.break();
@@ -504,9 +514,9 @@ export class Effects {
         this.sprayPos[o + 1] += this.sprayVel[o + 1] * dt;
         this.sprayPos[o + 2] += this.sprayVel[o + 2] * dt;
         // Grow and fade
-        this.spraySize[i] += dt * 1.5;
+        this.spraySize[i] += dt * 1.9;
         const k = clamp(this.sprayLife[i] / this.sprayMaxLife[i], 0, 1);
-        this.sprayAlpha[i] = Math.pow(k, 0.85) * 0.46;
+        this.sprayAlpha[i] = Math.pow(k, 0.85) * 0.5;
       } else if (this.sprayAlpha[i] !== 0) {
         this.sprayAlpha[i] = 0;
       }

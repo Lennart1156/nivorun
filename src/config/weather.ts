@@ -37,6 +37,22 @@ export interface WeatherPreset {
   fogHeightFalloff?: number;
   /** Strength of the warm sun-side haze (aerial perspective), 0..1.5. Optional. */
   aerialSun?: number;
+  /** Lower-resolution copy of the HDRI for low/medium texture quality (optional, falls back to hdri). */
+  hdriLow?: string;
+  /** Display-space grade overrides for this weather (optional, defaults 1.08 / 1.045). */
+  saturation?: number;
+  contrast?: number;
+}
+
+/** True for the texture qualities that use the reduced HDRI size. */
+export function isLowTextureQuality(textureQuality: string): boolean {
+  return textureQuality === 'low' || textureQuality === 'medium';
+}
+
+/** HDRI path for a weather preset at the given texture quality (lower-resolution copy when available). */
+export function hdriUrlFor(preset: WeatherPreset, textureQuality: string): string | null {
+  if (!preset.hdri) return null;
+  return isLowTextureQuality(textureQuality) ? preset.hdriLow ?? preset.hdri : preset.hdri;
 }
 
 export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
@@ -51,15 +67,17 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
   },
   winter_day: {
     // Cold winter day in the mountains: low sun (17.9 deg) taken from the HDRI sun position,
-    // deep blue sky, long blue shadows, light valley haze. Grip equals Polar Clear (physics unchanged).
-    id: 'winter_day', name: 'Winter Day', tagline: 'Low sun, long blue shadows, cold clear air over the pass.',
+    // deep blue sky, long blue shadows, light valley haze and sparse drifting ice crystals
+    // (diamond dust). Grip equals Polar Clear (physics unchanged).
+    id: 'winter_day', name: 'Winter Day', tagline: 'Low sun, drifting ice crystals, long blue shadows over the pass.',
     zenith: 0x1e4f96, horizon: 0xb9d3ee, ground: 0xdfe8f2, sunColor: 0xfff0da,
     sunIntensity: 6.3, sunElevationDeg: 17.9, sunAzimuthDeg: 126.1,
     hemiSky: 0x8fb8ee, hemiGround: 0xcfdff0, hemiIntensity: 0.24, ambientIntensity: 0.05,
     fogColor: 0xbcd4ec, fogDensity: 0.0004, cloudCover: 0.1, cloudSoftness: 0.6,
-    snowRate: 0, snowSpeed: 1, snowOpacity: 0, snowSize: 1.4,
-    exposure: 0.92, envIntensity: 0.62, bloom: 0.15, windStrength: 0.25, grip: 1.0, aurora: 0.0,
-    hdri: 'hdri/passendorf_snow_2k.hdr', fogHeightFalloff: 0.016, aerialSun: 0.36,
+    snowRate: 0.12, snowSpeed: 0.55, snowOpacity: 0.5, snowSize: 1.05,
+    exposure: 0.92, envIntensity: 0.62, bloom: 0.22, windStrength: 0.25, grip: 1.0, aurora: 0.0,
+    hdri: 'hdri/passendorf_snow_2k.hdr', hdriLow: 'hdri/passendorf_snow_1k.hdr', fogHeightFalloff: 0.016, aerialSun: 0.4,
+    saturation: 1.11, contrast: 1.065,
   },
   clear: {
     id: 'clear', name: 'Polar Clear', tagline: 'Low sun, long blue shadows and sharp air.',

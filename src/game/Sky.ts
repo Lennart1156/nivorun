@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CSM } from 'three/examples/jsm/csm/CSM.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { WEATHER_PRESETS, type WeatherId, type WeatherPreset } from '../config/weather';
+import { WEATHER_PRESETS, hdriUrlFor, type WeatherId, type WeatherPreset } from '../config/weather';
 import { clamp, damp, lerp } from '../core/math';
 import { ATMO, applyAtmosphereShader } from './Atmosphere';
 
@@ -223,8 +223,10 @@ export class Sky {
   private envDirty = false;
   private envTimer = 0;
   private envMode: 'proc' | 'hdr' = 'proc';
+  private envEntry: HdrEntry | null = null;
   private readonly hdri = new Map<string, HdrEntry>();
   private activeHdri: HdrEntry | null = null;
+  private textureQuality = 'high';
   private readonly csmMaterials = new WeakSet<THREE.Material>();
   private lastFov = -1;
   private lastAspect = -1;
@@ -312,24 +314,61 @@ export class Sky {
     this.snap(weather);
   }
 
-  /** Loads the HDRI skies referenced by the weather presets (from public/, relative path). */
-  async init(): Promise<void> {
-    const urls = new Set<string>();
-    for (const p of Object.values(WEATHER_PRESETS)) if (p.hdri) urls.add(p.hdri);
-    for (const rel of urls) {
+  /**
+   * Loads the HDRI sky for the active weather at the requested texture quality (from public/,
+   * relative path). Only the needed resolution is fetched: the 1k copy on low/medium, the 2k
+   * original on high/ultra. A missing file is not fatal: the preset falls back to its procedural
+   * sky colours (and to the 2k file when the 1k copy is unavailable).
+   */
+  async init(textureQuality = 'high'): Promise<void> {
+    this.textureQuality = textureQuality;
+    await this.ensureHdri(this.target);
+  }
+
+  /** Loads the HDRI for one preset (reduced copy first when allowed, 2k fallback). */
+  private async ensureHdri(preset: WeatherPreset): Promise<void> {
+    if (!preset.hdri) return;
+    const url = hdriUrlFor(preset, this.textureQuality);
+    if (url && !this.hdri.has(url)) {
       try {
-        const tex = await new HDRLoader().loadAsync(`./${rel}`);
+        const tex = await new HDRLoader().loadAsync(`./${url}`);
         tex.mapping = THREE.EquirectangularReflectionMapping;
-        this.hdri.set(rel, { tex, envRT: null });
+        this.hdri.set(url, { tex, envRT: null });
       } catch (err) {
         // A missing HDRI is not fatal: the preset falls back to its procedural sky colours.
-        console.warn(`HDRI sky not loaded: ${rel}`, err);
+        console.warn(`HDRI sky not loaded: ${url}`, err);
       }
     }
-    const t = this.target;
-    if (t.hdri && this.hdri.has(t.hdri) && !this.activeHdri) {
-      this.activeHdri = this.hdri.get(t.hdri)!;
-      this.cur.hdriMix = 1;
+    if (url !== preset.hdri && !this.hdri.has(preset.hdri)) {
+      // Reduced copy missing: try the full-resolution file.
+      try {
+        const tex = await new HDRLoader().loadAsync(`./${preset.hdri}`);
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        this.hdri.set(preset.hdri, { tex, envRT: null });
+      } catch (err) {
+        console.warn(`HDRI sky not loaded: ${preset.hdri}`, err);
+      }
+    }
+    if (this.target === preset && !this.activeHdri) {
+      const entry = this.pickHdri(preset);
+      if (entry) {
+        this.activeHdri = entry;
+        this.cur.hdriMix = 1;
+        this.envDirty = true;
+        this.apply();
+      }
+    }
+  }
+
+  /** Follows a texture quality change: fetches the other HDRI resolution on demand and swaps it in. */
+  async setTextureQuality(textureQuality: string): Promise<void> {
+    if (textureQuality === this.textureQuality) return;
+    this.textureQuality = textureQuality;
+    const preset = this.target;
+    await this.ensureHdri(preset);
+    const entry = this.pickHdri(preset);
+    if (this.target === preset && entry && entry !== this.activeHdri) {
+      this.activeHdri = entry;
       this.envDirty = true;
       this.apply();
     }
@@ -346,7 +385,9 @@ export class Sky {
   }
 
   private pickHdri(preset: WeatherPreset): HdrEntry | null {
-    return preset.hdri ? this.hdri.get(preset.hdri) ?? null : null;
+    if (!preset.hdri) return null;
+    const url = hdriUrlFor(preset, this.textureQuality);
+    return (url ? this.hdri.get(url) : undefined) ?? this.hdri.get(preset.hdri) ?? null;
   }
 
   private snap(weather: WeatherId): void {
@@ -371,6 +412,7 @@ export class Sky {
   setWeather(weather: WeatherId, instant = false): void {
     this.weatherId = weather;
     this.target = WEATHER_PRESETS[weather];
+    if (this.target.hdri) void this.ensureHdri(this.target);
     if (instant) this.snap(weather);
   }
 
@@ -483,14 +525,17 @@ export class Sky {
     this.envDirty = false;
     const hdr = this.cur.hdriMix > 0.5 && this.activeHdri ? this.activeHdri : null;
     const mode: 'proc' | 'hdr' = hdr ? 'hdr' : 'proc';
-    if (mode === this.envMode && this.scene.environment) return;
+    // A different HDRI entry (other resolution or other preset) needs its own PMREM environment.
+    if (mode === this.envMode && this.scene.environment && (mode !== 'hdr' || this.envEntry === hdr)) return;
     try {
       if (mode === 'hdr' && hdr) {
         this.scene.environment = this.hdrEnv(hdr).texture;
+        this.envEntry = hdr;
       } else {
         if (this.envRT) this.envRT.dispose();
         this.envRT = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 100);
         this.scene.environment = this.envRT.texture;
+        this.envEntry = null;
       }
       this.envMode = mode;
     } catch {

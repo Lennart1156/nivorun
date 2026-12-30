@@ -28,7 +28,8 @@ over the frozen **Kaldvik Pass** across eight weather conditions and seven surfa
   spray/dust, particle and skid-audio character: dry asphalt, wet asphalt, packed snow, loose
   snow, deep snow, ice, gravel.
 - **Eight weather systems** that change light, fog, snowfall, exposure and global grip live:
-  **Winter Day** (the default: low mountain sun, HDRI sky, cascaded soft shadows, height fog),
+  **Winter Day** (the default: low mountain sun, HDRI sky, drifting ice crystals, sun-lit spray,
+  cascaded soft shadows, height fog),
   **Kaldvik After Dark**, Polar Clear, Overcast, Snowfall, Whiteout, Freezing Fog and
   **Polar Night** (stars, aurora ribbons and headlights cutting through the dark).
 

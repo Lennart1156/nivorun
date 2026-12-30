@@ -135,7 +135,7 @@ export class Engine {
     this.sky.setShadowSize(this.settings.graphics.shadowSize);
     this.sky.setShadowsEnabled(this.settings.graphics.shadows);
     this.ui.setLoading(0.3, 'LOADING WINTER SKY');
-    await this.sky.init();
+    await this.sky.init(this.settings.graphics.textureQuality);
     this.effects = new Effects(this.scene, this.settings.graphics.effects);
     this.mats = new WorldMaterials(this.renderer.capabilities.getMaxAnisotropy(), this.settings.graphics.textureQuality);
     this.setupComposer();
@@ -302,7 +302,8 @@ export class Engine {
     this.bloomPass.radius = 0.32;
     this.bloomPass.threshold = 2.35;
     this.gradePass.enabled = g.colorGrading || g.motionBlur;
-    this.gradePass.uniforms.uSaturation.value = 1.08;
+    this.gradePass.uniforms.uSaturation.value = this.renderWeather.saturation ?? 1.08;
+    this.gradePass.uniforms.uContrast.value = this.renderWeather.contrast ?? 1.045;
     if (this.smaaPass) this.smaaPass.enabled = g.antialias;
     this.effects.setQuality(g.effects, this.pixelRatioEff, g.shadows);
     // Wheels etc. unaffected; shadows toggle on sun only.
@@ -321,6 +322,8 @@ export class Engine {
         void this.rebuildPreviewForMaterials();
       }
     }
+    // HDRI skies follow the texture quality (reduced 1k copy on low/medium, 2k on high/ultra).
+    if (opts.textureChanged) void this.sky.setTextureQuality(this.settings.graphics.textureQuality);
     // Update modes/weather in UI labels
   }
 
@@ -755,13 +758,13 @@ export class Engine {
     const motionOn = g.motionBlur && g.effects > 0.25 && speedNorm > 0.06;
     gu.uMotion.value = motionOn ? speedNorm * (cockpit || this.rig.mode === 'hood' || this.rig.mode === 'bumper' ? 1.35 : 0.85) : 0;
     gu.uVignette.value = clamp(playing ? (cockpit ? 0.3 + 0.4 * cs.vignette : 0.3 + 0.16 * cs.vignette) : 0.28 * (0.5 + cs.vignette), 0, 0.85);
-    gu.uSaturation.value = 1.08;
-    gu.uContrast.value = 1.045;
     gu.uGrain.value = g.colorGrading ? 0.022 : 0.008;
     gu.uDistort.value = playing ? cs.distortion : 0;
     gu.uChroma.value = playing ? cs.chromatic : 0;
     const wv = this.renderWeather;
-    const snowing = wv.snowRate > 0.05;
+    gu.uSaturation.value = wv.saturation ?? 1.08;
+    gu.uContrast.value = wv.contrast ?? 1.045;
+    const snowing = wv.snowRate > 0.25;
     gu.uFrost.value = playing && cockpit && snowing ? clamp(0.14 + 0.26 * wv.snowRate + (wv.id === 'heavy_snow' ? 0.16 : 0), 0, 0.5) : 0;
     if (session) {
       const base = wv.bloom || 0.26;

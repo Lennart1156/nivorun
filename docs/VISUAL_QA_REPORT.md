@@ -877,9 +877,10 @@ Honest reading of these numbers:
 
 # Part E — NIVORUN 4.0 Graphics Stages 3–5 (snow & road materials, landscape, paint highlight)
 
-Status: **stage 3, stage 4 and the paint-glare part of stage 5 delivered**.
-Not started: imported GLB car model and dirt decals (rest of stage 5), effects (stage 6),
-performance presets / KTX2 / Meshopt (stage 7). Physics, grip and game logic are untouched.
+Status: **stage 3, stage 4 and the paint-glare part of stage 5 delivered**; effects (stage 6) and
+the performance part of stage 7 are delivered in Part F below.
+Not started: imported GLB car model and dirt decals (rest of stage 5), KTX2 / Meshopt.
+Physics, grip and game logic are untouched.
 
 ## E.1 Scope
 
@@ -955,3 +956,74 @@ unchanged.
 - Packed-snow ruts are drawn by the road texture, not driven by the real tyre tracks.
 - Effects (wind-blown snow, exhaust, spray) and the performance presets / KTX2 / Meshopt pass are
   not started; there is still no GPU measurement (only software GL).
+
+---
+
+# Part F — NIVORUN 4.0 Graphics Stages 6–7 (Winter Day effects, mood, performance presets)
+
+Status: **stage 6 and the performance part of stage 7 delivered**.
+Not started: imported GLB car model and dirt decals (rest of stage 5), KTX2 / Meshopt compression
+(stage 7 asset part: there is no glTF mesh and no image-file texture to compress — every mesh and
+texture is generated in code, the only third-party asset is the HDRI). Physics, grip and game
+logic are untouched (`winter_day` grip 1.0 = Polar Clear).
+
+## F.1 Scope
+
+| Stage | Content |
+| --- | --- |
+| 6 | Winter Day effects and mood: sparse drifting ice crystals ("diamond dust"), sun-lit snow spray and tyre powder, warmer sun bloom (0.22) and sun-side haze (0.40), grade tuned per weather (saturation 1.11, contrast 1.065), windscreen frost only in real snowfall |
+| 7 (part) | HDRI quality follows the texture quality preset: derived 1k copy (1.39 MB) on low/medium, 2k original (5.51 MB) on high/ultra, other resolution loaded on demand when the setting changes |
+
+## F.2 What changed
+
+| File | Change |
+| --- | --- |
+| `src/config/weather.ts` | `winter_day`: `snowRate` 0 → 0.12, `snowSpeed` 0.55, `snowOpacity` 0.5, `snowSize` 1.05 (light diamond dust), `bloom` 0.15 → 0.22, `aerialSun` 0.36 → 0.4, new optional fields `saturation` 1.11, `contrast` 1.065, `hdriLow: 'hdri/passendorf_snow_1k.hdr'`; tagline mentions the drifting ice crystals. New helpers `isLowTextureQuality()` and `hdriUrlFor()`. |
+| `src/game/Effects.ts` | Daylight factor from the preset sun intensity: snowflakes turn slightly warm white in sun (`uColor` 0.995 / 0.975 / 0.94 at day, night colours below), spray and dust colours blend toward sun-lit tints (snow 1.05 / 1.03 / 0.99, gravel dust 0.88 / 0.78 / 0.66, plain 0.96 / 0.97 / 0.98); spray emission 64 → 72 per unit, particle size `(0.85 dust / 1.15 snow) + 1.15·rnd`, life 0.7–1.3 s, growth 1.5 → 1.9, peak alpha 0.46 → 0.5. Pool (900) and quality/adaptive scaling unchanged. |
+| `src/core/Engine.ts` | Grade saturation/contrast read the weather overrides (defaults 1.08 / 1.045); cockpit windscreen frost only builds up in real snowfall (`snowRate` > 0.25, not for diamond dust); Sky gets the texture quality at init; texture quality changes switch the HDRI resolution. |
+| `src/game/Sky.ts` | Loads only the HDRI resolution needed for the current texture quality (`hdriUrlFor`), falls back to the 2k file when the 1k copy is missing, swaps the HDRI and rebuilds the PMREM environment when the texture quality changes or an HDRI weather becomes active; the environment map follows the active HDRI entry. |
+| `public/hdri/passendorf_snow_1k.hdr` | Derived 1024 × 512 copy of the CC0 HDRI: 2× box filter in linear light, RGBE RLE, 1.39 MB instead of 5.51 MB (−75 %). Same source and licence; listed in `CREDITS.md` and `public/ASSET_LICENSES.md`. |
+| `README.md`, `CREDITS.md`, `public/ASSET_LICENSES.md`, `docs/VISUAL_ART_DIRECTION.md` | Winter Day description, 1k HDRI credit, §12 effect/mood/performance targets. |
+
+No new third-party assets; the 1k HDRI is derived from the existing CC0 file.
+
+## F.3 Numbers (1280×720, medium, software GL / SwiftShader)
+
+Before = Part E build (`shots/final/`), After = this build (`shots/after-stage6/`). Medium texture
+quality now loads the 1k HDRI (1.39 MB instead of 5.51 MB).
+
+| View | Calls before | Calls after | Triangles | Points before | Points after |
+| --- | --- | --- | --- | --- | --- |
+| cockpit | 361 | 362 | 666,054 | 72 | 3,232 |
+| chase | 376 | 377 | 674,564 | 72 | 3,232 |
+| front34 | 237 | 238 | 510,428 | 72 | 3,232 |
+| wide-road | 241 | 242 | 516,336 | 72 | 3,232 |
+| sun-back | 240 | 241 | 509,628 | 72 | 3,232 |
+| sun-front | 482 | 483 | 754,276 | 72 | 3,232 |
+
+Every view: +1 draw call and +3,160 points (the diamond-dust snow cloud, 3,160 of the 4,200 pool
+at effects 0.55; it was hidden while `snowRate` was 0), triangles, geometries and textures
+unchanged. Diagnostics unchanged: `casc: "S1024 S1024 S1024"`, `far: 110`, `tone: 4` (ACES),
+`exposure: 0.92`, `env: true` (1k HDRI loaded and PMREM environment built), 0 console errors.
+Frame times are not compared (SwiftShader on a shared VM, no GPU; no 60 fps claim).
+
+## F.4 What changed in the screenshots
+
+- **Diamond dust**: soft white ice-crystal specks drift through the sun views (chase, wide road,
+  front three-quarter, cockpit) instead of a completely empty sky; density stays low and reads as
+  drifting crystals, not as snowfall.
+- **Mood**: slightly crisper colour (saturation 1.11, contrast 1.065) with a softer warm glow
+  toward the low sun; snow and paint stay white with blue shadows.
+- **Cockpit**: the light windscreen frost of the snowfall presets no longer appears in the clear
+  Winter Day (frost gate now `snowRate` > 0.25).
+- **Spray**: in daylight the wheel spray and tyre powder are blended toward sun-lit white /
+  warm brown (only visible in motion; the static screenshot views park the car, so this part is
+  checked by code and unit tests, not by a screenshot here).
+
+## F.5 Known limits
+
+- No imported GLB car, no dirt/snow accumulation decals (rest of stage 5).
+- KTX2 and Meshopt are not used: the game has no glTF assets; the HDRI stays Radiance RGBE (only
+the 1k/2k split is new).
+- Grass/rock detail, textured mountain faces, alpha-card pines: unchanged procedural geometry.
+- Still no GPU measurement; frame rates on real hardware were not measured.
