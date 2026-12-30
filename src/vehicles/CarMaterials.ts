@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { VehicleSpec, PaintFinish } from '../config/vehicles';
 import type { CarConfig } from '../core/Settings';
 import { getTireBump } from './CarBodyKit';
+import { clampSurfaceGlare, PAINT_HIGHLIGHT_LIMIT } from '../game/Textures';
 
 /** Small tileable normal map that fakes metallic paint flakes under clearcoat. */
 let flakeTex: THREE.CanvasTexture | null = null;
@@ -213,6 +214,9 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
     iridescence: fp.iridescence, iridescenceIOR: fp.iridescenceIOR,
     iridescenceThicknessMinimum: fpHueMin(fp), iridescenceThicknessMaximum: fpHueMax(fp),
   });
+  // Roll off the clearcoat sun glint below the bloom threshold: a low sun behind the bonnet
+  // otherwise bloomed into a large white patch that hid the paint colour.
+  clampSurfaceGlare(paint, PAINT_HIGHLIGHT_LIMIT);
 
   const grain = getGrainNormal();
   const black = new THREE.MeshStandardMaterial({

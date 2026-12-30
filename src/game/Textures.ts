@@ -248,6 +248,14 @@ export const GLARE_KNEE = 0.8;
 export const SNOW_SCATTER = 0.16;
 
 /**
+ * Radiance cap for car paint (linear HDR, before tone mapping). In low winter sun the clearcoat
+ * reflection of the sun peaked far above the bloom threshold (2.35) and smeared a large white
+ * blob over the bonnet. Capping paint just below that threshold keeps a crisp highlight without
+ * a bloom halo.
+ */
+export const PAINT_HIGHLIGHT_LIMIT = 2.2;
+
+/**
  * Adds a highlight roll-off to a lit surface material (snow, rails, roadside props). Radiance
  * above `max` is compressed smoothly into [GLARE_KNEE, max] instead of clipping, so a headlight
  * pool on a surface 1–2 m ahead of the car stays bright white with soft gradation and never
