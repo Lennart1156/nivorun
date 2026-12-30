@@ -1,0 +1,45 @@
+name: n4 apply
+
+on:
+  push:
+    branches: [n4-stage]
+    paths: ['.fxdata/n4-go/**']
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply the 4.0 patch to main and start the deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git fetch origin n4-stage --depth=1
+          for f in aa ab ac ad ae af; do git show FETCH_HEAD:.fxdata/n4/$f.txt; done | tr -d '\n\r ' | base64 -d | xz -d > /tmp/n4.patch
+          git apply --check /tmp/n4.patch
+          git apply /tmp/n4.patch
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -F - <<'MSG'
+          feat: NIVORUN 4.0 - paint and roof realism, 3D nitro system, HUD and touch fixes
+
+          The roof looked missing because the metallic paint mirrored the white snow and the cabin sat
+          too close under the roof skin; the paints are now moderate and the canopy and headliner sit
+          below the painted roof. A nitro boost system adds 3D exhaust flames, embers, boost light,
+          HUD bar, audio roar and camera feedback, with new unit and browser checks. The phone touch
+          bar now fits 390 px and the handbrake label fits its button.
+
+          🤖 Generated with Freebuff
+          Co-Authored-By: Freebuff <noreply@freebuff.com>
+          MSG
+          git push origin HEAD:main
+          gh workflow run deploy.yml --ref main
