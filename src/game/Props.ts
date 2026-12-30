@@ -79,8 +79,10 @@ export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId
     const rB = (near ? 2.35 : 2.5) * bough * Math.pow(1 - f * 0.92, 1.1) + 0.1;
     const rT = 0.07;
     const dark = 0.62 + 0.38 * f;
-    const cA = [0.04 * dark, 0.135 * dark, 0.098 * dark];
-    const cB = [0.058 * dark, 0.175 * dark, 0.125 * dark];
+    // Slightly deeper, cleaner conifer green (less blue) so the boughs stay green next to the
+    // snow load, the snow subsurface glow and the valley haze.
+    const cA = [0.036 * dark, 0.148 * dark, 0.086 * dark];
+    const cB = [0.05 * dark, 0.188 * dark, 0.106 * dark];
     for (let i = 0; i < segs; i++) {
       const a0 = (i / segs) * Math.PI * 2;
       const a1 = ((i + 1) / segs) * Math.PI * 2;
@@ -121,7 +123,7 @@ export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId
       const xT0 = Math.cos(a0) * 0.05, zT0 = Math.sin(a0) * 0.05;
       const xT1 = Math.cos(a1) * 0.05, zT1 = Math.sin(a1) * 0.05;
       const yS = yT + 0.09;
-      const sr = 0.7 + 0.1 * f, sg = 0.77 + 0.08 * f, sb = 0.88;
+      const sr = 0.78 + 0.09 * f, sg = 0.83 + 0.07 * f, sb = 0.9;
       pushTri(pos, col, nrm, xT0, yS, zT0, x0, ySnowBase + 0.05, z0, x1, ySnowBase + 0.05, z1, sr, sg, sb, 0, 1, 0);
       pushTri(pos, col, nrm, xT0, yS, zT0, x1, ySnowBase + 0.05, z1, xT1, yS, zT1, sr * 0.9, sg * 0.93, sb, 0, 1, 0);
     }

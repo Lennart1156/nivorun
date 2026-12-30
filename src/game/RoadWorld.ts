@@ -137,14 +137,15 @@ export class RoadWorld implements GroundProvider {
     // glare (see clampSurfaceGlare): the rail, snow strip, bank snow and props stay bright but
     // below the bloom threshold. Snow-bearing materials also get the soft subsurface glow.
     const surfaceMats: [THREE.MeshStandardMaterial, number][] = [
-      [this.treeMat, SNOW_SCATTER * 0.5], [this.farTreeMat, SNOW_SCATTER * 0.5], [this.bushMat, SNOW_SCATTER * 0.5],
+      [this.treeMat, SNOW_SCATTER * 0.35], [this.farTreeMat, SNOW_SCATTER * 0.35], [this.bushMat, SNOW_SCATTER * 0.35],
       [this.rockMat, SNOW_SCATTER * 0.5], [this.poleMat, 0], [this.steelMat, 0], [this.postMat, 0], [this.railSnowMat, SNOW_SCATTER],
     ];
     for (const [m, scatter] of surfaceMats) clampSurfaceGlare(m, GLARE_LIMIT, scatter);
 
-    // Distant mountains (camera-following backdrop)
+    // Distant mountains (camera-following backdrop): smooth vertex normals so the ranges read as
+    // lit snowfields and rock faces, not as flat-shaded polygons.
     const mGeo = buildMountainsGeometry(5);
-    const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, flatShading: true, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.28 });
+    const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.2 });
     this.mountains = new THREE.Mesh(mGeo, mMat);
     this.mountains.name = 'mountains';
     this.mountains.frustumCulled = false;

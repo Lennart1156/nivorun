@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { lerp } from '../core/math';
 import type { RoadPath } from './RoadPath';
 import { clampSurfaceGlare, GLARE_LIMIT, SNOW_SCATTER, type WorldMaterials } from './Textures';
 import { box, makeBannerTexture, merge } from './PropKit';
@@ -234,43 +235,38 @@ const smooth = (a: number, b: number, x: number): number => {
 };
 
 export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
-  const angSegs = 200;
-  const radii = [140, 250, 380, 540, 730, 940, 1180, 1460, 1800, 2300, 2900];
+  const angSegs = 220;
+  // Rings start beyond the playable terrain and widen to the horizon; the summit ridge sits at
+  // roughly 900-1400 m, so the peaks stay a backdrop instead of filling the sky.
+  const radii = [240, 360, 500, 660, 850, 1070, 1330, 1640, 2000, 2430, 2940, 3540];
   const rings = radii.length;
   const pos: number[] = [];
-  const col: number[] = [];
   const idx: number[] = [];
   const heights: number[][] = [];
   for (let r = 0; r < rings; r++) {
     heights.push([]);
     const t = r / (rings - 1);
-    // Rise from below the near terrain to a dramatic mid ring, then fall away to the horizon.
-    const profile = t < 0.05 ? -35 : (() => {
-      const peakPos = 0.58;
+    // Rise from the valley floor to a broad mid-distance summit ridge, then fall away to the horizon.
+    const profile = t < 0.04 ? -35 : (() => {
+      const peakPos = 0.44;
       const rise = smooth(0.02, peakPos, t);
-      const fall = 1 - smooth(peakPos, 1, t) * 0.58;
-      return -28 + rise * fall * 430;
+      const fall = 1 - smooth(peakPos, 1, t) * 0.82;
+      return -30 + rise * fall * 290;
     })();
     for (let a = 0; a <= angSegs; a++) {
       const ang = (a / angSegs) * Math.PI * 2;
       const n = ringNoise(ang, seed + 1);
       const n2 = ringNoise(ang + r * 0.13, seed + 9);
-      const ridge = Math.pow(Math.max(0.05, n), 1.4);
-      const spur = Math.sin(ang * 17 + r * 0.9 + n2 * 4) * 14 * smooth(0.2, 0.6, t);
-      const h = profile * (0.35 + ridge * 1.15) + spur;
-      const rr = radii[r] * (1 + 0.045 * Math.sin(ang * 5 + r * 0.7 + seed));
-      const x = Math.cos(ang) * rr;
-      const z = Math.sin(ang) * rr;
-      pos.push(x, h, z);
-      // Snow on gentle / high faces, blue-grey rock on the steepest ridges.
-      const rockAmt = Math.max(0, Math.min(1, (n - 0.36) * 2.3)) * (0.45 + 0.42 * smooth(0.15, 0.5, t));
-      const shade = 0.84 + 0.24 * (n2 - 0.5);
-      const snow = [0.7 * shade, 0.79 * shade, 0.92 * shade];
-      const rock = [0.12 * shade, 0.16 * shade, 0.25 * shade];
-      // The far rim darkens into a deep blue-black silhouette so the ridge line reads at night.
-      const rim = smooth(0.78, 1.0, t);
-      const rk = Math.max(rockAmt * (t > 0.2 && t < 0.8 ? 1 : 0.35), rim * 0.8);
-      col.push(snow[0] + (rock[0] - snow[0]) * rk, snow[1] + (rock[1] - snow[1]) * rk, snow[2] + (rock[2] - snow[2]) * rk);
+      const ridge = Math.pow(Math.max(0.05, n), 1.5);
+      // Secondary chains, serrated ridgelines and gullies give overlapping rows of peaks
+      // instead of one even wall.
+      const spur = Math.sin(ang * 17 + r * 0.9 + n2 * 4) * 11 * smooth(0.18, 0.62, t);
+      const crag = (ringNoise(ang * 2 + r * 0.31, seed + 21) - 0.5) * 40 * smooth(0.2, 0.55, t) * (1 - smooth(0.75, 1, t));
+      const serr = (ringNoise(ang * 4 + r * 0.7, seed + 51) - 0.5) * 46 * smooth(0.16, 0.55, t) * (1 - smooth(0.72, 1, t));
+      const h = profile * (0.34 + ridge * 1.12) + spur + crag + serr;
+      const rr = radii[r] * (1 + 0.05 * Math.sin(ang * 5 + r * 0.7 + seed) + 0.018 * Math.sin(ang * 11 + r * 1.3));
+      pos.push(Math.cos(ang) * rr, h, Math.sin(ang) * rr);
+      heights[r].push(h);
     }
   }
   for (let r = 0; r < rings - 1; r++) {
@@ -284,8 +280,53 @@ export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setIndex(idx);
   g.computeVertexNormals();
+  // Colours from the real surface slope, altitude and ridge noise: bright snowfields, blue-grey
+  // rock on steep faces, a dark conifer belt on the lower slopes, and a deep blue far rim that
+  // reads as a silhouette at night. (The old flat colour bands ignored the actual slope.)
+  const nrm = g.getAttribute('normal');
+  const col: number[] = [];
+  for (let r = 0; r < rings; r++) {
+    const t = r / (rings - 1);
+    for (let a = 0; a <= angSegs; a++) {
+      const i = r * (angSegs + 1) + a;
+      const ang = (a / angSegs) * Math.PI * 2;
+      const y = heights[r][a];
+      const ny = nrm.getY(i);
+      const n2 = ringNoise(ang + r * 0.13, seed + 9);
+      const n3 = ringNoise(ang * 3 + r * 0.21, seed + 33);
+      const tone = 0.92 + 0.18 * (n3 - 0.5);
+      // Snow: bright cold white.
+      let cr = 0.91 * tone, cg = 0.94 * tone, cb = 0.98 * tone;
+      // Only the steepest faces shed snow and show blue-grey rock; most summits stay white.
+      const steep = smooth(0.74, 0.38, ny);
+      const rockAmt = Math.max(0, Math.min(1, steep * 1.1 + (n2 - 0.5) * 0.35));
+      if (rockAmt > 0.001) {
+        const rt = (0.38 + 0.12 * n2) * tone;
+        cr = lerp(cr, rt * 1.02, rockAmt);
+        cg = lerp(cg, rt * 1.08, rockAmt);
+        cb = lerp(cb, rt * 1.22, rockAmt);
+      }
+      // Dark conifer belt on the lower slopes (fades out with altitude).
+      const low = smooth(85, 25, y) * smooth(0.06, 0.2, t) * (1 - rockAmt * 0.7);
+      const belt = Math.max(0, Math.min(1, low * (0.45 + 0.75 * n3)));
+      if (belt > 0.001) {
+        const ft = 0.75 + 0.5 * n2;
+        cr = lerp(cr, 0.1 * ft, belt);
+        cg = lerp(cg, 0.145 * ft, belt);
+        cb = lerp(cb, 0.125 * ft, belt);
+      }
+      // The farthest rim sinks into a deep blue silhouette so the ridge line reads at night.
+      const rim = smooth(0.8, 1.0, t);
+      if (rim > 0.001) {
+        cr = lerp(cr, 0.07, rim * 0.72);
+        cg = lerp(cg, 0.1, rim * 0.72);
+        cb = lerp(cb, 0.16, rim * 0.72);
+      }
+      col.push(cr, cg, cb);
+    }
+  }
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   return g;
 };
