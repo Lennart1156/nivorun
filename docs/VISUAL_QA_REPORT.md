@@ -786,8 +786,9 @@ On software GL the full 1080p run takes roughly 40–55 minutes; use
 
 # Part D — NIVORUN 4.0 Graphics Stages 0–2 (lighting, sky, shadows, Winter Day)
 
-Status: **stages 0–2 delivered**. Stages 3–7 (PBR snow/road materials, landscape, GLB car + dirt,
-effects, performance presets / KTX2 / Meshopt) are planned and **not started**.
+Status: **stages 0–2 delivered**; stages 3–5 are delivered in Part E below. The remaining parts
+(imported GLB car + dirt decals, effects, performance presets / KTX2 / Meshopt) are planned and
+**not started**.
 Nothing in physics or game logic changed: `winter_day` has `grip: 1.0`, the same value as Polar
 Clear, so `WEATHER_GRIP` and every handling value stay as they were.
 
@@ -871,3 +872,78 @@ Honest reading of these numbers:
   work (stages 4–5).
 - Only `winter_day` uses the HDRI sky; the other seven presets keep their procedural sky, but they
   now also get cascaded shadows and height fog from the shared sky/atmosphere code.
+
+---
+
+# Part E — NIVORUN 4.0 Graphics Stages 3–5 (snow & road materials, landscape, paint highlight)
+
+Status: **stage 3, stage 4 and the paint-glare part of stage 5 delivered**.
+Not started: imported GLB car model and dirt decals (rest of stage 5), effects (stage 6),
+performance presets / KTX2 / Meshopt (stage 7). Physics, grip and game logic are untouched.
+
+## E.1 Scope
+
+| Stage | Content |
+| --- | --- |
+| 3 | PBR snow and road materials: neutral bright snow albedo with gentle relief and roughness sparkle, clean near-white terrain vertex colours, reworked packed-snow road (white snow, compacted grey ruts, matte finish), calmer loose/deep snow |
+| 4 | Landscape: rebuilt distant mountain backdrop (smooth-shaded, 12 rings, serrated ridges, colours from the real surface slope: snowfields, rock faces, conifer belt, dark far rim) and greener snow-laden pines |
+| 5 (part) | Car paint highlight roll-off: the clearcoat sun glint is capped just below the bloom threshold (`PAINT_HIGHLIGHT_LIMIT = 2.2`) |
+
+## E.2 What changed
+
+| File | Change |
+| --- | --- |
+| `src/game/Textures.ts` | Snow texture: albedo 226–246 (was 198–236 with a strong blue offset), gentle low-frequency relief (`normalStrength` 1.6 → 0.14), roughness 0.80–0.94 with sparse ice-crystal sparkle points. Packed snow road: white snow base, two compacted grey-blue ruts (albedo 196/207/220), matte roughness 0.72–0.86 (a glossy rut mirrored the blue sky and turned the road into a blue-grey patchwork), shallower ruts. Loose snow: neutral bright albedo, `normalStrength` 2.1 → 1.1. Road material colours white (`packed_snow` 0xdce5ee, `loose_snow` 0xe4ebf2, `deep_snow` 0xd9e2ec; was 0x8fa3b8 / 0xafc0d2 / 0x9fb2c6) with lower normal scales. Terrain snow material normal scale 0.95 → 0.5. New exported constant `PAINT_HIGHLIGHT_LIMIT = 2.2`. `GLARE_LIMIT`, `GLARE_KNEE`, `SNOW_SCATTER` and the glare/snow shader code are unchanged. |
+| `src/game/RoadChunks.ts` | `terrainColor`: base snow 0.88 / 0.905 / 0.95 (was 0.73 / 0.80 / 0.93), smaller variation, softer ploughed bank, rock only on steep slopes (`slope` 0.55–1.05, lighter grey 0.36–0.46), smaller and subtler frozen brush patches (no large dark blobs), less under-tree darkening. The road test condition `b > 0.9 · r` still holds everywhere. |
+| `src/game/PropsWorld.ts` | `buildMountainsGeometry`: 12 rings from 240 m to 3540 m (was 11 rings from 140 m), summit ridge around 900–1400 m at max ≈ 290 m (was ≈ 430 m at 940 m), added serrated ridge and gully terms. Colours are now derived from the computed vertex normals: bright snow on gentle and high faces, blue-grey rock only on steep faces, dark conifer belt on the lower slopes, deep blue far rim. |
+| `src/game/RoadWorld.ts`, `src/game/DriftArena.ts` | Mountain material smooth-shaded (`flatShading` removed), emissive 0.2; tree snow scatter 0.35 × `SNOW_SCATTER` (was 0.5 ×). |
+| `src/game/Props.ts` | Pines: deeper, less blue green (cA 0.036/0.148/0.086, cB 0.050/0.188/0.106) and brighter snow load (0.78 / 0.83 / 0.90). Geometry, height and bough reach are unchanged (corridor tests). |
+| `src/vehicles/CarMaterials.ts` | `clampSurfaceGlare(paint, PAINT_HIGHLIGHT_LIMIT)` on the paint material. |
+
+No new assets were added; `CREDITS.md` and `public/ASSET_LICENSES.md` stay unchanged (the only
+third-party asset is the CC0 HDRI from stage 1).
+
+## E.3 Numbers (1280×720, medium, software GL / SwiftShader)
+
+After = stage 1–2 build (`shots/after-light/`), New = this build (`shots/after-stage3e/`).
+
+| View | Calls after | Calls new | Triangles after | Triangles new |
+| --- | --- | --- | --- | --- |
+| cockpit | 361 | 361 | 665,214 | 666,054 |
+| chase | 376 | 376 | 673,724 | 674,564 |
+| front34 | 237 | 237 | 509,588 | 510,428 |
+| wide-road | 241 | 241 | 515,496 | 516,336 |
+| sun-back | 240 | 240 | 508,788 | 509,628 |
+| sun-front | 482 | 482 | 753,436 | 754,276 |
+
+Every view: draw calls unchanged, triangles +840 (the mountain ring count 200 × 10 → 220 × 11
+segments = +840 triangles). Diagnostics unchanged: `casc: "S1024 S1024 S1024"`, `far: 110`,
+`tone: 4` (ACES), `exposure: 0.92`, `env: true`, 0 console errors.
+
+Frame times are not compared: these runs used the fallback headless-shell Chromium (the custom
+Chromium could not load its libraries on this VM after a restart) and the shared VM load varied
+by a factor of ~3 between runs. No GPU frame rate and no 60 fps claim is made.
+
+## E.4 What changed in the screenshots
+
+- **Snow terrain**: sunlit snow now reads clean white with soft blue shadows; the large dark blue
+  blotches ("camo" pattern) are gone. Snowbanks stay bright white next to the road.
+- **Road**: packed snow road is a white snow surface with two compacted wheel ruts instead of a
+  blue-grey patchwork; loose/deep snow stay bright.
+- **Mountains**: smooth snow-capped ranges with lit and shaded faces on a lower horizon (previously
+  large flat-shaded grey polygons filling the top of the frame).
+- **Pines**: deeper green boughs with brighter snow; they read as green trees in daylight instead
+  of pale beige cones.
+- **Car**: the large white bloom patch on the bonnet in the front three-quarter view is gone; the
+  clamped clearcoat glint now stays below the bloom threshold (2.35).
+
+## E.5 Known limits (open for the remaining stages)
+
+- The car body is still the procedural low-poly model; no imported GLB car and no dirt/snow
+  accumulation decals yet.
+- Pines are still layered procedural cones (no alpha-card needle textures).
+- Mountain rock faces are smooth-shaded colour blends, not textured; at very close range the road
+  shows the procedural packed-snow pattern.
+- Packed-snow ruts are drawn by the road texture, not driven by the real tyre tracks.
+- Effects (wind-blown snow, exhaust, spray) and the performance presets / KTX2 / Meshopt pass are
+  not started; there is still no GPU measurement (only software GL).

@@ -156,3 +156,23 @@ Saturation stays near 1.08; no synthetic magenta/teal washes.
 - Contact shadow decal under the car in every camera.
 - Other presets keep their procedural skies and colours; they use the same cascaded shadows and
   height fog. Grip of `winter_day` equals Polar Clear (physics unchanged).
+
+## 11. Material and landscape targets (NIVORUN 4.0, stages 3–5)
+
+- **Snow**: bright neutral albedo (226–246 of 255, slight cool tint), gentle low-frequency relief and
+  a matte roughness map with sparse ice-crystal sparkle. Sunlit snow stays white with cool blue
+  shadows; no large dark or blue patches. Terrain vertex colours stay near white (0.88 / 0.905 /
+  0.95) and keep a small blue bias (`b > 0.9 · r`).
+- **Road**: packed snow is a white snow surface with two compacted grey-blue wheel ruts and a matte
+  finish (no glossy mirror ruts); loose and deep snow are brighter than the packed snow. Each
+  surface still has its own roughness/reflectivity profile, and the glare/snow-scatter roll-off is
+  unchanged.
+- **Mountains**: smooth-shaded distant ranges (12 rings, 240–3540 m), summit ridge around 900–1400 m
+  at about 290 m height, serrated ridgelines; colours from the surface slope: snowfields on
+  gentle and high faces, blue-grey rock only on steep faces, a dark conifer belt below ~85 m and a
+  deep blue far rim silhouette.
+- **Pines**: deeper green boughs (less blue) with brighter snow load; the modelled bough reach and
+  corridor bounds are unchanged.
+- **Car paint**: the clearcoat sun glint is rolled off below the bloom threshold
+  (`PAINT_HIGHLIGHT_LIMIT = 2.2`) so a low sun behind the bonnet gives a crisp highlight, not a
+  large white bloom patch.
