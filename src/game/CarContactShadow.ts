@@ -67,7 +67,7 @@ export class CarContactShadow {
       polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4, toneMapped: true, fog: true,
     });
     this.mesh = new THREE.Mesh(geo, this.mat);
-    this.mesh.name = 'car-contact-shadow';
+    this.mesh.name = 'contact-shadow-decal';
     this.mesh.frustumCulled = false;
     this.mesh.renderOrder = 1;
     this.mesh.matrixAutoUpdate = false;
