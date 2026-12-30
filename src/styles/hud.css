@@ -126,6 +126,9 @@
 .cbar i { display: block; height: 100%; width: 0; }
 .cbar.rpm i { background: linear-gradient(90deg, #8fd3ff, #e8f2ff 55%, #ff8a2a 82%, #ff3b3b); }
 .cbar.boost i { background: linear-gradient(90deg, #3d8fff, #6fe4ff); }
+.cbar.nitro i { background: linear-gradient(90deg, #2f6bff, #7fe0ff 60%, #e8f8ff); }
+.cbar.nitro.active { border-color: rgba(140, 225, 255, 0.85); box-shadow: 0 0 10px rgba(80, 180, 255, 0.75); }
+.cbar.nitro.empty i { background: linear-gradient(90deg, #4a3a2a, #6a5340); }
 .cbar.pedals { height: 6px; }
 .cbar.pedals #hud-throttle-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--orange); opacity: 0.9; }
 .cbar.pedals #hud-brake-fill { position: absolute; right: 0; top: 0; bottom: 0; background: var(--red); opacity: 0.9; }
@@ -206,6 +209,9 @@
 .t-gas { width: 86px; height: 86px; background: rgba(255, 90, 26, 0.72) !important; border: 1.5px solid rgba(255, 255, 255, 0.4); color: #0a0d11 !important; }
 .t-brake { width: 64px; height: 64px; background: rgba(120, 20, 20, 0.62); border: 1.5px solid rgba(255, 110, 110, 0.5); }
 .t-hb { width: 58px; height: 58px; background: rgba(7, 12, 18, 0.62); border: 1.5px solid rgba(255, 255, 255, 0.28); font-size: 9px !important; }
+/* Nitro sits in the small button column (CAM / RESET / NITRO) so the 390 px touch bar fits. */
+.t-nitro { background: rgba(30, 96, 190, 0.8) !important; border-color: rgba(150, 225, 255, 0.62) !important; color: #eaf7ff !important; }
+.t-nitro:active { background: rgba(90, 180, 255, 0.95) !important; }
 .touch-small { display: flex; flex-direction: column; gap: 6px; margin-right: 2px; }
 .touch-small button { pointer-events: auto; touch-action: none; padding: 8px 10px; font-family: var(--display); font-size: 9.5px; font-weight: 700; letter-spacing: 0.12em; color: var(--ink); background: rgba(7, 12, 18, 0.62); border: 1px solid rgba(255, 255, 255, 0.24); border-radius: 4px; }
 .touch-controls:not(.hidden) ~ .hud-best { display: none; }
@@ -316,7 +322,7 @@
   .touch-pedals { gap: 4px; }
   .t-gas { width: 58px; height: 58px; font-size: 9.5px !important; }
   .t-brake { width: 46px; height: 46px; font-size: 8.5px !important; }
-  .t-hb { width: 46px; height: 46px; font-size: 7px !important; letter-spacing: 0.04em !important; }
+  .t-hb { width: 46px; height: 46px; font-size: 6px !important; letter-spacing: 0 !important; }
   .touch-small { gap: 4px; margin-right: 0; }
   .touch-small button { padding: 5px 6px; font-size: 8px; }
 }

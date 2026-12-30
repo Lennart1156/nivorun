@@ -3,6 +3,7 @@ import { DRIFT_DURATION, MODE_INFO, type GameSession } from '../game/GameSession
 import type { HudData, DiagData } from '../ui/UI';
 import type { InputFrame } from './Input';
 import type { GameStats } from './Settings';
+import { NITRO } from '../physics/Nitro';
 
 export interface HudContext {
   stats: GameStats;
@@ -27,6 +28,7 @@ export const buildHudData = (ctx: HudContext, s: GameSession, f: InputFrame): Hu
     state: s.state, countdown: s.countdown, timer: s.timer,
     speedKmh: v.speedKmh, gearLabel: v.gearLabel, gear: v.gear, rpm: v.rpm, redline: s.spec.engine.redlineRpm, maxRpm: s.spec.engine.maxRpm,
     throttle: v.throttle, brake: v.brake, handbrake: v.handbrake, boost: v.boost, hasTurbo: s.spec.engine.turbo,
+    nitro: v.nitroFuel / NITRO.capacity, nitroActive: v.nitroActive,
     surfaceName: s.hudSurfaceName(), surfaceId: v.surface, drifting: v.drifting, driftAngleDeg: (v.driftAngle * 180) / Math.PI,
     slip, onRoad: v.onRoad, airborne: v.airborne, offroad: s.mode !== 'drift' && Math.abs(s.lateral) > 6.2,
     progress: s.progress, distanceM: s.distanceM, splitIndex: splitIdx, splitCount: 6, splits: s.splits,
@@ -90,6 +92,7 @@ export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Recor
     yaw: Math.atan2(-s.vehicle.forward.x, -s.vehicle.forward.z), speedKmh: s.vehicle.speedKmh,
     s: s.s, lateral: s.lateral, sessionState: s.state, timer: s.timer, progress: s.progress,
     gear: s.vehicle.gearLabel, rpm: s.vehicle.rpm, surface: s.vehicle.surface, driftAngleDeg: (s.vehicle.driftAngle * 180) / Math.PI,
+    nitroFuel: s.vehicle.nitroFuel, nitroActive: s.vehicle.nitroActive, nitroLevel: s.vehicle.nitroLevel,
     onRoad: s.vehicle.onRoad, score: Math.round(s.score + s.pending), multiplier: s.multiplier, cam: ctx.cameraMode,
   } : null,
   fps: Math.round(ctx.fps), resolution: [ctx.screenW, ctx.screenH], pixelRatio: ctx.pixelRatioEff,

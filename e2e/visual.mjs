@@ -1,4 +1,5 @@
-// NIVORUN 3.1 visual QA: captures the 20 required inspection views (+ mobile views) from the real
+// NIVORUN visual QA: captures the 20 inspection views, the nitro flame close-ups (15b/15c) and the
+// mobile views from the real
 // production build at 1920x1080, runs the road-corridor pixel audit (driver + overhead views along
 // Kaldvik Pass, saved as corridor-*.png) and prints renderer diagnostics for the performance report.
 // Set VISUAL_NO_CORRIDOR=1 to skip the corridor audit in this script (npm run test:corridor runs it alone).
@@ -264,6 +265,32 @@ try {
   // Look back at the car from the front quarter so the twin tracks trail away behind it.
   await setOrbit(0.5, 0.24, 7.2, 0.5);
   await shot('15-snow-tire-tracks');
+
+  // ---- 15b/15c Nitro exhaust flames: rear three-quarter in daylight and after dark. The car is
+  // driven up to speed with the autopilot first: from a standstill on snow the rear-wheel roost
+  // throws a spray cloud that hides the exhausts and says nothing about the nitro flames.
+  await page.evaluate(() => {
+    const s = window.__nivorun.session;
+    s.resetTo(s.spawnAtS(40, 0), 'reset');
+    window.__autopilot(s, 3.2, 80);
+    s.vehicle.nitro.reset();
+    for (let i = 0; i < 50; i++) s.update(1 / 60, { throttle: 1, brake: 0, steer: 0, handbrake: 0, nitro: 1 });
+  });
+  await setOrbit(Math.PI - 0.55, 0.2, 5.4, 0.35);
+  await page.keyboard.down('KeyW'); await page.keyboard.down('KeyN');
+  await shot('15b-nitro-flames-day');
+  await page.keyboard.up('KeyN'); await page.keyboard.up('KeyW');
+  await setWeather('after_dark', 1200);
+  await page.evaluate(() => {
+    const s = window.__nivorun.session;
+    s.vehicle.nitro.reset();
+    for (let i = 0; i < 45; i++) s.update(1 / 60, { throttle: 1, brake: 0, steer: 0, handbrake: 0, nitro: 1 });
+  });
+  await setOrbit(Math.PI - 0.55, 0.2, 5.4, 0.35);
+  await page.keyboard.down('KeyW'); await page.keyboard.down('KeyN');
+  await shot('15c-nitro-flames-night');
+  await page.keyboard.up('KeyN'); await page.keyboard.up('KeyW');
+  await setWeather('overcast', 1200);
 
   // ---- 3.1 Road-corridor audit (driver-perspective + overhead stations along the whole stage):
   // pauses the simulation, checks every visible carriageway pixel for conifer green / bark brown,

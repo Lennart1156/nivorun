@@ -7,6 +7,7 @@ import type { GroundProvider, GroundSample } from './Ground';
 import { createGroundSample } from './Ground';
 import { magic, loadGripFactor, relax } from './TireMath';
 import type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
+import { NITRO, NitroSystem } from './Nitro';
 
 export { neutralInput } from './VehicleTypes';
 export type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
@@ -64,6 +65,12 @@ export class VehiclePhysics {
   shiftTimer = 0;
   rpm = 950;
   boost = 0;
+  /** Nitro tank / boost state machine (see Nitro.ts). */
+  readonly nitro = new NitroSystem();
+  nitroFuel: number = NITRO.capacity;
+  nitroActive = false;
+  /** Smoothed 0..1 nitro strength used by the FX, camera and audio layers. */
+  nitroLevel = 0;
   throttle = 0;
   brake = 0;
   handbrake = 0;
@@ -209,6 +216,10 @@ export class VehiclePhysics {
     this.shiftTimer = 0;
     this.rpm = this.spec.engine.idleRpm;
     this.boost = 0;
+    this.nitro.reset();
+    this.nitroFuel = NITRO.capacity;
+    this.nitroActive = false;
+    this.nitroLevel = 0;
     this.steerAngle = 0;
     this.steerInput = 0;
     this.speed = 0;
@@ -386,11 +397,19 @@ export class VehiclePhysics {
     this.throttle = throttlePedal;
     this.brake = brakePedal;
 
+    // Nitro: burns while held with the throttle open in a forward gear, then recharges after a
+    // short delay. An empty tank cuts out and must refill before it can engage again.
+    this.nitro.step(dt, (input.nitro ?? 0) > 0.5, !inReverse && throttlePedal > 0.05);
+    this.nitroFuel = this.nitro.fuel;
+    this.nitroActive = this.nitro.active;
+    this.nitroLevel = this.nitro.level;
+
     // Automatic shift decisions use rpm before the current step's force update.
     if (auto && this.shiftTimer <= 0) {
       if (this.gear >= 1) {
         const rpmNow = this.computeRpm(this.gear, throttlePedal);
-        const upRpm = Math.min(6600, 2700 + throttlePedal * 3800);
+        // Nitro holds each gear a little longer so the extra torque is not cut short by a shift.
+        const upRpm = Math.min(6800, 2700 + throttlePedal * 3800 + this.nitroLevel * 420);
         const maxGear = spec.gearRatios.length;
         if (rpmNow > upRpm && this.gear < maxGear && this.forwardSpeed > 1.5) {
           this.gear++;
@@ -420,7 +439,9 @@ export class VehiclePhysics {
     const clutchOpen = this.shiftTimer > 0;
     const ratio = this.ratioFor(this.gear);
     const boostFactor = 1 + this.boost * eng.boostGain;
-    let crankTorque = this.torqueAt(this.rpm) * boostFactor * throttlePedal;
+    // Nitro adds a strong, short-lived torque bonus on top of the turbo boost.
+    const nitroFactor = 1 + this.nitroLevel * NITRO.torqueBonus;
+    let crankTorque = this.torqueAt(this.rpm) * boostFactor * nitroFactor * throttlePedal;
     // Soft rev limiter and reverse speed limit.
     if (this.rpm > eng.redlineRpm) {
       crankTorque *= 1 - smoothstep(eng.redlineRpm, eng.maxRpm, this.rpm) * 0.95;
@@ -456,7 +477,7 @@ export class VehiclePhysics {
     }
     this.dbg.crank = crankTorque;
     const axleTorque = (crankTorque - engineBrake) * ratio * spec.finalDrive * spec.drivetrainEfficiency;
-    this.engineLoad = clamp(throttlePedal * (0.55 + 0.45 * smoothstep(0.2, 1, this.boost || (this.rpm / eng.redlineRpm))), 0, 1);
+    this.engineLoad = clamp(throttlePedal * (0.55 + 0.45 * smoothstep(0.2, 1, Math.max(this.boost, this.nitroLevel) || (this.rpm / eng.redlineRpm))), 0, 1);
 
     // Split drive torque across driven wheels (open differentials, fixed AWD split).
     const frontShare = drv === 'FWD' ? 1 : drv === 'RWD' ? 0 : spec.awdFrontSplit;

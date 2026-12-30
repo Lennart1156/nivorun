@@ -69,7 +69,8 @@ export type ActionName =
   | 'pause'
   | 'lights'
   | 'fogLights'
-  | 'wipers';
+  | 'wipers'
+  | 'nitro';
 
 export interface ControlSettings {
   bindings: Record<ActionName, string>;
@@ -153,7 +154,7 @@ export const defaultSettings = (): Settings => {
       bindings: {
         throttle: 'KeyW', brake: 'KeyS', left: 'KeyA', right: 'KeyD', handbrake: 'Space',
         shiftUp: 'ShiftLeft', shiftDown: 'ControlLeft', camera: 'KeyC', reset: 'KeyR', pause: 'Escape',
-        lights: 'KeyL', fogLights: 'KeyJ', wipers: 'KeyV',
+        lights: 'KeyL', fogLights: 'KeyJ', wipers: 'KeyV', nitro: 'KeyN',
       },
       transmission: 'auto',
       steeringSensitivity: 1.0,

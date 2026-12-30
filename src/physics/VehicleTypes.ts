@@ -5,9 +5,11 @@ export interface VehicleInput {
   brake: number;
   steer: number; // +1 = left, -1 = right
   handbrake: number;
+  /** 0..1 nitro request (optional so existing drivers stay valid). */
+  nitro?: number;
 }
 
-export const neutralInput = (): VehicleInput => ({ throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+export const neutralInput = (): VehicleInput => ({ throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 });
 
 export interface WheelState {
   index: number;

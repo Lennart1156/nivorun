@@ -312,9 +312,22 @@ try {
   await page.keyboard.press('KeyV');
   await page.waitForFunction(() => window.__nivorun.session.wipersActive() === true && window.__nivorun.session.car.wipersOn === true, null, { timeout: 45000 });
   const wp1 = await page.evaluate(() => ({ active: window.__nivorun.session.wipersActive(), rot: window.__nivorun.session.car.wiperSweeps[0].rotation.y }));
-  await page.waitForTimeout(2200);
-  const wp2 = await page.evaluate(() => ({ rot: window.__nivorun.session.car.wiperSweeps[0].rotation.y, ctrl: window.__nivorun.session.wiperOverride }));
-  check('V switches the wipers on and they sweep over the windscreen', wp1.active && wp2.ctrl === true && Math.abs(wp2.rot - wp1.rot) > 0.005, `${wp1.rot.toFixed(3)} -> ${wp2.rot.toFixed(3)}`);
+  // The sweep is periodic, so two samples a fixed delay apart can land on the same phase (or no
+  // frame may finish) when software-GL frames are slow. Track the arm across real animation
+  // frames instead and require a clear sweep range.
+  const wp2 = await page.evaluate(() => new Promise((resolve) => {
+    const s = window.__nivorun.session;
+    let min = s.car.wiperSweeps[0].rotation.y, max = min, frames = 0;
+    const start = performance.now();
+    const tick = () => {
+      const r = s.car.wiperSweeps[0].rotation.y;
+      min = Math.min(min, r); max = Math.max(max, r); frames++;
+      if (max - min > 0.25 || frames >= 14 || performance.now() - start > 15000) resolve({ min, max, frames, ctrl: s.wiperOverride });
+      else requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }));
+  check('V switches the wipers on and they sweep over the windscreen', wp1.active && wp2.ctrl === true && wp2.max - wp2.min > 0.05, `sweep ${wp2.min.toFixed(3)}..${wp2.max.toFixed(3)} rad in ${wp2.frames} frames`);
   await page.keyboard.press('KeyV');
   await page.waitForFunction(() => window.__nivorun.session.wipersActive() === false, null, { timeout: 45000 });
   await page.waitForFunction(() => { const e = window.__nivorun; return !!e.mirrorRTs && !!e.session.car.mirrorMats.left.map && !!e.session.car.mirrorMats.right.map && !!e.session.car.mirrorMats.center.map; }, null, { timeout: 60000 });
@@ -347,6 +360,33 @@ try {
   await page.keyboard.up('KeyW');
   const kB = await page.evaluate(() => ({ kmh: window.__nivorun.session.vehicle.speedKmh, yaw: Math.atan2(-window.__nivorun.session.vehicle.forward.x, -window.__nivorun.session.vehicle.forward.z) }));
   check('keyboard W/A accelerates and steers', kB.kmh > kA.kmh + 3 && kB.yaw > kA.yaw + 0.01, JSON.stringify({ kA, kB }));
+  // Nitro (N): the tank drains, the boost engages, the HUD bar follows, then it recharges.
+  await page.keyboard.press('KeyR');
+  await page.waitForFunction(() => window.__nivorun.session.vehicle.speedKmh < 5, null, { timeout: 45000 });
+  await page.keyboard.down('KeyW');
+  await page.waitForFunction(() => window.__nivorun.session.vehicle.speedKmh > 12, null, { timeout: 45000 });
+  await page.keyboard.down('KeyN');
+  await page.waitForFunction(() => { const v = window.__nivorun.session.vehicle; return v.nitroActive && v.nitroFuel < 93 && v.nitroLevel > 0.5; }, null, { timeout: 30000 });
+  const n1 = await page.evaluate(() => {
+    const v = window.__nivorun.session.vehicle;
+    return {
+      fuel: v.nitroFuel, level: v.nitroLevel, active: v.nitroActive, kmh: v.speedKmh,
+      bar: document.getElementById('hud-nitro-fill')?.style.width ?? '',
+      lit: document.getElementById('hud-nitro-wrap')?.classList.contains('active') ?? false,
+    };
+  });
+  await page.keyboard.up('KeyN');
+  await page.keyboard.up('KeyW');
+  check('nitro engages from the keyboard, drains the tank and lights the HUD bar',
+    n1.active && n1.level > 0.5 && n1.fuel < 93 && parseFloat(n1.bar) > 0 && parseFloat(n1.bar) < 100 && n1.lit, JSON.stringify(n1));
+  // Fast-forward through the real session: the boost cancels and the tank refills after the delay.
+  const n2 = await page.evaluate((fuel0) => {
+    const s = window.__nivorun.session;
+    for (let i = 0; i < 240; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    const v = s.vehicle;
+    return { fuel: v.nitroFuel, active: v.nitroActive, level: v.nitroLevel, grew: v.nitroFuel > fuel0 };
+  }, n1.fuel);
+  check('nitro cancels on release and the tank recharges', !n2.active && n2.level < 0.05 && n2.grew, JSON.stringify(n2));
   // Browser resizing must keep the render canvas, camera aspect and layout in sync.
   const measureView = () => page.evaluate(() => {
     const e = window.__nivorun; const c = e.canvas;
@@ -479,6 +519,7 @@ try {
   const touchTap = async (sel, id, type) => mp.dispatchEvent(sel, type, { pointerId: id, pointerType: 'touch', isPrimary: id === 11, bubbles: true, button: 0 });
   await touchTap('[data-touch="gas"]', 11, 'pointerdown');
   await touchTap('[data-touch="left"]', 12, 'pointerdown');
+  await touchTap('[data-touch="nitro"]', 13, 'pointerdown');
   const touchIn = await mp.evaluate(() => ({ ...window.__nivorun.input.touch }));
   await mp.waitForTimeout(300);
   await mp.evaluate(() => { const s = window.__nivorun.session; for (let i = 0; i < 60; i++) s.update(1 / 60, { throttle: 1, brake: 0, steer: 1, handbrake: 0 }); });
@@ -487,10 +528,11 @@ try {
   await mp.screenshot({ path: join(SHOTS, 'e2e-mobile-hud.png') });
   await touchTap('[data-touch="gas"]', 11, 'pointerup');
   await touchTap('[data-touch="left"]', 12, 'pointerup');
+  await touchTap('[data-touch="nitro"]', 13, 'pointerup');
   await mp.waitForTimeout(300);
   const touchUp = await mp.evaluate(() => ({ ...window.__nivorun.input.touch }));
-  const msw = await mp.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, btns: [...document.querySelectorAll('#touch-controls button')].every((b) => b.getBoundingClientRect().right <= innerWidth + 0.5) }));
-  check('touch controls appear and drive (gas + steer)', touchIn.throttle === 1 && touchIn.steer === 1 && touchUp.throttle === 0 && touchUp.steer === 0 && kmhMobile > 5, `kmh=${kmhMobile.toFixed(1)}`);
+  const msw = await mp.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: innerWidth, btns: [...document.querySelectorAll('#touch-controls button')].map((b) => Math.round(b.getBoundingClientRect().right)).every((r) => r <= innerWidth + 0.5) }));
+  check('touch controls appear and drive (gas + steer + nitro)', touchIn.throttle === 1 && touchIn.steer === 1 && touchIn.nitro === 1 && touchUp.throttle === 0 && touchUp.steer === 0 && touchUp.nitro === 0 && kmhMobile > 5, `kmh=${kmhMobile.toFixed(1)} nitro=${touchIn.nitro}`);
   check('touch bar fits 390 px width without overflow', msw.sw <= msw.iw && msw.btns, JSON.stringify(msw));
   check('no console errors, page errors or failed requests on mobile', merr.length === 0, merr.slice(0, 3).join(' | '));
   check('no console warnings on mobile', mwarn.length === 0, mwarn.slice(0, 3).join(' | '));

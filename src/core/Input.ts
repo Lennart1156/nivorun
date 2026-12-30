@@ -7,6 +7,7 @@ export interface TouchState {
   brake: number;
   steer: number;
   handbrake: number;
+  nitro: number;
 }
 
 export interface InputFrame {
@@ -14,6 +15,8 @@ export interface InputFrame {
   brake: number;
   steer: number;
   handbrake: number;
+  /** 0..1 nitro request (KeyN, gamepad B / Circle, touch NITRO button). */
+  nitro: number;
   shiftUp: boolean;
   shiftDown: boolean;
   source: 'keyboard' | 'gamepad' | 'touch';
@@ -33,7 +36,7 @@ export class InputManager {
   private readonly latched = new Set<ActionName>();
   private readonly bindings: () => ControlSettings;
   private steer = 0;
-  private touch: TouchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
+  private touch: TouchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
   private touchActive = false;
   private pointerDX = 0;
   private pointerDY = 0;
@@ -232,6 +235,7 @@ export class InputManager {
     const ctrl = this.bindings();
     this.vibrationEnabled = ctrl.vibration;
     let throttle = 0, brake = 0, rawSteer = 0, handbrake = 0;
+    let nitro = 0;
     let gpConnected = false;
     let touchUsed = false;
     let gamepadUsed = false;
@@ -266,6 +270,7 @@ export class InputManager {
       if (this.actionDown('left')) rawSteer += 1;
       if (this.actionDown('right')) rawSteer -= 1;
       if (this.actionDown('handbrake')) handbrake = 1;
+      if (this.actionDown('nitro')) nitro = 1;
 
       // gamepad
       try {
@@ -291,6 +296,7 @@ export class InputManager {
             if (left) rawSteer = Math.max(rawSteer, 1);
             if (right) rawSteer = Math.min(rawSteer, -1);
             if (aBtn) handbrake = 1;
+            if (gp.buttons[1]?.pressed) nitro = 1; // B / Circle
           }
           // Digital buttons the keyboard does not cover are tracked here.
           const edge = (idx: number, prev: boolean): boolean => {
@@ -310,12 +316,13 @@ export class InputManager {
       }
 
       // touch
-      if (this.touchActive && (this.touch.throttle > 0 || this.touch.brake > 0 || Math.abs(this.touch.steer) > 0 || this.touch.handbrake > 0)) {
+      if (this.touchActive && (this.touch.throttle > 0 || this.touch.brake > 0 || Math.abs(this.touch.steer) > 0 || this.touch.handbrake > 0 || this.touch.nitro > 0)) {
         touchUsed = true;
         throttle = Math.max(throttle, this.touch.throttle);
         brake = Math.max(brake, this.touch.brake);
         if (Math.abs(this.touch.steer) > 0.01) rawSteer = clamp(rawSteer + this.touch.steer, -1, 1);
         handbrake = Math.max(handbrake, this.touch.handbrake);
+        if (this.touch.nitro > 0) nitro = 1;
       }
     }
 
@@ -336,7 +343,7 @@ export class InputManager {
 
     const source: InputFrame['source'] = touchUsed ? 'touch' : gamepadUsed ? 'gamepad' : 'keyboard';
     const frame: InputFrame = {
-      throttle, brake, steer: this.steer, handbrake, shiftUp: false, shiftDown: false, source,
+      throttle, brake, steer: this.steer, handbrake, nitro, shiftUp: false, shiftDown: false, source,
       pointerDX: this.pointerDX, pointerDY: this.pointerDY, wheel: this.wheelDelta, gamepadConnected: gpConnected, vibrate: false,
     };
     this.pointerDX = 0;

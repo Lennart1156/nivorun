@@ -82,6 +82,7 @@ export const installUiFlow = (): void => {
               <div class="cluster-bars">
                 <div class="cbar rpm"><i id="hud-rpm-fill"></i></div>
                 <div class="cbar boost" id="hud-boost-wrap"><i id="hud-boost-fill"></i></div>
+                <div class="cbar nitro" id="hud-nitro-wrap"><i id="hud-nitro-fill"></i></div>
                 <div class="cbar pedals"><i id="hud-throttle-fill"></i><i id="hud-brake-fill"></i></div>
               </div>
             </div>
@@ -97,7 +98,7 @@ export const installUiFlow = (): void => {
             <button data-touch="right" aria-label="Steer right">▶</button>
           </div>
           <div class="touch-pedals">
-            <div class="touch-small"><button data-action="hud-camera">CAM</button><button data-action="hud-reset">RESET</button></div>
+            <div class="touch-small"><button data-action="hud-camera">CAM</button><button data-action="hud-reset">RESET</button><button class="t-nitro" data-touch="nitro">NITRO</button></div>
             <button class="t-brake" data-touch="brake">BRAKE</button>
             <button class="t-gas" data-touch="gas">GAS</button>
             <button class="t-hb" data-touch="handbrake">HANDBRAKE</button>
@@ -205,6 +206,14 @@ export const installUiFlow = (): void => {
     const bw = Math.round(Math.max(0, Math.min(1, h.boost)) * 1000) / 10;
     if (bw !== this.boostWidth) { this.$('hud-boost-fill').style.width = `${bw}%`; this.boostWidth = bw; }
     this.$('hud-boost-wrap').classList.toggle('hidden', !h.hasTurbo);
+    const nw = Math.round(Math.max(0, Math.min(1, h.nitro)) * 1000) / 10;
+    if (nw !== this.nitroWidth) { this.$('hud-nitro-fill').style.width = `${nw}%`; this.nitroWidth = nw; }
+    if (h.nitroActive !== this.nitroActive) {
+      const wrap = this.$('hud-nitro-wrap');
+      wrap.classList.toggle('active', h.nitroActive);
+      wrap.classList.toggle('empty', h.nitro < 0.15);
+      this.nitroActive = h.nitroActive;
+    }
     const tw = Math.round(h.throttle * 100);
     if (tw !== this.thrWidth) { this.$('hud-throttle-fill').style.width = `${tw}%`; this.thrWidth = tw; }
     const bw2 = Math.round(h.brake * 100);
@@ -245,7 +254,7 @@ export const installUiFlow = (): void => {
     hints.classList.toggle('hidden', touchNow);
     const hintText = h.mode === 'drift'
       ? 'HOLD A SLIDE · GRACE 0.85S · C CAMERA · L LIGHTS · R RESET · ESC PAUSE'
-      : 'W/S THROTTLE · BRAKE   A/D STEER   SPACE HANDBRAKE   C CAMERA   L LIGHTS   J FOG   V WIPERS   R RESET   ESC PAUSE';
+      : 'W/S THROTTLE · BRAKE   A/D STEER   SPACE HANDBRAKE   N NITRO   C CAMERA   L LIGHTS   J FOG   V WIPERS   R RESET   ESC PAUSE';
     this.setText('hud-hints', hintText);
 
     // Countdown
@@ -523,6 +532,7 @@ export const installUiFlow = (): void => {
       brake: t.has('brake') ? 1 : 0,
       steer: (t.has('left') ? 1 : 0) - (t.has('right') ? 1 : 0),
       handbrake: t.has('handbrake') ? 1 : 0,
+      nitro: t.has('nitro') ? 1 : 0,
     };
     this.engine.onTouch({ ...this.touchState });
   };

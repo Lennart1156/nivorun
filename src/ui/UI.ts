@@ -27,6 +27,9 @@ export interface HudData {
   handbrake: number;
   boost: number;
   hasTurbo: boolean;
+  /** Nitro tank 0..1 and whether the boost is burning. */
+  nitro: number;
+  nitroActive: boolean;
   surfaceName: string;
   surfaceId: string;
   drifting: boolean;
@@ -81,7 +84,7 @@ export interface DiagData {
 export const ACTION_LABELS: Record<ActionName, string> = {
   throttle: 'Throttle', brake: 'Brake / Reverse', left: 'Steer Left', right: 'Steer Right', handbrake: 'Handbrake',
   shiftUp: 'Shift Up', shiftDown: 'Shift Down', camera: 'Camera', reset: 'Reset Car', pause: 'Pause',
-  lights: 'Headlights', fogLights: 'Fog Lights', wipers: 'Wipers',
+  lights: 'Headlights', fogLights: 'Fog Lights', wipers: 'Wipers', nitro: 'Nitro Boost',
 };
 
 export const KEY_NAMES: Record<string, string> = {
@@ -145,12 +148,14 @@ export class UI {
   speedArcOffset = -1;
   rpmWidth = -1;
   boostWidth = -1;
+  nitroWidth = -1;
+  nitroActive = false;
   thrWidth = -1;
   brkWidth = -1;
   driftMarker = -1;
   progWidth = -1;
   driftTimeWidth = -1;
-  touchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0 };
+  touchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
   activeTouches = new Set<string>();
 
   constructor(engine: Engine) {

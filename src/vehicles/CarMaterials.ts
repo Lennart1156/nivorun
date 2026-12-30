@@ -141,10 +141,14 @@ export interface PaintFinishDef {
  * - matte: flat diffuse finish, almost no clearcoat and soft reflections
  */
 export const FINISH_DEFS: Record<PaintFinish, PaintFinishDef> = {
-  metallic: { metalness: 0.78, roughness: 0.34, clearcoat: 1.0, clearcoatRoughness: 0.04, flake: 0.09, envMapIntensity: 1.35, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
-  gloss: { metalness: 0.22, roughness: 0.16, clearcoat: 1.0, clearcoatRoughness: 0.028, flake: 0.02, envMapIntensity: 1.35, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
-  pearl: { metalness: 0.46, roughness: 0.23, clearcoat: 1.0, clearcoatRoughness: 0.034, flake: 0.055, envMapIntensity: 1.5, iridescence: 0.42, iridescenceIOR: 1.9, pearlTint: 0.1 },
-  matte: { metalness: 0.2, roughness: 0.58, clearcoat: 0.16, clearcoatRoughness: 0.48, flake: 0.015, envMapIntensity: 0.85, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+  // Reflection strength is kept moderate on purpose: with a full-strength snow/sky environment
+  // map an up-facing panel (roof, bonnet) mirrored the white snow so strongly that the roof
+  // visually vanished against the background. These values keep the body colour readable on
+  // every panel while keeping a glossy clearcoat highlight.
+  metallic: { metalness: 0.56, roughness: 0.42, clearcoat: 1.0, clearcoatRoughness: 0.06, flake: 0.09, envMapIntensity: 0.9, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+  gloss: { metalness: 0.2, roughness: 0.2, clearcoat: 1.0, clearcoatRoughness: 0.035, flake: 0.02, envMapIntensity: 1.0, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
+  pearl: { metalness: 0.4, roughness: 0.27, clearcoat: 1.0, clearcoatRoughness: 0.045, flake: 0.055, envMapIntensity: 1.05, iridescence: 0.42, iridescenceIOR: 1.9, pearlTint: 0.1 },
+  matte: { metalness: 0.2, roughness: 0.58, clearcoat: 0.16, clearcoatRoughness: 0.48, flake: 0.015, envMapIntensity: 0.8, iridescence: 0, iridescenceIOR: 1.3, pearlTint: 0 },
 };
 
 /** Physical glass parameters shared by windscreen, side and rear glass (PBR, not a blue overlay). */

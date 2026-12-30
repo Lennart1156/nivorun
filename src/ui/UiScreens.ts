@@ -68,7 +68,7 @@ export const installUiScreens = (): void => {
             <span class="paint-dot" style="background:#${color.hex.toString(16).padStart(6, '0')}"></span>
             <div><small>ACTIVE MACHINE · ${esc(car.year)}</small><b>${esc(car.brand)} ${esc(car.name)}</b><span>${esc(car.tagline)} · ${vehiclePowerHp(car)} HP · ${car.drivetrain}</span></div>
           </div>
-          <div class="menu-hints">W/S THROTTLE &amp; BRAKE · A/D STEER · SPACE HANDBRAKE · SHIFT/CTRL GEARS · C CAMERAS · L LIGHTS · J FOG · V WIPERS · R RESET · ESC PAUSE</div>
+          <div class="menu-hints">W/S THROTTLE &amp; BRAKE · A/D STEER · SPACE HANDBRAKE · SHIFT/CTRL GEARS · N NITRO · C CAMERAS · L LIGHTS · J FOG · V WIPERS · R RESET · ESC PAUSE</div>
         </div>
       </div>`;
   };

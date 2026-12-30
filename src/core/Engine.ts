@@ -258,8 +258,9 @@ export class Engine {
     const garage = this.currentOrbitFor === 'garage';
     const centre = s.vehicle.position;
     this.orbitAngle += dt * (garage ? 0.22 : 0.085);
-    const radius = garage ? 7.6 : 8.8;
-    const height = garage ? 1.55 : 1.9;
+    const radius = garage ? 7.4 : 8.8;
+    // A raised three-quarter showroom angle: the roof, glasshouse and wheel arches read clearly.
+    const height = garage ? 2.75 : 2.95;
     const a = this.orbitAngle;
     const px = centre.x + Math.sin(a) * radius;
     const pz = centre.z + Math.cos(a) * radius;
@@ -268,7 +269,8 @@ export class Engine {
     if (py < gh) py = gh;
     cam.position.set(px, py, pz);
     cam.up.set(0, 1, 0);
-    cam.lookAt(centre.x, centre.y + (garage ? 0.42 : 0.62), centre.z);
+    cam.lookAt(centre.x, centre.y + (garage ? 0.34 : 0.55), centre.z);
+    cam.near = 0.15;
     cam.fov = damp(cam.fov, garage ? 34 : 40, 4, dt);
     cam.updateProjectionMatrix();
   }
@@ -656,11 +658,11 @@ export class Engine {
           this.rig.orbit(frame.pointerDX, frame.pointerDY, frame.wheel);
         }
       }
-      session.update(dt, { throttle: frame.throttle, brake: frame.brake, steer: frame.steer, handbrake: frame.handbrake });
+      session.update(dt, { throttle: frame.throttle, brake: frame.brake, steer: frame.steer, handbrake: frame.handbrake, nitro: frame.nitro });
       this.processEvents();
       if (this.state === 'playing' || this.state === 'results') {
         const slip = clamp(Math.abs(session.vehicle.driftAngle) * 1.4 + session.vehicle.wheels[2].wheelspin * 0.5, 0, 1);
-        this.rig.update(dt, session.vehicle, this.settings.camera, (x, z) => session.groundHeightAt(x, z), session.vehicle.speedKmh / 130, slip, session.vehicle.steerInput);
+        this.rig.update(dt, session.vehicle, this.settings.camera, (x, z) => session.groundHeightAt(x, z), session.vehicle.speedKmh / 130, slip, session.vehicle.steerInput, session.vehicle.nitroLevel);
       }
     } else if (session) {
       // Menu preview, paused, results: keep visuals alive but do not simulate.

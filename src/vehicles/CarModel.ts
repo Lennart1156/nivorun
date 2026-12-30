@@ -10,6 +10,7 @@ import { BodyKey, styleOf, keyAt, Bucket, _m4, _e, _q, _v, prep, place, rb, bx, 
 import { buildStyleExterior } from './CarStyleExterior';
 import { installCarVisualParts } from './CarVisualParts';
 import { createCarMaterials } from './CarMaterials';
+import { NitroFX } from './NitroFX';
 
 export interface CarVisualOptions {
   shadows?: boolean;
@@ -35,6 +36,8 @@ export class CarVisual {
   readonly spots: THREE.SpotLight[] = [];
   /** Additive headlight cones, visible in snow and fog. */
   readonly beams: THREE.Mesh[] = [];
+  /** 3D nitro exhaust flames, glow, boost light and world-space embers. */
+  readonly nitroFx: NitroFX;
   /** Live mirror glass materials, filled with render-target textures by the engine. */
   readonly mirrorMats: Record<'left' | 'right' | 'center', THREE.MeshBasicMaterial> = {
     left: new THREE.MeshBasicMaterial({ color: 0x0b0f15 }),
@@ -209,8 +212,9 @@ export class CarVisual {
         const m1x = lerp(c.bx, c.tx, 0.38) * 1.025, m1y = lerp(c.by, c.ty, 0.38) - 0.01;
         const m2x = lerp(c.bx, c.tx, 0.75) * 1.02, m2y = lerp(c.by, c.ty, 0.75) - 0.006;
         const pts: [number, number][] = [
-          [c.bx, c.by], [m1x, m1y], [m2x, m2y], [c.tx, c.ty - 0.035], [c.tx * 0.52, c.ty + 0.006], [0, c.ty + 0.028],
-          [-c.tx * 0.52, c.ty + 0.006], [-c.tx, c.ty - 0.035], [-m2x, m2y], [-m1x, m1y], [-c.bx, c.by],
+          // The glass canopy stays below the painted roof panel so the two never share depth.
+          [c.bx, c.by], [m1x, m1y], [m2x, m2y], [c.tx, c.ty - 0.052], [c.tx * 0.52, c.ty - 0.066], [0, c.ty - 0.072],
+          [-c.tx * 0.52, c.ty - 0.066], [-c.tx, c.ty - 0.052], [-m2x, m2y], [-m1x, m1y], [-c.bx, c.by],
         ];
         for (let col = 0; col < cols; col++) {
           pos.push(pts[col][0], pts[col][1], z);
@@ -258,10 +262,12 @@ export class CarVisual {
         this.geometries.push(g);
       };
       overlay(cabin.zRoofFront - 0.04, cabin.zRoofRear + 0.04, (tx, ty) => [
-        [tx + 0.022, ty - 0.02], [tx * 0.56 + 0.016, ty + 0.032], [0, ty + 0.054], [-tx * 0.56 - 0.016, ty + 0.032], [-tx - 0.022, ty - 0.02],
+        [tx + 0.032, ty - 0.05], [tx * 0.56 + 0.018, ty + 0.03], [0, ty + 0.056], [-tx * 0.56 - 0.018, ty + 0.03], [-tx - 0.032, ty - 0.05],
       ], paint, 10);
+      // Headliner sits well below the roof skin: a 10-12 cm gap keeps the roof in front of it even
+      // with 16-bit depth buffers, so the cabin never shows through the roof.
       overlay(cabin.zRoofFront + 0.08, cabin.zRoofRear - 0.05, (tx, ty) => [
-        [tx * 0.92, ty - 0.07], [0, ty - 0.025], [-tx * 0.92, ty - 0.07],
+        [tx * 0.9, ty - 0.122], [0, ty - 0.07], [-tx * 0.9, ty - 0.122],
       ], interior, 8);
     }
 
@@ -465,10 +471,10 @@ export class CarVisual {
       const aTop = cabinAt(cabin.zRoofFront + 0.06);
       const aBaseI = baseAtZ(cabin.zWsBase + 0.06);
       for (const sx of [-1, 1]) {
-        beam(interior, sx * (aBaseI.x * 0.9), aBaseI.y + 0.03, cabin.zWsBase + 0.08, sx * (roofHalf * 0.92), aTop.ty - 0.07, cabin.zRoofFront + 0.07, 0.078, 0.05);
-        rb(interior, 0.3, 0.022, 0.13, sx * roofHalf * 0.45, aTop.ty - 0.055, cabin.zRoofFront + 0.14, 0.01, -0.12, 0, 0, 1);
+        beam(interior, sx * (aBaseI.x * 0.9), aBaseI.y + 0.03, cabin.zWsBase + 0.08, sx * (roofHalf * 0.92), aTop.ty - 0.09, cabin.zRoofFront + 0.07, 0.078, 0.05);
+        rb(interior, 0.3, 0.022, 0.13, sx * roofHalf * 0.45, aTop.ty - 0.118, cabin.zRoofFront + 0.14, 0.01, -0.12, 0, 0, 1);
       }
-      beam(interior, -(roofHalf * 0.93), aTop.ty - 0.06, cabin.zRoofFront + 0.06, roofHalf * 0.93, aTop.ty - 0.06, cabin.zRoofFront + 0.06, 0.12, 0.07);
+      beam(interior, -(roofHalf * 0.93), aTop.ty - 0.12, cabin.zRoofFront + 0.06, roofHalf * 0.93, aTop.ty - 0.12, cabin.zRoofFront + 0.06, 0.12, 0.07);
       // seats
       const seatX = 0.37;
       for (const sx of [-1, 1]) {
@@ -643,6 +649,10 @@ export class CarVisual {
       this.root.add(wb.pivot);
       this.wheels.push({ pivot: wb.pivot, spin: wb.spin, side });
     }
+
+    // -------------------------------------------------------------- nitro exhaust FX
+    this.nitroFx = new NitroFX(spec);
+    this.body.add(this.nitroFx.group);
 
     // -------------------------------------------------------------- headlights + additive light cones
     if (opts.spotlights) {

@@ -85,6 +85,7 @@ export class CameraRig {
   /**
    * @param groundAt optional height lookup for camera collision with terrain
    * @param slip 0..1 lateral sliding amount for extra shake
+   * @param nitro 0..1 nitro strength: small FOV kick, slight pull-back and controlled shake
    */
   update(
     dt: number,
@@ -94,6 +95,7 @@ export class CameraRig {
     speedNorm: number,
     slip: number,
     steerSmooth: number,
+    nitro = 0,
   ): void {
     this.time += dt;
     const cam = this.camera;
@@ -111,7 +113,8 @@ export class CameraRig {
     this.speedFov = damp(this.speedFov, clamp(speedNorm, 0, 1.2), 2.2, dt);
 
     let fovBase = 56;
-    let near = 0.1;
+    // Keep the near plane as far out as the view allows: depth precision scales with near/far.
+    let near = 0.2;
 
     if (this.mode === 'cockpit') {
       near = 0.06;
@@ -140,7 +143,7 @@ export class CameraRig {
       cam.position.y += bob;
       cam.rotateZ(vehicle.accelLong * 0.012 - vehicle.driftAngle * 0.04);
     } else if (this.mode === 'hood') {
-      near = 0.1;
+      near = 0.12;
       fovBase = 58;
       // Mounted just ahead of the windscreen base so the bonnet and lamp pod sit low in frame.
       const wsb = spec.bodyStyle === 'coupe' ? -0.5 : spec.bodyStyle === 'hatch' ? -0.72 : -0.8;
@@ -152,7 +155,7 @@ export class CameraRig {
       cam.up.set(0, 1, 0).applyQuaternion(q);
       cam.lookAt(_v);
     } else if (this.mode === 'bumper') {
-      near = 0.08;
+      near = 0.12;
       fovBase = 64;
       _off.set(0, 0.34 - 0.62, bodyOffsetZ - L * 0.5 - 0.24);
       _p.copy(_off).applyQuaternion(q).add(carPos);
@@ -161,6 +164,7 @@ export class CameraRig {
       cam.up.set(0, 1, 0).applyQuaternion(q);
       cam.lookAt(_v);
     } else if (this.mode === 'free') {
+      near = 0.18;
       fovBase = 46;
       // Orbit around the car. The car keeps driving; the camera stays on it.
       this.freePitch = clamp(this.freePitch, 0.04, 1.35);
@@ -199,7 +203,7 @@ export class CameraRig {
       while (d < -Math.PI) d += Math.PI * 2;
       this.yaw += d * (1 - Math.exp(-dt * 5.0));
       const speedPull = clamp(speedNorm, 0, 1);
-      const dist = (6.7 + speedPull * 1.45) * distMul;
+      const dist = (6.7 + speedPull * 1.45 + nitro * 0.55) * distMul;
       const height = (1.78 + speedPull * 0.22) * heightMul + 0.28;
       const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
       // Behind the car: forward = (-sin(yaw), -cos(yaw)), so behind = (+sin, +cos).
@@ -227,7 +231,8 @@ export class CameraRig {
 
     // Camera shake: speed rumble, slide, impacts.
     this.shakeImpulse = Math.max(0, this.shakeImpulse - dt * 2.2);
-    const shakeAmt = shakeMul * (this.shakeImpulse * 0.26 + slip * 0.016 * Math.min(1, speedNorm * 2) + (vehicle.surface === 'gravel' ? 0.014 * speedNorm * (vehicle.onRoad ? 1 : 0) : 0));
+    const nitroShake = nitro * 0.018 * (this.mode === 'cockpit' ? 0.45 : 1);
+    const shakeAmt = shakeMul * (this.shakeImpulse * 0.26 + slip * 0.016 * Math.min(1, speedNorm * 2) + nitroShake + (vehicle.surface === 'gravel' ? 0.014 * speedNorm * (vehicle.onRoad ? 1 : 0) : 0));
     if (this.mode !== 'free' && shakeAmt > 0.0005) {
       const t = this.time * 37;
       this.shakeVec.set(Math.sin(t * 1.13) + Math.sin(t * 2.7) * 0.5, Math.sin(t * 1.71 + 1.3) + Math.sin(t * 3.1) * 0.4, 0);
@@ -238,7 +243,7 @@ export class CameraRig {
 
     // Speed FOV: widen with velocity; cockpit/hood/bumper get a little extra.
     this.baseFov = fovBase;
-    const targetFov = (fovBase + this.speedFov * 9) * fovMul;
+    const targetFov = (fovBase + this.speedFov * 9 + nitro * 5.5) * fovMul;
     cam.fov = damp(cam.fov, targetFov, 5, dt);
     if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
     cam.updateProjectionMatrix();

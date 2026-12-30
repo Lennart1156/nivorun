@@ -22,6 +22,8 @@ export class AudioEngine {
   private intakeFilter: BiquadFilterNode | null = null;
   private turboOsc: OscillatorNode | null = null;
   private turboGain: GainNode | null = null;
+  private nitroGain: GainNode | null = null;
+  private nitroFilter: BiquadFilterNode | null = null;
   private tireGain: GainNode | null = null;
   private tireFilter: BiquadFilterNode | null = null;
   private skidGain: GainNode | null = null;
@@ -176,6 +178,18 @@ export class AudioEngine {
     this.turboOsc = turboOsc;
     this.turboGain = turboGain;
 
+    // Nitro roar: resonant bandpass noise that swells while the boost burns
+    const nitroFilter = ctx.createBiquadFilter();
+    nitroFilter.type = 'bandpass';
+    nitroFilter.frequency.value = 620;
+    nitroFilter.Q.value = 0.7;
+    const nitroGain = ctx.createGain();
+    nitroGain.gain.value = 0;
+    const nitroSrc = this.loopNoise();
+    if (nitroSrc) { nitroSrc.connect(nitroFilter); nitroFilter.connect(nitroGain); nitroGain.connect(master); }
+    this.nitroFilter = nitroFilter;
+    this.nitroGain = nitroGain;
+
     // ------------------------------------------------------------------ tyres
     const tireFilter = ctx.createBiquadFilter();
     tireFilter.type = 'bandpass';
@@ -309,6 +323,7 @@ export class AudioEngine {
       smooth(this.engineGain!.gain, 0, 0.08);
       smooth(this.intakeGain!.gain, 0, 0.08);
       smooth(this.turboGain!.gain, 0, 0.08);
+      if (this.nitroGain) smooth(this.nitroGain.gain, 0, 0.08);
       smooth(this.tireGain!.gain, 0, 0.08);
       smooth(this.skidGain!.gain, 0, 0.08);
       smooth(this.windGain!.gain, 0, 0.1);
@@ -341,6 +356,14 @@ export class AudioEngine {
       smooth(this.turboGain!.gain, vehicle.boost * (0.012 + throttle * 0.02) * s.engine, 0.07);
     } else {
       smooth(this.turboGain!.gain, 0, 0.1);
+    }
+
+    // Nitro roar + hiss: a hard-edged bandpass swell that tracks the boost level
+    if (this.nitroGain && this.nitroFilter) {
+      const nl = clamp(vehicle.nitroLevel, 0, 1);
+      smooth(this.nitroGain.gain, nl * (0.11 + throttle * 0.1) * s.engine, 0.05);
+      smooth(this.nitroFilter.frequency, 480 + rpmN * 700 + nl * 1200, 0.06);
+      smooth(this.nitroFilter.Q, 0.6 + nl * 1.1, 0.08);
     }
 
     // Tyres: rolling texture + slide howl

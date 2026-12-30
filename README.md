@@ -45,6 +45,21 @@ lettering, five rim styles, centre caps, lug nuts, brake discs and calipers; and
 with dashboard, live instrument display, steering wheel, seats, roll cage and rear-view mirror.
 All three cars remain original fictional designs.
 
+### Nitro boost (NIVORUN 4.0)
+- **Gameplay:** hold the nitro control (default **N**, gamepad **B / Circle**, touch **NITRO**) with
+  the throttle open in a forward gear. A full tank gives about 3.3 s of +50 % crank torque; the
+  tank then refills at 10 units/s after a 1.2 s pause, and an empty tank must recharge to the
+  minimum before it can fire again. Nitro is cancelled in reverse, with the throttle closed and on
+  reset, and it adds no grip or downforce, so drifting and handling stay the same.
+- **3D effects:** every exhaust tip carries layered additive flames (blue-white core, orange outer
+  plume) that flicker and lengthen with boost strength, a soft glow sprite, a blue boost light that
+  lights the snow and bumper at night, and world-space ember / unburnt-gas particles that trail
+  behind the car and react to its velocity. Flames start at the real exhaust tip positions of each
+  car (twin tips on the Vargen R-7 and Nordkapp S, single tip on the Fjelldal 240 RS).
+- **Feel & feedback:** HUD nitro bar in the cluster (also shown in the minimal cockpit HUD), boost
+  micro-bar on the dashboard cluster, nitro roar layer in the synthesized engine audio, a small
+  camera FOV kick, slight chase pull-back and controlled shake, and the exhaust light.
+
 ### Garage
 - Live 3D inspection of each car with orbiting camera, studio lighting and stats (power, grip,
   drift, stability).
@@ -111,6 +126,7 @@ for master, engine, tyres, wind, ambience and effects.
 | Headlights (low / high / off) | L | — | — |
 | Fog lights | J | — | — |
 | Wipers (override) | V | — | — |
+| Nitro boost (hold) | N | B / Circle (button 1) | NITRO |
 
 Keys can be rebound in Settings → Controls. URL parameters `?quality=low|medium|high|ultra` and
 `?adaptive=0` override the saved preset for low-power devices or QA.
@@ -128,6 +144,15 @@ Keys can be rebound in Settings → Controls. URL parameters `?quality=low|mediu
   scratch roughness map, sculpted mirror housings, soft volumetric headlight cones, darker
   mountain silhouettes with rim light, a moon disc with halo, soft-edged aurora curtains,
   cracked asphalt, stronger surface-specific tyre tracks and snow spray.
+- **4.0 vehicle realism and nitro:** the paint reflection strength was rebalanced (metallic 0.56 /
+  roughness 0.42, gloss 0.20 / 0.20, pearl 0.40 / 0.27, reduced envMapIntensity) so up-facing panels
+  such as the roof keep their body colour against the bright snow instead of mirroring it white;
+  the glass canopy now sits below the painted roof skin and the headliner 10-12 cm below it, so the
+  roof always renders in front of the cabin. The garage / main-menu preview camera orbits from a
+  raised three-quarter angle. Camera near planes were widened where the view allows (chase 0.20,
+  hood / bumper 0.12, orbit 0.18, preview 0.15; cockpit stays 0.06) for better depth precision.
+  Exhaust flames, boost light, ember particles, nitro physics, HUD bar, audio roar and camera
+  feedback were added (see Nitro boost above).
 - **3.2 endless world stability:** road stations map to exact path samples (no index drift at any
   distance), chunks are generated in the background with a minimum 700 m build-ahead, ground
   projection tracks the road section under the car even where two sections pass close, ground
@@ -353,8 +378,14 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
   final driver-perspective station. The overhead mask is inset 0.25 m from the asphalt edge
   (±4.35 m), so snow poles, rails and the bank crest are not audited; the corridor rule itself
   keeps every tree, rock and bush centre at least `4.6 + 2.2 + radius` m from the centreline.
-- The Fjelldal 240 RS shows a raised rear panel behind the roof in the garage preview. This is
-  unchanged from 3.0 (`shots/` is not in the repository; see the visual QA report, section 8).
+- The "open roof" look of the 3.1/3.2 builds (listed as a raised rear panel / see-through cabin
+  on the Fjelldal 240 RS) was diagnosed in 4.0: the roof geometry was complete, but the metallic
+  paint mirrored the bright snow so strongly that the roof read as missing, and the glass canopy
+  and headliner sat only 3-7 cm below the roof skin. 4.0 lowers the paint reflection strength,
+  moves the canopy and headliner below the roof skin and raises the preview camera; see the 4.0
+  part of `docs/VISUAL_QA_REPORT.md` for the captures.
+- Nitro heat shimmer is not a screen-space refraction pass. It is shown with layered animated
+  additive plumes and rising ember particles, so it costs no extra full-screen buffer.
 - Mirror housings are static; mirrors can be switched on/off in Settings, not aimed per pixel.
 - Synchronous npm 11 `npm install` without a lockfile failed in CI with `edgesOut`. The fix is a
   committed `package-lock.json` generated on Node 22 plus `npm ci`; no npm version upgrade is

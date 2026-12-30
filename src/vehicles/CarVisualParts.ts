@@ -252,11 +252,13 @@ export const installCarVisualParts = (): void => {
     if (this.dashTimer <= 0 || gear !== this.lastGear) {
       this.dashTimer = 0.08;
       this.lastGear = gear;
-      this.drawDash(v.speedKmh, v.rpm, v.boost, gear, v.throttle, this.spec.engine.redlineRpm, {
+      this.drawDash(v.speedKmh, v.rpm, Math.max(v.boost, v.nitroLevel), gear, v.throttle, this.spec.engine.redlineRpm, {
         handbrake: v.handbrake > 0.3, high: mode === 2, lightsOn: beam.on, brake: braking && v.gear !== -1,
         left: v.steerInput > 0.55, right: v.steerInput < -0.55,
       });
     }
+    // nitro flames, boost light and world-space embers (after the root pose is current)
+    this.nitroFx.update(dt, v.nitroLevel, v.nitroActive, v.quaternion, v.velocity);
   };
 
   CarVisual.prototype.updateIdle = function (this: CarVisual, dt: number): void {
@@ -277,6 +279,7 @@ export const installCarVisualParts = (): void => {
   };
 
   CarVisual.prototype.dispose = function (this: CarVisual): void {
+    this.nitroFx.dispose();
     // Dispose all geometries and materials in the whole car tree, tracking uniqueness.
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
