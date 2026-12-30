@@ -22,9 +22,9 @@ describe('NIVORUN 3.0 cockpit, lens and weather defaults', () => {
     expect(WEATHER_GLYPHS.after_dark.length).toBeGreaterThan(0);
   });
 
-  it('defaults to After Dark, live mirrors and a 21 mm cockpit lens', () => {
+  it('defaults to Winter Day, live mirrors and a 21 mm cockpit lens', () => {
     const s = defaultSettings();
-    expect(s.game.weather).toBe('after_dark');
+    expect(s.game.weather).toBe('winter_day');
     expect(s.camera.mirrors).toBe(true);
     expect(s.camera.focalMm).toBe(21);
     expect(s.camera.chromatic).toBe(0);
@@ -69,6 +69,6 @@ describe('NIVORUN 3.0 cockpit, lens and weather defaults', () => {
     expect(s.camera.vignette).toBe(0.85);
     expect(s.camera.chromatic).toBe(0.004);
     expect(s.camera.mirrors).toBe(true);
-    expect(s.game.weather).toBe('after_dark');
+    expect(s.game.weather).toBe('winter_day');
   });
 });

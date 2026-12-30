@@ -137,8 +137,22 @@ Saturation stays near 1.08; no synthetic magenta/teal washes.
   density, 900-slot spray ring), pooled tire tracks (150 quads, 34 s fade).
 - Mirrors: three tiny render targets (192×96 × 2, 320×80), refreshed every 3rd–6th frame (High/Ultra),
   4th (Medium) or 6th (Low), disabled by setting or outside a driving session.
-- Only the sun casts shadows; shadow map size follows the quality preset.
+- Only the sun casts shadows (three cascaded shadow maps, one directional light per cascade;
+  map size and reach follow the quality preset: 512 → 70 m, 1024 → 110 m, 2048 → 150 m, 4096 → 200 m),
+  plus a soft contact shadow decal under the active car.
+- Height fog + warm sun haze are injected into every lit material; `scene.fog` stays as the base.
 - Adaptive resolution lowers render scale in steps and reports it in a toast; it never lowers the
   chosen preset silently.
 - The CI environment uses **software GL (SwiftShader)**. Its frame times are *not* GPU performance;
   real 1080p/60 targets must be measured on hardware with a GPU.
+
+## 10. Lighting and sky targets (NIVORUN 4.0, stages 0–2)
+
+- Default weather **Winter Day** (`winter_day`): low mountain sun at 17.9° elevation / 126.1° azimuth
+  (taken from the CC0 HDRI "Passendorf Snow", Poly Haven), HDRI sky above the horizon, PMREM
+  environment for image-based lighting, ACES filmic tone mapping, exposure 0.92.
+- Long, soft, cool-blue shadows from pines, gantry, poles and the car; warm sunlit snow and green
+  pines; hazy valley floor (height fog, falloff 0.016 /m), clear ridges; warm haze toward the sun.
+- Contact shadow decal under the car in every camera.
+- Other presets keep their procedural skies and colours; they use the same cascaded shadows and
+  height fog. Grip of `winter_day` equals Polar Clear (physics unchanged).

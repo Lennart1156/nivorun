@@ -1,9 +1,9 @@
 # NIVORUN — Asset & License Register
 
-NIVORUN ships **no third-party art, audio, model, texture or font files**. Every visual and
-audio asset is generated at runtime by the game's own source code, and all in-game names are
-fictional. The only third-party material is the open-source runtime and toolchain listed at
-the bottom.
+NIVORUN ships **one third-party art file**: the CC0 HDRI sky `public/hdri/passendorf_snow_2k.hdr`
+from Poly Haven (see `CREDITS.md` in the repository root). Every other visual and audio asset is
+generated at runtime by the game's own source code, and all in-game names are fictional. The
+third-party runtime and toolchain is listed at the bottom.
 
 ## 1. Original game assets (created for this project, CC0-1.0 / MIT)
 

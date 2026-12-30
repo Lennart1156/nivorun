@@ -781,3 +781,93 @@ npm run test:e2e           # browser smoke test (desktop + mobile), 38 checks
 
 On software GL the full 1080p run takes roughly 40–55 minutes; use
 `VISUAL_W=1280 VISUAL_H=720 VISUAL_NO_METRICS=1 node e2e/visual.mjs` for a fast pass.
+
+---
+
+# Part D — NIVORUN 4.0 Graphics Stages 0–2 (lighting, sky, shadows, Winter Day)
+
+Status: **stages 0–2 delivered**. Stages 3–7 (PBR snow/road materials, landscape, GLB car + dirt,
+effects, performance presets / KTX2 / Meshopt) are planned and **not started**.
+Nothing in physics or game logic changed: `winter_day` has `grip: 1.0`, the same value as Polar
+Clear, so `WEATHER_GRIP` and every handling value stay as they were.
+
+## D.1 Scope
+
+| Stage | Content |
+| --- | --- |
+| 0 | Measurement baseline: `shots/light.mjs` (6 camera views × 5-frame average; draw calls, triangles, textures, tone mapping, exposure, cascade diagnostic), before screenshots of `clear` and `overcast` |
+| 1 | HDRI sky + PMREM environment, sun aligned to the HDRI sun, ACES filmic tone mapping with tuned exposure, 3-cascade soft shadows (CSM), contact shadow decal under the car |
+| 2 | New weather preset `winter_day` ("Winter Day", default), height-dependent fog + warm sun haze (aerial perspective) in all lit materials |
+
+## D.2 What changed
+
+| File | Change |
+| --- | --- |
+| `public/hdri/passendorf_snow_2k.hdr` | New 2k HDRI (Poly Haven "Passendorf Snow", CC0; source in `CREDITS.md` and `public/ASSET_LICENSES.md`). Offline sun analysis: elevation **17.9°**, azimuth **126.1°** in the game's sun convention; the preset uses these values, so sun, sky sun disc and environment shadows line up. |
+| `src/game/Sky.ts` | Rewritten sky/light core: HDRI sampled above the horizon (blended to haze below) and as PMREM environment (`fromEquirectangular`); other presets keep the procedural sky and env and keep working unchanged. Sun/hemisphere/ambient lights replaced by a CSM light rig (three addon `csm/CSM.js`, 3 cascades, practical split, `lightDirection` = −sunDir, PCF soft radius 2.4, bias −0.00045, normal bias 0.04). Shadow reach by map size: 512 → 70 m, 1024 → 110 m, 2048 → 150 m, 4096 → 200 m. `registerMaterial(s)` wraps CSM's `onBeforeCompile` so the existing glare/highlight shaders and the new atmosphere shader compose. |
+| `src/game/Atmosphere.ts` | New: global shader injection for every lit material. Analytic exponential height fog (density falls off with height) + warm sun-side haze weighted by `pow(max(dot(view, sunDir), 0), 5)`. Shared uniform objects; `scene.fog` (FogExp2) stays as the base density/colour. |
+| `src/game/CarContactShadow.ts` | New: soft contact shadow decal (3D-conforming plane, 3×5 vertices, generated blob texture) under the active car; follows the car and the terrain height, created/updated/disposed with the session. |
+| `src/game/GameSession.ts` | Owns the contact shadow (constructor, `update`, `replaceCar`, reset, `dispose`). |
+| `src/core/Engine.ts` | Sky gets the camera and is awaited (`init()` loads the HDRI relative to the page: `./hdri/passendorf_snow_2k.hdr`); all session/preview/garage materials and **all road surface materials** (also surfaces not yet in view) are registered with CSM + height fog; `sky.updateCascades()` runs once per rendered frame before the composer; ACES filmic tone mapping kept (AgX was tried and rejected: milky, flat sky). |
+| `src/config/weather.ts` | New preset `winter_day` and `WEATHER_ORDER` entry; optional preset fields `hdri`, `fogHeightFalloff`, `aerialSun` (all optional, other presets untouched). |
+| `src/config/physics.ts` | `WEATHER_GRIP.winter_day = 1.0` (equals Polar Clear → no physics change). |
+| `src/core/Settings.ts`, `src/ui/UI.ts` | `winter_day` is the default weather (and the fallback in `loadSettings`); weather chip glyph ☀. |
+| `src/game/Textures.ts` | Snow subsurface glow: with CSM the one sun exists as 3 directional lights (one per cascade), so the glow is divided by the light count under `USE_CSM` (before the fix snow was lit 3× by the unshadowed glow, which flattened every shadow). `glareClamp` program keys and the glare roll-off are unchanged. |
+| `tests/cockpit.test.ts` | Default weather expectations updated to `winter_day`. |
+| `README.md`, `CREDITS.md`, `public/ASSET_LICENSES.md` | Weather list/default (eight systems, Winter Day default), HDRI credit.
+
+Winter Day preset (`winter_day`): sun 6.3 at 17.9° / 126.1°, sun colour `0xfff0da`, hemisphere 0.24
+(blue sky `0x8fb8ee` / snow bounce `0xcfdff0`), ambient 0.05, environment 0.62, exposure 0.92,
+bloom 0.15, fog colour `0xbcd4ec`, `fogDensity` 0.0004, height falloff 0.016 /m, aerial sun 0.36,
+`uHdrIntensity` 1.0, grip 1.0.
+
+## D.3 Numbers (1280×720, medium, software GL / SwiftShader)
+
+Before = old 3.2 build with `clear` (Polar Clear). After = new build with `winter_day` (3 cascades,
+1024² shadow maps, 110 m cascade reach, HDRI loaded: `env: true`). Mean of 5 frames per view.
+
+| View | Calls before | Calls after | Triangles before | Triangles after | Frame ms before | Frame ms after |
+| --- | --- | --- | --- | --- | --- | --- |
+| cockpit | 266 | 361 | 423,036 | 665,214 | 5,078 | 6,287 |
+| chase | 279 | 376 | 431,624 | 673,724 | 5,005 | 3,746 |
+| front34 | 155 | 237 | 267,312 | 509,588 | 2,792 | 3,446 |
+| wide-road | 156 | 241 | 271,092 | 515,496 | 1,794 | 2,425 |
+| sun-back (was forest-side) | 151 | 240 | 267,250 | 508,788 | 2,039 | 3,392 |
+| sun-front (was sun-side) | 226 | 482 | 378,210 | 753,436 | 3,703 | 7,554 |
+
+Diagnostics after: `casc: "S1024 S1024 S1024"` (three 1024² shadow maps), `far: 110`, `tone: 4`
+(ACES filmic), `exposure: 0.92`, `env: true`, `bg: "null"` (sky dome), 0 console errors.
+
+Honest reading of these numbers:
+
+- Frame times and fps (0.1–0.3 fps here) are **software rasterizer (SwiftShader)** values on a
+  shared CPU VM. They are not GPU performance and **60 fps at 1080p was not measured**. The game
+  target still needs a hardware GPU run.
+- Draw calls +70…+115 and triangles +0.10…+0.45 M per view: the three cascade shadow passes draw
+  the casters once per cascade. The triangle count of the main pass is unchanged. Cost scales with
+  the shadow map size setting (512 on Low, 1024 on Medium, 2048 on High, 4096 on Ultra).
+
+## D.4 What the new lighting does (checked in the screenshots)
+
+- **Sky**: HDRI photo sky above the horizon in the sun views, procedural haze band below; sun disc
+  and directional light share one direction (17.9° low sun).
+- **Long shadows**: pines, gantry posts, snow poles and the car cast blue-shadowed shapes across
+  the snow in the sun-side views; lit and shaded sides of the pines and snowbanks are clearly
+  separate. Distant geometry beyond the cascade reach fades into height fog.
+- **Contact shadow**: soft dark pool under the car in every view, following the terrain.
+- **Height fog**: valley floor hazy, ridges and near ground clear; warm glow when looking toward
+  the sun, cool blue-grey haze away from it.
+- **Colour**: ACES filmic, exposure 0.92. AgX was evaluated first and dropped (low contrast, milky
+  sky at this exposure).
+
+## D.5 Known limits of this stage (open for stages 3–7)
+
+- Sun glint on the clearcoat bonnet in the front three-quarter view is still a large bright bloom
+  (was already noted in Part C for Polar Clear); a paint/highlight pass is part of the later stages.
+- Snow ground and road still use the existing procedural albedo/normal textures; the dark/blue
+  mottling of the runoff snow reads a little strong in direct sun. PBR snow/road materials are
+  stage 3.
+- Landscape (mountains, distant terrain, props) and the car body are unchanged procedural low-poly
+  work (stages 4–5).
+- Only `winter_day` uses the HDRI sky; the other seven presets keep their procedural sky, but they
+  now also get cascaded shadows and height fog from the shared sky/atmosphere code.

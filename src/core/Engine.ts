@@ -131,9 +131,11 @@ export class Engine {
     this.ui.setLoading(0.08, 'BOOTING SIMULATION CORE');
     await initRapier();
     this.ui.setLoading(0.2, 'BUILDING WINTER TERRAIN');
-    this.sky = new Sky(this.scene, this.renderer, this.weather.id);
+    this.sky = new Sky(this.scene, this.renderer, this.weather.id, this.rig.camera);
     this.sky.setShadowSize(this.settings.graphics.shadowSize);
     this.sky.setShadowsEnabled(this.settings.graphics.shadows);
+    this.ui.setLoading(0.3, 'LOADING WINTER SKY');
+    await this.sky.init();
     this.effects = new Effects(this.scene, this.settings.graphics.effects);
     this.mats = new WorldMaterials(this.renderer.capabilities.getMaxAnisotropy(), this.settings.graphics.textureQuality);
     this.setupComposer();
@@ -146,6 +148,7 @@ export class Engine {
     this.applyGraphics();
     this.ui.setLoading(0.7, 'LOADING KALDVIK PASS');
     await this.buildPreview('menu');
+    this.registerMaterials();
     this.ui.setLoading(1, 'READY');
     this.state = 'menu';
     this.menuScreen = 'menu';
@@ -228,6 +231,7 @@ export class Engine {
     this.previewPose = { x: this.session.vehicle.position.x, y: this.session.vehicle.position.y, z: this.session.vehicle.position.z };
     this.rig.camera.fov = screen === 'garage' ? 34 : 40;
     this.rig.camera.updateProjectionMatrix();
+    this.registerMaterials();
   }
 
   /** Rebuild the menu/showroom car after a config change (no scene reload). */
@@ -238,6 +242,14 @@ export class Engine {
     // The garage showcases paint and wheels in even overcast light.
     s.setWeather(this.currentOrbitFor === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
     s.settleForPreview();
+    this.registerMaterials();
+  }
+
+  /** Registers the scene and all road surface materials (also surfaces not yet in view) with CSM and fog. */
+  private registerMaterials(): void {
+    this.sky.registerMaterials(this.scene);
+    for (const m of Object.values(this.mats.roadMats)) this.sky.registerMaterial(m);
+    this.sky.registerMaterial(this.mats.snowRunoffMat);
   }
 
   private async ensureMaterials(): Promise<void> {
@@ -448,6 +460,7 @@ export class Engine {
         countdown: true,
       });
       this.session = session;
+      this.registerMaterials();
       this.mode = mode;
       this.onScreenChangeInternal(mode);
       // Every driving session starts in the cockpit; all five cameras stay available with C.
@@ -756,6 +769,7 @@ export class Engine {
     }
     void cam;
     void dt;
+    this.sky.updateCascades();
     this.renderer.info.reset();
     this.composer.render(dt);
   }

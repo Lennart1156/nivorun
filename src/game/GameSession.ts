@@ -8,6 +8,7 @@ import { clamp, wrapAngle } from '../core/math';
 import { VehiclePhysics, type SpawnPose, type VehicleInput } from '../physics/VehiclePhysics';
 import { isBelowGroundRecovery } from '../physics/GroundRecovery';
 import { CarVisual } from '../vehicles/CarModel';
+import { CarContactShadow } from './CarContactShadow';
 import type { WorldMaterials } from './Textures';
 import {
   KALDVIK_FINISH_S, KALDVIK_SPLITS, KALDVIK_START_S, RoadWorld, buildEndlessPath, buildKaldvikPath,
@@ -125,6 +126,7 @@ export class GameSession {
   readonly world: RAPIER.World;
   readonly vehicle: VehiclePhysics;
   readonly car: CarVisual;
+  private readonly contact: CarContactShadow;
   readonly roadWorld: RoadWorld | null = null;
   readonly arena: DriftArena | null = null;
   readonly path: RoadPath | null = null;
@@ -216,6 +218,8 @@ export class GameSession {
     this.vehicle.gripMultiplier = this.weatherGrip;
     this.car = new CarVisual(this.spec, opts.carConfig, { shadows: opts.shadows, spotlights: opts.spotlights });
     opts.scene.add(this.car.root);
+    this.contact = new CarContactShadow(opts.scene);
+    this.syncContactShadow();
     this.vehicle.onCollision = (intensity) => {
       this.events.push({ type: 'collision', amount: intensity });
     };
@@ -227,6 +231,7 @@ export class GameSession {
     }
     this.refreshProjection(true);
     this.car.updateFromPhysics(this.vehicle, 0, false);
+    this.syncContactShadow();
     this.events.push({ type: 'countdown', text: '3' });
   }
 
@@ -348,6 +353,7 @@ export class GameSession {
 
     // Visual model follows physics once per rendered frame.
     this.car.updateFromPhysics(this.vehicle, clamped, this.wipersActive());
+    this.syncContactShadow();
     this.refreshProjection();
     this.updateDriftFrame(clamped);
 
@@ -533,6 +539,12 @@ export class GameSession {
     this.scene.add(next.root);
     (this as { car: CarVisual }).car = next;
     next.updateFromPhysics(this.vehicle, 0, false);
+    this.syncContactShadow();
+  }
+
+  /** Keeps the soft contact shadow decal under the car (visual only). */
+  private syncContactShadow(): void {
+    this.contact.update(this.vehicle, (x, z) => this.groundHeightAt(x, z));
   }
 
   /** Place the parked car at its static ride height for menu previews (no physics stepping). */
@@ -552,6 +564,7 @@ export class GameSession {
     }
     this.vehicle.rpm = this.spec.engine.idleRpm;
     this.car.updateFromPhysics(this.vehicle, 0, false);
+    this.syncContactShadow();
   }
 
   drainEvents(): SessionEvent[] {
@@ -644,6 +657,7 @@ export class GameSession {
     this.disposed = true;
     this.vehicle.dispose();
     this.car.dispose();
+    this.contact.dispose();
     if (this.car.root.parent) this.car.root.parent.remove(this.car.root);
     if (this.roadWorld) this.roadWorld.dispose();
     if (this.arena) this.arena.dispose();

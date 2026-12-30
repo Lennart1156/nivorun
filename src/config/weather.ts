@@ -1,4 +1,4 @@
-export type WeatherId = 'after_dark' | 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night';
+export type WeatherId = 'after_dark' | 'winter_day' | 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night';
 
 export interface WeatherPreset {
   id: WeatherId;
@@ -31,6 +31,12 @@ export interface WeatherPreset {
   grip: number;
   /** Aurora / colour ribbon visibility for clear nights. */
   aurora: number;
+  /** Relative path of an equirectangular HDRI sky (public/), CC0 (Poly Haven). Optional. */
+  hdri?: string;
+  /** Height falloff of the fog density in 1/m (0 = uniform fog). Optional, default 0.02. */
+  fogHeightFalloff?: number;
+  /** Strength of the warm sun-side haze (aerial perspective), 0..1.5. Optional. */
+  aerialSun?: number;
 }
 
 export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
@@ -42,6 +48,18 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
     fogColor: 0x0a1424, fogDensity: 0.0042, cloudCover: 0.34, cloudSoftness: 0.5,
     snowRate: 0.62, snowSpeed: 1.05, snowOpacity: 0.74, snowSize: 1.55,
     exposure: 1.34, envIntensity: 0.48, bloom: 0.6, windStrength: 0.5, grip: 0.9, aurora: 0.42,
+  },
+  winter_day: {
+    // Cold winter day in the mountains: low sun (17.9 deg) taken from the HDRI sun position,
+    // deep blue sky, long blue shadows, light valley haze. Grip equals Polar Clear (physics unchanged).
+    id: 'winter_day', name: 'Winter Day', tagline: 'Low sun, long blue shadows, cold clear air over the pass.',
+    zenith: 0x1e4f96, horizon: 0xb9d3ee, ground: 0xdfe8f2, sunColor: 0xfff0da,
+    sunIntensity: 6.3, sunElevationDeg: 17.9, sunAzimuthDeg: 126.1,
+    hemiSky: 0x8fb8ee, hemiGround: 0xcfdff0, hemiIntensity: 0.24, ambientIntensity: 0.05,
+    fogColor: 0xbcd4ec, fogDensity: 0.0004, cloudCover: 0.1, cloudSoftness: 0.6,
+    snowRate: 0, snowSpeed: 1, snowOpacity: 0, snowSize: 1.4,
+    exposure: 0.92, envIntensity: 0.62, bloom: 0.15, windStrength: 0.25, grip: 1.0, aurora: 0.0,
+    hdri: 'hdri/passendorf_snow_2k.hdr', fogHeightFalloff: 0.016, aerialSun: 0.36,
   },
   clear: {
     id: 'clear', name: 'Polar Clear', tagline: 'Low sun, long blue shadows and sharp air.',
@@ -99,4 +117,4 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
   },
 };
 
-export const WEATHER_ORDER: WeatherId[] = ['after_dark', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+export const WEATHER_ORDER: WeatherId[] = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];

@@ -276,12 +276,19 @@ export const clampSurfaceGlare = (mat: THREE.MeshStandardMaterial, max = GLARE_L
     if (sss > 0) {
       injection +=
         `#if NUM_DIR_LIGHTS > 0\n` +
+        // With cascaded shadows the one sun is present as several directional lights (one per
+        // cascade), so the glow is shared between them instead of adding up once per cascade.
+        `  #ifdef USE_CSM\n` +
+        `  float snowWeight = 1.0 / float(NUM_DIR_LIGHTS);\n` +
+        `  #else\n` +
+        `  float snowWeight = 1.0;\n` +
+        `  #endif\n` +
         `  vec3 snowGlowV = normalize(vSnowGlowView);\n` +
         `  for (int i = 0; i < NUM_DIR_LIGHTS; i++) {\n` +
         `    vec3 snowGlowL = directionalLights[i].direction;\n` +
         `    float snowWrap = clamp(dot(normal, snowGlowL) * 0.5 + 0.5, 0.0, 1.0);\n` +
         `    float snowBack = pow(clamp(dot(snowGlowV, -snowGlowL), 0.0, 1.0), 3.0);\n` +
-        `    outgoingLight += directionalLights[i].color * (snowWrap * snowWrap * 0.35 + snowBack * 0.6) * ${sssAmount};\n` +
+        `    outgoingLight += directionalLights[i].color * snowWeight * (snowWrap * snowWrap * 0.35 + snowBack * 0.6) * ${sssAmount};\n` +
         `  }\n` +
         `#endif\n`;
     }

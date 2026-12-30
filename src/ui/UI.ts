@@ -117,7 +117,7 @@ export const QUALITY_LABELS: { id: QualityPreset; label: string; note: string }[
 export const FINISH_LABELS: Record<PaintFinish, string> = { metallic: 'Metallic', gloss: 'Gloss', pearl: 'Pearl', matte: 'Matte' };
 
 export const WEATHER_GLYPHS: Record<WeatherId, string> = {
-  after_dark: '✧', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
+  after_dark: '✧', winter_day: '☀', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
 };
 
 export const MODE_ORDER: GameMode[] = ['sprint', 'endless', 'drift', 'free'];

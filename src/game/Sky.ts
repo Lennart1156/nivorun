@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { CSM } from 'three/examples/jsm/csm/CSM.js';
+import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { WEATHER_PRESETS, type WeatherId, type WeatherPreset } from '../config/weather';
 import { clamp, damp, lerp } from '../core/math';
+import { ATMO, applyAtmosphereShader } from './Atmosphere';
 
 const SKY_VERT = /* glsl */ `
 varying vec3 vDir;
@@ -25,6 +28,10 @@ uniform float uCloudCover;
 uniform float uCloudSoftness;
 uniform float uTime;
 uniform float uAurora;
+uniform sampler2D uHdrMap;
+uniform float uHdrMix;
+uniform float uHdrIntensity;
+uniform vec3 uHdrHaze;
 
 float hash(vec2 p) {
   p = fract(p * vec2(123.34, 456.21));
@@ -115,8 +122,6 @@ void main() {
   }
 
   // Aurora ribbons (optional, enabled only by presets that ask for it).
-  // Two soft curtains warped by low-frequency noise, with vertical field-line rays. Every term
-  // fades to zero at the band and height limits, so the curtains never end in a hard edge.
   if (uAurora > 0.001 && h > 0.01) {
     float az = atan(d.z, d.x);
     float warp = fbm(d.xz * 1.7 + vec2(uTime * 0.012, 0.0));
@@ -134,11 +139,24 @@ void main() {
     vec3 ac = mix(green, teal, smoothstep(0.08, 0.3, h));
     ac = mix(ac, violet, smoothstep(0.34, 0.72, h));
     col += ac * k * uAurora * 0.62;
-    // A second, fainter ribbon higher up, also fully soft-edged.
     float bandB = sin(d.x * 3.4 - d.z * 4.8 + warp2 * 6.0 - uTime * 0.03) * 0.5 + 0.5;
     float curtainB = smoothstep(0.5, 1.0, bandB);
     float hMaskB = smoothstep(0.2, 0.42, h) * (1.0 - smoothstep(0.62, 0.95, h));
     col += mix(teal, violet, 0.5) * curtainB * curtainB * hMaskB * (0.5 + 0.5 * rays) * uAurora * 0.22;
+  }
+
+  // Photographic HDRI sky (CC0, Poly Haven): real cloud, sun and horizon detail above the horizon.
+  // Below the horizon line the dome fades into the procedural haze colour so the far ground band of
+  // the photo never shows behind the terrain and mountains.
+  if (uHdrMix > 0.001) {
+    vec2 huv = vec2(atan(d.z, d.x) * 0.15915494 + 0.5, asin(clamp(h, -1.0, 1.0)) * 0.31830989 + 0.5);
+    vec3 hc = texture2D(uHdrMap, huv).rgb * uHdrIntensity;
+    float above = smoothstep(0.005, 0.085, h);
+    vec3 hdriCol = mix(uHdrHaze, hc, above);
+    // Extra horizon haze band: distant ridges melt into the valley air.
+    float band = 1.0 - smoothstep(0.0, 0.12, h);
+    hdriCol = mix(hdriCol, uHorizon, band * 0.45);
+    col = mix(col, hdriCol, uHdrMix);
   }
 
   // Below the horizon: fade into a dim ground haze so the dome reads as distant terrain.
@@ -158,6 +176,17 @@ export interface SkyState {
   windStrength: number;
 }
 
+interface HdrEntry {
+  tex: THREE.DataTexture;
+  envRT: THREE.WebGLRenderTarget | null;
+}
+
+interface CompileShader {
+  vertexShader: string;
+  fragmentShader: string;
+  uniforms: Record<string, { value: unknown }>;
+}
+
 const _c1 = new THREE.Color();
 const _c2 = new THREE.Color();
 
@@ -167,9 +196,17 @@ const colorDelta = (live: THREE.Color, hex: number): number => {
   return Math.abs(live.r - _c1.r) + Math.abs(live.g - _c1.g) + Math.abs(live.b - _c1.b);
 };
 
+/** Shadow distance (CSM maxFar, metres) for each shadow map size setting. */
+export const CASCADE_FAR: Record<number, number> = { 512: 70, 1024: 110, 2048: 150, 4096: 200 };
+/** Number of cascades. Three: near (crisp around the car), mid, far (long low-sun shadows). */
+export const CASCADE_COUNT = 3;
+
 export class Sky {
   readonly sunDir = new THREE.Vector3(0.3, 0.5, -0.8);
+  /** First cascade light (kept for diagnostics / older helpers). */
   readonly sun: THREE.DirectionalLight;
+  readonly lights: THREE.DirectionalLight[];
+  readonly csm: CSM;
   readonly hemi: THREE.HemisphereLight;
   readonly ambient: THREE.AmbientLight;
   readonly fog: THREE.FogExp2;
@@ -178,51 +215,59 @@ export class Sky {
 
   private readonly scene: THREE.Scene;
   private readonly renderer: THREE.WebGLRenderer;
+  private readonly camera: THREE.PerspectiveCamera;
   private readonly pmrem: THREE.PMREMGenerator;
   private readonly material: THREE.ShaderMaterial;
   private readonly envScene = new THREE.Scene();
   private envRT: THREE.WebGLRenderTarget | null = null;
   private envDirty = false;
   private envTimer = 0;
+  private envMode: 'proc' | 'hdr' = 'proc';
+  private readonly hdri = new Map<string, HdrEntry>();
+  private activeHdri: HdrEntry | null = null;
+  private readonly csmMaterials = new WeakSet<THREE.Material>();
+  private lastFov = -1;
+  private lastAspect = -1;
+  private lastNear = -1;
+  private shadowsOn = true;
 
   private readonly cur = {
     zenith: new THREE.Color(), horizon: new THREE.Color(), ground: new THREE.Color(),
     sunColor: new THREE.Color(), sunIntensity: 3, sunDir: new THREE.Vector3(0.3, 0.5, -0.8),
     hemiSky: new THREE.Color(), hemiGround: new THREE.Color(), hemiIntensity: 1, ambientIntensity: 0.4,
-    fogColor: new THREE.Color(), fogDensity: 0.002, cloudCover: 0.5, cloudSoftness: 0.5,
-    exposure: 1, envIntensity: 1, aurora: 0, sunElevation: 20, sunAzimuth: 45,
+    fogColor: new THREE.Color(), fogDensity: 0.002, fogB: 0.02, aerial: 0, cloudCover: 0.5, cloudSoftness: 0.5,
+    exposure: 1, envIntensity: 1, aurora: 0, sunElevation: 20, sunAzimuth: 45, hdriMix: 0,
   };
   private target: WeatherPreset;
   private weatherId: WeatherId;
   private time = 0;
-  private envIntensity = 1;
 
-  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, weather: WeatherId) {
+  constructor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, weather: WeatherId, camera: THREE.PerspectiveCamera) {
     this.scene = scene;
     this.renderer = renderer;
+    this.camera = camera;
     this.target = WEATHER_PRESETS[weather];
     this.weatherId = weather;
     scene.fog = this.fog = new THREE.FogExp2(0xbfc9d3, 0.002);
-    this.sun = new THREE.DirectionalLight(0xffffff, 2.2);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 260;
-    this.sun.shadow.camera.left = -46;
-    this.sun.shadow.camera.right = 46;
-    this.sun.shadow.camera.top = 46;
-    this.sun.shadow.camera.bottom = -46;
-    this.sun.shadow.bias = -0.00035;
-    this.sun.shadow.normalBias = 0.035;
-    // PCF shadows take a 5-tap Vogel disk per pixel; a 2.2-texel radius softens the shadow edge
-    // without the cost of a second shadow pass.
-    this.sun.shadow.radius = 2.2;
-    scene.add(this.sun.target);
-    scene.add(this.sun);
     this.hemi = new THREE.HemisphereLight(0xcfe0ff, 0x7d8fa8, 1.0);
     scene.add(this.hemi);
     this.ambient = new THREE.AmbientLight(0x9fb6cc, 0.35);
     scene.add(this.ambient);
+
+    // Cascaded shadow maps: three lights covering near / mid / far distances from the camera.
+    // CSM.lightDirection is the travel direction of the light rays (from the sun toward the ground).
+    this.csm = new CSM({
+      maxFar: CASCADE_FAR[2048], cascades: CASCADE_COUNT, mode: 'practical', parent: scene,
+      shadowMapSize: 2048, lightDirection: this.sunDir.clone().negate(), camera, lightIntensity: 3.2,
+      lightNear: 0.5, lightFar: 600, lightMargin: 180, shadowBias: -0.00045,
+    });
+    this.lights = this.csm.lights as THREE.DirectionalLight[];
+    this.sun = this.lights[0];
+    for (const l of this.lights) {
+      l.shadow.radius = 2.4;
+      l.shadow.bias = -0.00045;
+      l.shadow.normalBias = 0.04;
+    }
 
     this.material = new THREE.ShaderMaterial({
       vertexShader: SKY_VERT,
@@ -236,6 +281,7 @@ export class Sky {
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() },
         uSunIntensity: { value: 1 }, uCloudCover: { value: 0.5 }, uCloudSoftness: { value: 0.5 },
         uTime: { value: 0 }, uAurora: { value: 0 },
+        uHdrMap: { value: null }, uHdrMix: { value: 0 }, uHdrIntensity: { value: 1 }, uHdrHaze: { value: new THREE.Color() },
       },
     });
     this.dome = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), this.material);
@@ -266,6 +312,29 @@ export class Sky {
     this.snap(weather);
   }
 
+  /** Loads the HDRI skies referenced by the weather presets (from public/, relative path). */
+  async init(): Promise<void> {
+    const urls = new Set<string>();
+    for (const p of Object.values(WEATHER_PRESETS)) if (p.hdri) urls.add(p.hdri);
+    for (const rel of urls) {
+      try {
+        const tex = await new HDRLoader().loadAsync(`./${rel}`);
+        tex.mapping = THREE.EquirectangularReflectionMapping;
+        this.hdri.set(rel, { tex, envRT: null });
+      } catch (err) {
+        // A missing HDRI is not fatal: the preset falls back to its procedural sky colours.
+        console.warn(`HDRI sky not loaded: ${rel}`, err);
+      }
+    }
+    const t = this.target;
+    if (t.hdri && this.hdri.has(t.hdri) && !this.activeHdri) {
+      this.activeHdri = this.hdri.get(t.hdri)!;
+      this.cur.hdriMix = 1;
+      this.envDirty = true;
+      this.apply();
+    }
+  }
+
   get weather(): WeatherId {
     return this.weatherId;
   }
@@ -276,6 +345,10 @@ export class Sky {
     return out.set(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)).normalize();
   }
 
+  private pickHdri(preset: WeatherPreset): HdrEntry | null {
+    return preset.hdri ? this.hdri.get(preset.hdri) ?? null : null;
+  }
+
   private snap(weather: WeatherId): void {
     const p = WEATHER_PRESETS[weather];
     const c = this.cur;
@@ -283,9 +356,12 @@ export class Sky {
     c.sunColor.set(p.sunColor); c.sunIntensity = p.sunIntensity;
     c.hemiSky.set(p.hemiSky); c.hemiGround.set(p.hemiGround); c.hemiIntensity = p.hemiIntensity;
     c.ambientIntensity = p.ambientIntensity; c.fogColor.set(p.fogColor); c.fogDensity = p.fogDensity;
+    c.fogB = p.fogHeightFalloff ?? 0.02; c.aerial = p.aerialSun ?? 0;
     c.cloudCover = p.cloudCover; c.cloudSoftness = p.cloudSoftness; c.exposure = p.exposure;
     c.envIntensity = p.envIntensity; c.aurora = p.aurora;
     c.sunElevation = p.sunElevationDeg; c.sunAzimuth = p.sunAzimuthDeg;
+    this.activeHdri = this.pickHdri(p);
+    c.hdriMix = this.activeHdri ? 1 : 0;
     this.computeSunDir(c.sunElevation, c.sunAzimuth, c.sunDir);
     this.apply();
     this.envDirty = true;
@@ -298,18 +374,53 @@ export class Sky {
     if (instant) this.snap(weather);
   }
 
-  /** Call after quality changes so shadow resolution follows settings. */
+  /** Call after quality changes so cascade resolution and distance follow the settings. */
   setShadowSize(size: number): void {
-    if (this.sun.shadow.mapSize.x === size) return;
-    this.sun.shadow.mapSize.set(size, size);
-    if (this.sun.shadow.map) {
-      this.sun.shadow.map.dispose();
-      this.sun.shadow.map = null;
+    const far = CASCADE_FAR[size] ?? CASCADE_FAR[2048];
+    if (this.csm.shadowMapSize === size && this.csm.maxFar === far) return;
+    this.csm.shadowMapSize = size;
+    this.csm.maxFar = far;
+    for (const l of this.lights) {
+      l.shadow.mapSize.set(size, size);
+      if (l.shadow.map) {
+        l.shadow.map.dispose();
+        l.shadow.map = null;
+      }
     }
+    this.lastFov = -1; // force a frustum refresh on the next frame
   }
 
   setShadowsEnabled(enabled: boolean): void {
-    this.sun.castShadow = enabled;
+    this.shadowsOn = enabled;
+    for (const l of this.lights) l.castShadow = enabled;
+  }
+
+  /**
+   * Registers every lit material in the given subtree with the cascade shader and the height fog.
+   * Must be called after a scene subtree with new materials is built (safe to call repeatedly).
+   */
+  registerMaterials(root: THREE.Object3D): void {
+    root.traverse((o) => {
+      const mesh = o as THREE.Mesh;
+      if (!mesh.isMesh || !mesh.material) return;
+      const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      for (const m of mats) this.registerMaterial(m);
+    });
+  }
+
+  registerMaterial(mat: THREE.Material): void {
+    if (!(mat as THREE.MeshStandardMaterial).isMeshStandardMaterial) return;
+    if (this.csmMaterials.has(mat)) return;
+    this.csmMaterials.add(mat);
+    const prev = mat.onBeforeCompile;
+    this.csm.setupMaterial(mat);
+    const csmCompile = mat.onBeforeCompile;
+    mat.onBeforeCompile = function (shader, renderer) {
+      csmCompile.call(this, shader, renderer);
+      if (prev) prev.call(this, shader, renderer);
+      applyAtmosphereShader(shader as unknown as CompileShader);
+    };
+    mat.needsUpdate = true;
   }
 
   private apply(): void {
@@ -325,15 +436,36 @@ export class Sky {
     u.uCloudSoftness.value = c.cloudSoftness;
     u.uTime.value = this.time;
     u.uAurora.value = c.aurora;
+    // HDRI sky: the photo sky is shown above the horizon and fades into the haze colour. The exposure
+    // of the HDRI is balanced against the procedural presets with uHdrIntensity.
+    const hdr = c.hdriMix > 0.001 && this.activeHdri ? this.activeHdri : null;
+    u.uHdrMap.value = hdr ? hdr.tex : null;
+    u.uHdrMix.value = hdr ? c.hdriMix : 0;
+    u.uHdrIntensity.value = 1.0;
+    (u.uHdrHaze.value as THREE.Color).copy(c.fogColor).lerp(c.horizon, 0.35);
 
-    this.sun.color.copy(c.sunColor);
-    this.sun.intensity = c.sunIntensity;
+    for (const l of this.lights) {
+      l.color.copy(c.sunColor);
+      l.intensity = c.sunIntensity;
+      l.castShadow = this.shadowsOn;
+    }
+    this.csm.lightDirection.copy(c.sunDir).negate();
+    this.csm.lightIntensity = c.sunIntensity;
     this.hemi.color.copy(c.hemiSky);
     this.hemi.groundColor.copy(c.hemiGround);
     this.hemi.intensity = c.hemiIntensity;
     this.ambient.intensity = c.ambientIntensity;
     this.fog.color.copy(c.fogColor);
     this.fog.density = c.fogDensity;
+
+    // Height fog + aerial perspective parameters (shared with every lit material).
+    ATMO.heightFalloff.value = c.fogB;
+    ATMO.baseHeight.value = 0;
+    ATMO.sunDir.value.copy(c.sunDir);
+    _c1.copy(c.fogColor).lerp(_c2.copy(c.sunColor), 0.72);
+    ATMO.sunHaze.value.copy(_c1);
+    ATMO.sunAmount.value = c.aerial;
+
     this.scene.environmentIntensity = c.envIntensity;
     this.scene.background = null;
     this.renderer.toneMappingExposure = c.exposure;
@@ -341,19 +473,32 @@ export class Sky {
     this.wind.set(0.85 + ws * 1.3, 0, 0.35 + ws * 0.5);
   }
 
+  private hdrEnv(entry: HdrEntry): THREE.WebGLRenderTarget {
+    if (!entry.envRT) entry.envRT = this.pmrem.fromEquirectangular(entry.tex);
+    return entry.envRT;
+  }
+
   private rebuildEnv(): void {
     if (!this.envDirty) return;
     this.envDirty = false;
+    const hdr = this.cur.hdriMix > 0.5 && this.activeHdri ? this.activeHdri : null;
+    const mode: 'proc' | 'hdr' = hdr ? 'hdr' : 'proc';
+    if (mode === this.envMode && this.scene.environment) return;
     try {
-      if (this.envRT) this.envRT.dispose();
-      this.envRT = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 100);
-      this.scene.environment = this.envRT.texture;
+      if (mode === 'hdr' && hdr) {
+        this.scene.environment = this.hdrEnv(hdr).texture;
+      } else {
+        if (this.envRT) this.envRT.dispose();
+        this.envRT = this.pmrem.fromScene(this.envScene, 0.02, 0.1, 100);
+        this.scene.environment = this.envRT.texture;
+      }
+      this.envMode = mode;
     } catch {
       // If PMREM fails on an exotic context the analytic lights still work.
     }
   }
 
-  /** Advance transitions and follow the focus point with the shadow frustum. */
+  /** Advance transitions and keep the environment in step with the sky. */
   update(dt: number, cameraPosition: THREE.Vector3, focus: THREE.Vector3): void {
     this.time += dt;
     const t = this.target;
@@ -370,6 +515,8 @@ export class Sky {
     c.ambientIntensity = lerp(c.ambientIntensity, t.ambientIntensity, k);
     c.fogColor.lerp(_c1.set(t.fogColor), k);
     c.fogDensity = lerp(c.fogDensity, t.fogDensity, k);
+    c.fogB = lerp(c.fogB, t.fogHeightFalloff ?? 0.02, k);
+    c.aerial = lerp(c.aerial, t.aerialSun ?? 0, k);
     c.cloudCover = lerp(c.cloudCover, t.cloudCover, k);
     c.cloudSoftness = lerp(c.cloudSoftness, t.cloudSoftness, k);
     c.exposure = lerp(c.exposure, t.exposure, k);
@@ -377,13 +524,12 @@ export class Sky {
     c.aurora = lerp(c.aurora, t.aurora, k);
     c.sunElevation = lerp(c.sunElevation, t.sunElevationDeg, k);
     c.sunAzimuth = lerp(c.sunAzimuth, t.sunAzimuthDeg, k);
+    const targetHdr = this.pickHdri(t);
+    if (targetHdr && targetHdr !== this.activeHdri) this.activeHdri = targetHdr;
+    c.hdriMix = lerp(c.hdriMix, targetHdr ? 1 : 0, clamp(dt * 5, 0, 1));
+    if (c.hdriMix < 0.002) c.hdriMix = 0;
     this.computeSunDir(c.sunElevation, c.sunAzimuth, c.sunDir);
     this.apply();
-
-    // Keep the dome near the camera and the shadow frustum on the car.
-    this.sun.target.position.copy(focus);
-    this.sun.position.copy(focus).addScaledVector(c.sunDir, 110);
-    this.sun.target.updateMatrixWorld();
 
     // While the weather transitions, keep the image-based sky lighting in step with the sky itself.
     const unsettled =
@@ -393,7 +539,9 @@ export class Sky {
       Math.abs(c.sunIntensity - t.sunIntensity) > 0.03 ||
       Math.abs(c.hemiIntensity - t.hemiIntensity) > 0.02 ||
       Math.abs(c.exposure - t.exposure) > 0.006 ||
-      Math.abs(c.cloudCover - t.cloudCover) > 0.01;
+      Math.abs(c.cloudCover - t.cloudCover) > 0.01 ||
+      Math.abs(c.hdriMix - (targetHdr ? 1 : 0)) > 0.05 ||
+      (targetHdr ? 1 : 0) !== (this.envMode === 'hdr' ? 1 : 0);
     if (unsettled) this.envDirty = true;
     this.envTimer += dt;
     if (this.envDirty && this.envTimer > 0.12) {
@@ -401,14 +549,33 @@ export class Sky {
       this.envTimer = 0;
     }
     void cameraPosition;
-    void _c2;
+    void focus;
     void damp;
+  }
+
+  /**
+   * Updates the cascade lights for the current camera pose. Call once per rendered frame right
+   * before the render, after the camera has its final position and field of view.
+   */
+  updateCascades(): void {
+    const cam = this.camera;
+    if (cam.fov !== this.lastFov || cam.aspect !== this.lastAspect || cam.near !== this.lastNear) {
+      this.lastFov = cam.fov;
+      this.lastAspect = cam.aspect;
+      this.lastNear = cam.near;
+      cam.updateProjectionMatrix();
+      this.csm.updateFrustums();
+    }
+    cam.updateMatrixWorld();
+    this.csm.update();
   }
 
   dispose(): void {
     this.scene.remove(this.dome);
-    this.scene.remove(this.sun);
-    this.scene.remove(this.sun.target);
+    for (const l of this.lights) {
+      this.scene.remove(l);
+      this.scene.remove(l.target);
+    }
     this.scene.remove(this.hemi);
     this.scene.remove(this.ambient);
     this.dome.geometry.dispose();
@@ -421,6 +588,10 @@ export class Sky {
       }
     });
     if (this.envRT) this.envRT.dispose();
+    for (const e of this.hdri.values()) {
+      e.tex.dispose();
+      e.envRT?.dispose();
+    }
     this.pmrem.dispose();
   }
 }

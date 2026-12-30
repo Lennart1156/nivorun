@@ -2,7 +2,7 @@
 
 A realistic 3D winter rally game that runs entirely in the browser. Built with TypeScript,
 Three.js (WebGL2), Rapier 3D physics and synthesized Web Audio. Drive three original machines
-over the frozen **Kaldvik Pass** across seven weather conditions and seven surface types.
+over the frozen **Kaldvik Pass** across eight weather conditions and seven surface types.
 
 **Play now:** https://lennart1156.github.io/nivorun/
 
@@ -27,9 +27,10 @@ over the frozen **Kaldvik Pass** across seven weather conditions and seven surfa
 - **Seven surfaces**, each with its own friction, rolling resistance, Pacejka-style tyre curve,
   spray/dust, particle and skid-audio character: dry asphalt, wet asphalt, packed snow, loose
   snow, deep snow, ice, gravel.
-- **Seven weather systems** that change light, fog, snowfall, exposure and global grip live:
-  **Kaldvik After Dark** (the default night preset), Polar Clear, Overcast, Snowfall, Whiteout,
-  Freezing Fog and **Polar Night** (stars, aurora ribbons and headlights cutting through the dark).
+- **Eight weather systems** that change light, fog, snowfall, exposure and global grip live:
+  **Winter Day** (the default: low mountain sun, HDRI sky, cascaded soft shadows, height fog),
+  **Kaldvik After Dark**, Polar Clear, Overcast, Snowfall, Whiteout, Freezing Fog and
+  **Polar Night** (stars, aurora ribbons and headlights cutting through the dark).
 
 ### Vehicles (all original, fictional designs)
 | Car | Layout | Engine | Power / Torque | Weight | Gearbox |
@@ -220,7 +221,7 @@ npm run dev        # http://localhost:3004
   extension, and point projection / frame interpolation.
 - `road.test.ts` (8 tests) — Kaldvik surface coverage and bridge feature; smooth heading, grade
   and curvature; orthonormal frames; road projection; terrain vertex colours; endless road
-  variety/smoothness; completeness of all seven weather presets (incl. Kaldvik After Dark and Polar
+  variety/smoothness; completeness of all eight weather presets (incl. Winter Day, Kaldvik After Dark and Polar
   Night); surface
   parameter sanity.
 - `corridor.test.ts` (6 tests) — road-corridor rules: geometry bounds vs corridor constants,
@@ -250,7 +251,7 @@ npm run dev        # http://localhost:3004
 Drives the **production build** in headless Chromium and checks 39 behaviours end-to-end: live
 menu preview, WebGL2 initialisation and relative asset URLs, garage switching all three cars and
 customising paint / finish / wheel style / wheel colour, pearl finish and physical PBR glass,
-all seven weather buttons (incl. Kaldvik After Dark and Polar Night), full sprint with splits and
+the weather buttons (incl. Kaldvik After Dark and Polar Night), full sprint with splits and
 results, pause menu with live weather switch, R reset, DNF
 end-run, endless road streaming, drift scoring and timer results, free drive with running timer,
 headlight low / high / off cycle, fog lights, wipers, live mirror render targets,
