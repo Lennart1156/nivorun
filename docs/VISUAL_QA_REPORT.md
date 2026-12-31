@@ -1,7 +1,220 @@
-# NIVORUN 4.0 — Ultra Realism, 3D Car Overhaul & Bug Hunt
+# NIVORUN — Visual QA Report (5.0, 4.0, 3.2, 3.1)
 
-Report date: 2026-12-30. Change set: 22 files against `main@41a1375` (NIVORUN 3.2).
-Part C below is the current status. Parts A (3.2) and B (3.1) are kept below for history.
+Report date: 2026-12-31 (NIVORUN 5.0).
+Part G below is the current status (NIVORUN 5.0). Part C is the 4.0 report; Parts A (3.2), B (3.1),
+D/E (4.0 graphics stages) and the 3.0 archive are kept for history.
+
+---
+
+# Part G — NIVORUN 5.0 (extreme realism pass and bug elimination)
+
+## G.1 Scope and constraints
+
+- NIVORUN 5.0 improves the existing browser game in place (no rewrite, no removed features, no paid
+  dependencies, no system packages, Roblox out of scope).
+- All work was done on the real project scripts: `tsc --noEmit`, `eslint src tests`, `vitest run`,
+  `vite build`, `e2e/smoke.mjs`, `e2e/visual.mjs`, the new `e2e/visual-extra.mjs`, and the GitHub
+  Actions `deploy.yml` pipeline (build, smoke, corridor, 20 km long drive, Pages deploy).
+- Environment: 2 vCPU cloud VM, Chromium 141, ANGLE / SwiftShader software GL. **No hardware GPU**
+  was available, so all frame-time numbers are software-rendering observations, not GPU benchmarks.
+
+## G.2 Car model 5.0
+
+| Area | Change | Files |
+| --- | --- | --- |
+| Lighting signatures | LED daytime running light strips above the headlights with an outer vertical hook on the Vargen R-7 and Nordkapp S. Dedicated `drl` emissive material: dim (0.42) with the lamps off, 1.45 with the lamps on (CarVisualParts). Retro Fjelldal 240 RS keeps its round sealed-beam lamps and gains chrome trims instead. | `CarMaterials.ts`, `CarModel.ts`, `CarStyleExterior.ts`, `CarVisualParts.ts` |
+| Front / rear ends | Grilles get vertical mesh bars and a painted centre emblem; lower intakes get horizontal slats; accent splitter lip under the front bumper; full-width tail-light bar linking the rear clusters; accent strip in the rear bumper; black exhaust cut-out panel (Vargen), chrome boot and bumper strips (Fjelldal). | `CarStyleExterior.ts`, `CarMaterials.ts` (`accentPaint`) |
+| Identity | Rally door number roundels on both doors of all three cars (white disc, accent ring, race number 07 / 240 / 25, marque, event lettering; procedural canvas texture, curved onto the door skin with polygon offset). | `CarModel.ts` (`makeDoorNumber`) |
+| Body details | Fuel filler flap on the right rear quarter (body-coloured; chrome on the coupe), rubber mud flaps behind all four wheels on every car (now also the coupe) with a satin accent tab, shark-fin roof antenna on the Nordkapp S. | `CarModel.ts`, `CarStyleExterior.ts` |
+| Wheels | Drilled and slotted brake-rotor bump map (concentric machining lines, 8 curved slots, 24 cross-drilled holes per face) on the spinning discs; calipers, tyres, sidewall lettering and rim styles unchanged. | `CarBodyKit.ts` (`getRotorBump`) |
+| Interior | Centre infotainment display (stage map with checkpoint, `STAGE SS1`, boost bar, `NIVORUN RALLY OS 5.0`) in a rounded bezel on the dash; parcel shelf behind the rear bench so the rear glass no longer shows an empty dark void. | `CarModel.ts` |
+
+## G.3 Nitro 5.0
+
+| Part | Change |
+| --- | --- |
+| Flame shader | Shock-diamond nodes in the first part of the jet (`pow(cos(vAlong*44), 10)`), slow blue/orange hue drift, existing flicker, fade and facing softness. Outer and core materials get separate diamond gains. |
+| Ignition / shut-off | `NitroFX` tracks the engagement edges: a 0.18 s ignition burst (longer and wider flame, larger glow sprite, +2.2 light) and a short afterglow after release (glow and point light fade out while the flames stop). |
+| Heat distortion | `GradeShader` gets `uHeat`, `uHeatPos`, `uHeatTime`, `uAspect`. `heatOffset()` warps the scene sample with two octaves of rising noise inside a 0.30 falloff around the exhaust plume. `Engine.renderFrame` projects the average exhaust tip (new `NitroFX.center` / `exhaustCenterWorld()`) into screen space each frame and sets the strength from `nitroLevel`; the haze is off when the plume is behind the camera or off screen and outside gameplay. |
+| Feedback | HUD bar pulses amber-red (`.cbar.nitro.denied`) while the driver holds nitro on an empty / refilling tank (`nitroEmpty`); `AudioEngine` plays an ignition thump + crackle, a shut-off pop and a denied double click; existing roar layer, FOV kick, chase pull-back and shake stay. |
+| Physics | Unchanged from 4.0 (tank, drain, recharge delay, minimum engage level, +50 % torque, gated by throttle and forward gear) and still covered by `tests/nitro.test.ts` plus the new empty/recharging test. |
+
+## G.4 Environment, lighting and cameras
+
+| Area | Change |
+| --- | --- |
+| Conifers | `pushTri` accepts a soft-normal mode; trunks, boughs and snow caps use procedural radial / up normals blended with 18 % face normal, so adjacent tiers and segments shade continuously instead of as flat facets. Corridor radii and bounds are unchanged (`tests/corridor.test.ts`). |
+| Mountains | Ring resolution raised from 220 to 260 angular segments; added fluted gullies and a fine crag octave; rock now breaks out on more steep faces with horizontal strata bands and a warm / cool sunlit variation. |
+| Road / snow | Wet asphalt gets a tighter specular lobe and stronger env reflection (roughness 0.29, env 1.55, colour 0x84909c) for a rain-soaked sheen. Packed snow and snow-runoff were tried with lower roughness / higher env and **reverted** after the screenshots showed the ruts and relief washing out under the bright sky. |
+| Cameras | `CameraRig.setMode` captures the live camera pose and blends to the new mode over 0.32 s (smoothstep, quaternion slerp, FOV blend) with a 0.1 m lift cabin-to-cabin or a 0.5 m roof-clearing arc when going to/from chase and orbit. `cycle()` no longer calls `snap()` in `Engine` (keyboard C and `onCameraCycle`), so mode changes never hard-cut. `snap()` clears any running blend (session start / reset). |
+| Chase boom clearance | The chase camera samples terrain at five points along its boom and raises the camera so the sight line from the car clears banks and drifts (+0.5 m margin), then hard-clamps the smoothed position 0.42 m above the ground so it cannot sink into rising terrain. Covered by new unit tests. |
+
+## G.5 Bugs found and fixed in 5.0
+
+| # | Symptom / risk | Root cause | Fix | Test |
+| --- | --- | --- | --- | --- |
+| 1 | Best sprint time and weather never came back after a reload (stats showed no record) | `loadStats()` validated `sprintBest` / `sprintBestWeather` against `typeof defaults.x`; the defaults are `null`, so `typeof null === 'object'` never matched the stored number / string | Type-aware validation: finite positive number for the time, non-empty string for the weather, finite non-negative numbers for the other stats | `tests/regression.test.ts` (3 persistence tests) |
+| 2 | Corrupt or negative saved stats (e.g. `runs: -5`, `topSpeedKmh: -999`) were accepted | same loader had no range check on numbers | every numeric field goes through a finite `>= 0` guard | same |
+| 3 | Countdown: no revving with the automatic gearbox | `revInput.throttle` was forced to 0 for automatic transmissions while the comment promised revving | throttle passes through for both gearboxes (the car is held by the brake and launches when GO arrives) | browser smoke (countdown / launch checks) |
+| 4 | Drift reset could immediately re-trigger on a stale flip timer and kept old combo state | drift branch of `reset()` called `vehicle.resetTo()` directly, skipping accumulator / flip-timer / projection reset; `resetTo()` did not clear `grace`, `chainTime` or `multiplier` | drift `reset()` goes through `resetTo()`; `resetTo()` clears grace, chain time and multiplier | browser smoke drift mode, unit tests |
+| 5 | Stuck throttle / nitro touch input after pausing or switching overlays; stale focus trap | `InputManager.setEnabled(false)` and `reset()` did not clear touch state, drag and held keys | both clear touch, dragging and keys; `UI.resetTouch()` zeroes the touch controls and `Engine.setPaused()` calls it on both pause and resume | `tests/regression.test.ts` (touch reset / disable test) |
+| 6 | Gamepad one-shot buttons in a legacy block could never fire | a duplicate edge block re-read `gamepadPrev` after it had already been updated in the same frame | removed the dead block; camera / reset / pause / shift stay in the first, working edge pass; gamepad B now holds nitro cleanly | browser smoke (gamepad stub checks), lint |
+| 7 | Selecting another car in the garage could touch the previous preview session after the async preview rebuild | `onGarageCarSelected` called `session.setWeather(...)` after `void buildPreview(...)` and used `menuScreen` instead of the preview target | orbit angle is set before the async rebuild; `buildPreview` picks the showroom weather for the garage itself | browser smoke garage checks |
+| 8 | “Reset settings” changed the sky but left `this.weather`, the session weather and the garage showroom on the old preset | `onResetSettings` only called `sky.setWeather(default)` | resets `this.weather`, applies the showroom overcast when the garage is open, syncs the session and rebuilds the preview | unit/browser settings checks |
+| 9 | On the garage screen a weather change could leave the sky and preview session out of step | garage override used `currentOrbitFor` and wrote weather into the session after the sky snap | garage override keyed on the active menu screen; weather selection updates sky, session and settings together | browser smoke weather switcher checks |
+| 10 | Nitro on an empty tank gave no distinct HUD / audio feedback | no empty-request state existed above physics | `nitroEmpty` / `nitroRecharging` in physics → telemetry → HUD classes and audio edges | `tests/regression.test.ts` (empty / recharge feedback test) |
+
+**Endless Rally 5,500 m check (explicit audit):** the previously reported issue (road ends around
+5,500 m, car falls through the world) was caused in 3.2 by road-station sample-index drift, a
+per-frame chunk build crash and an absolute altitude floor in the ground recovery, and was fixed
+in 3.2 (Part A.1/A.2). In 5.0 the streaming, chunk generation, ground recovery and path code were
+not modified. The guards remain in place and are exercised by `tests/world32.test.ts`,
+`tests/physics32.test.ts`, `e2e/longdrive.mjs` (20 km browser drive against the production preview)
+and the corridor audit, which run in the deployment pipeline; see G.7 for the actual results of
+this change set.
+
+## G.6 Tests added in 5.0
+
+`tests/regression.test.ts` (7 tests):
+
+- Saved sprint records load back from `localStorage` (nullable fields); null records stay null,
+  corrupt / negative numbers and bad weather strings are rejected, blank storage returns defaults.
+- Stored graphics and camera ranges are sanitised on load (render scale, view distance, preset,
+  focal length, seat offset, mirrors toggle, unknown weather).
+- Touch input is released by `reset()` and by disable / enable (pause) — no stuck throttle, nitro,
+  steering or handbrake.
+- Nitro flags: burning the whole tank with nitro held sets `nitroEmpty` + `nitroRecharging`, releasing
+  the throttle clears the denied request, `resetTo()` refills and clears both flags.
+- Camera mode blend: one frame after `setMode` the camera is still near the old chase pose, midway it
+  is between both poses, after 0.32 s it sits at the cockpit eye and stays stable.
+- Chase boom clearance: a 4 m ridge halfway along the boom lifts the camera so the line from the car
+  clears the ridge (+0.5 m margin); terrain rising under the camera keeps it above the surface.
+
+## G.7 Checks run on this change set
+
+All commands were run locally on the final working tree (package versions unchanged; no system
+packages installed for the project).
+
+| Check | Command | Actual result |
+| --- | --- | --- |
+| TypeScript | `npx tsc --noEmit` | Pass, 0 errors. |
+| Lint | `npx eslint src tests` | Pass, 0 errors, 0 warnings. |
+| Unit tests | `npx vitest run` | **Pass: 12 test files, 92 tests** (was 11 / 85 on the 4.0 baseline). New `tests/regression.test.ts`: 7 tests (persistence x3, input touch reset, nitro empty/recharge flags, camera blend, chase boom clearance). All existing pinned tests (`render`, `corridor`, `dirt`, `nitro`, `cockpit`, `road`, `world32`, `physics32`, `physics`, `path`) still pass. |
+| Production build | `npm run build` (`tsc --noEmit && vite build`) | Pass, built in 3.53 s (`dist/assets/index-DHvSWYMK.js`, `index-CX8cWkjD.css`); only the pre-existing chunk-size warning. |
+| Browser E2E smoke | `node e2e/smoke.mjs` (final `dist`, preview build, software GL, desktop 1280x720 + mobile 390x844) | **Pass: 41/41 checks, 0 failures, 0 page errors, 0 console warnings.** Includes garage car / paint / finish / wheel switches, all three cars, live pearl glass, eight weather presets, countdown + FOV, sprint finish + stats, pause weather, R reset, DNF, endless streaming, drift, L key headlights, V wipers, live mirror targets, all five camera modes with C (`cockpit>hood>bumper>orbit>chase` — now blending), keyboard W/A input, resize sync, settings persistence, statistics, diagnostics, and mobile layout / touch controls. |
+| Visual capture (main) | `VISUAL_W=1280 VISUAL_H=720 VISUAL_NO_METRICS=1 VISUAL_NO_CORRIDOR=1 node e2e/visual.mjs` | Captured views 01-15 (menu, garage, exterior front/rear/side/wheel, cockpit day/night/dash, snow night, forest night, heavy snow, fog, polar night, snow tracks) with the 5.0 build before the cloud runner restarted and cut the process; the captured portion logged no console errors. |
+| Visual capture (extra) | `node e2e/visual-extra.mjs` (new; same poses as the matching `visual.mjs` views) | **Pass**: 9 views captured (15b nitro day, 15c nitro night, 18 snow road, 17 ice, three garage cars, mobile-01/02/03), `extras done: 0 console/page messages`. Nitro uniforms sampled during 15b / 15c: `uHeat = 1`, `uHeatPos = (0.738, 0.149)` / `(0.730, 0.158)`, `nitroLevel = 1`, `nitroActive = true`. |
+| Perf probe | temporary probe against the final `dist` (High + Low, 1280x720, SwiftShader) | Completed, 0 page errors on both presets; numbers in G.9. |
+| Corridor audit / 20 km long drive | `npm run test:corridor`, `npm run test:long` | **Not run locally** (time on this runner). Both run in the GitHub Actions `deploy.yml` pipeline that is triggered by the push to `main`; the result of that run is stated in the final report and in the workflow run history. |
+
+## G.8 Screenshots: before / after
+
+Captures: production build (`npm run build`), Chromium 141 + SwiftShader, **1280x720, High preset**
+for the new 5.0 views (`shots/01-*.png` ... `15-*.png`, `15b`, `15c`, `17`, `18`, `20-*`,
+`mobile-01..03`). The 4.0 "before" captures at the same 1280x720 size are kept in
+`shots/before-v5/`. The full `e2e/visual.mjs` run was cut short by a runner restart after view 15;
+the remaining 5.0 views were captured with `e2e/visual-extra.mjs` (exact same poses and steps as the
+matching views in `visual.mjs`; finished with 0 console / page messages).
+
+| Before (4.0) | After (5.0) | What changed in the pixels |
+| --- | --- | --- |
+| `shots/before-v5/01-main-menu.png` | `shots/01-main-menu.png` | Preview car now shows the rally door roundel "07" and mud flaps; pine boughs shade as soft tiers instead of flat dark facets. |
+| `shots/before-v5/03-exterior-front-three-quarter.png` | `shots/03-exterior-front-three-quarter.png` | Front end: LED DRL strips above the headlights, vertical grille bars with centre emblem, lower intake slats, accent splitter lip, "07" door roundel. |
+| `shots/before-v5/04-exterior-rear-three-quarter.png` | `shots/04-exterior-rear-three-quarter.png` | Rear end: full-width tail-light bar, accent strip in the bumper, black exhaust cut-out panel, mud flaps with accent tabs, door roundel. |
+| `shots/before-v5/05-full-car.png` | `shots/05-full-car.png` | Full side: roundel, sill grime / slush decals, accent tab on the mud flaps; softer conifer shading in the background. |
+| `shots/before-v5/06-wheel-closeup.png` | `shots/06-wheel-closeup.png` | Drilled / slotted rotor face, crisper roundel and slush spray behind the wheel. |
+| `shots/before-v5/07-cockpit.png` | `shots/07-cockpit.png` | Centre infotainment display (stage map, SS1, boost bar) in a rounded bezel; parcel shelf behind the seats. |
+| `shots/before-v5/15b-nitro-flames-day.png` | `shots/15b-nitro-flames-day.png` | Shock-diamond nodes in the jet, larger ignition glow, heat haze warping the rear plate and bumper (uniform diagnostics: `uHeat = 1`, `uHeatPos = 0.738, 0.149`). |
+| `shots/before-v5/15c-nitro-flames-night.png` | `shots/15c-nitro-flames-night.png` | Brighter blue-white plume light on the rear bumper and snow; smooth-shaded pines in the dark background. |
+| `shots/before-v5/17-ice-surface-closeup.png` | `shots/17-ice-surface-closeup.png` | Ice surface unchanged; background conifers and mountain ridge now show softer shading and more ridge detail. |
+| `shots/before-v5/18-snow-road-closeup.png` | `shots/18-snow-road-closeup.png` | Smoother pines, more defined mountain ridge behind the gantry. |
+| `shots/before-v5/20-vehicle-*.png` | `shots/20-vehicle-fjelldal-240.png`, `20-vehicle-nordkapp-s.png`, `20-vehicle-vargen-r7.png` | All three cars in the garage show the roundels ("240", "25", "07"), DRL strips on the Nordkapp S and Vargen R-7, and the added body trims. |
+| `shots/before-v5/mobile-*.png` | `shots/mobile-01-menu.png`, `mobile-02-garage.png`, `mobile-03-night-cockpit.png` | Mobile 390x844 views unchanged in layout; new car details visible in the garage. |
+
+Notes from inspecting the images:
+
+- **Packed snow caveat:** views 03-05, 15, 17, 18, 20 and mobile were captured from a build that
+  still had the packed-snow sheen experiment (roughness 0.9 / env 0.78). Reviewing these images
+  showed the ruts washing out under the bright sky, so that experiment was **reverted** in the final
+  build (packed snow is back to roughness 1.0 / env 0.65). The final build therefore shows more rut
+  and relief texture on packed snow than the after images listed above; views 01, 02, 07-14 were not
+  affected by the revert (no packed-snow close-up).
+- **Day nitro plume:** in bright overcast daylight the additive glow around the exhausts reads as a
+  large white-blue cloud against the snow. The gains are below 1 and there is no full-frame white-out
+  (the car, plate and snow remain readable), but this is the brightest nitro view (see G.10).
+- **Mountain backdrop:** the new crags and strata are visible in the clearer views (17, 18, garage
+  background skyline), but the 03/04 daylight views still show a soft pale ridge because the Polar
+  Clear haze sits in front of it. No geometry seams or holes were seen in any view.
+- **Cockpit:** the infotainment display is readable at both 1280x720 and 390x844; no clipping into
+  the windscreen or dashboard was seen in the day or night cockpit views.
+
+## G.9 Performance observations
+
+**Software rendering only (not GPU benchmarks).** 2 vCPU cloud VM, Chromium 141, ANGLE /
+SwiftShader, 1280x720, production build, adaptive quality off, 6 rAF samples per label (first
+sample dropped). Sampled from a temporary probe after the final build; the numbers vary strongly
+between runs on shared software GL, so they are observations, not precise benchmarks.
+
+| Preset | Load to menu | Scene | Frame time (avg) | FPS | Draw calls | Triangles | Textures | JS heap |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| High | 5.1 s | menu preview | 6900 ms | 0.14 | 489 | 784,476 | 81 | 54.6 MB |
+| High | | chase, driving | 3700 ms | 0.27 | 377 | 667,188 | 95 | 59.1 MB |
+| High | | chase, driving + nitro | 4770 ms | 0.21 | 386 | 681,958 | 95 | 62.2 MB |
+| Low | 2.7 s | menu preview | 2263 ms | 0.44 | 343 | 408,171 | 59 | 74.5 MB |
+| Low | | chase, driving | 1370 ms | 0.73 | 233 | 309,109 | 73 | 79.7 MB |
+| Low | | chase, driving + nitro | 1523 ms | 0.66 | 249 | 326,819 | 73 | 76.7 MB |
+
+- **Nitro cost (measured delta driving -> nitro):** +9 draw calls (High) / +16 (Low), +10 geometries
+  on both presets, +14.8k triangles High (+2.2 %) / +17.7k Low (+5.7 %), points unchanged in the
+  sampled frames (the single 72-point ember buffer is always one draw call). The heat haze adds two
+  `vnoise` evaluations per pixel only inside the 0.30 plume falloff; pixels outside it return early,
+  and when `uHeat` is 0 the whole branch is skipped.
+- **Car details:** DRL and accent paint are merged into one mesh each per car, the two door roundels
+  share one material and geometry, the fuel cap and its ring are two small meshes, plus a
+  transparent infotainment plane. Textures added: 3 roundel canvases (256x256), 1 infotainment canvas
+  (256x128) and 1 shared rotor bump map (256x256). Model vertex counts otherwise unchanged.
+- **Scenery:** pines keep their vertex count (only normals changed); mountains go from 220 to 260
+  angular segments (+880 triangles, negligible).
+- **Comparison with the 4.0 table (C.6):** 4.0 reported High driving 3307 ms / 283 draw calls /
+  547,616 triangles / 83 textures / 40 MB heap and Low driving 1826 ms / 231 draw calls / 310,091
+  triangles / 65 textures / 55 MB. The 5.0 probe was run at a different time and with different
+  camera / mirror activity (draw calls include the three live-mirror passes on frames that refresh
+  them, which the earlier table did not always sample), so only the order of magnitude is
+  comparable. Triangle counts in driving rose from 547.6k to 667.2k on High (+22 %) mostly because
+  of the denser near-pine LOD / terrain in view at the sampled position, not from the car detail
+  meshes (which add a few thousand triangles). JS heap stayed in the 55-80 MB range.
+- **Load time:** 2.7 s (Low) / 5.1 s (High) to the menu on this run; real-GPU load times were not
+  measured.
+- **No 60 FPS claim is made.** Software GL gives below 1 FPS at 1280x720; the game relies on the
+  existing quality presets and adaptive quality for real hardware, and the target RTX 3070 Ti machine
+  was not available here.
+
+## G.10 Known issues after 5.0
+
+- **Software-GL frame rate is very low** (see G.9): this environment has no GPU. No 60 FPS claim is
+  made; real-GPU performance is not measured.
+- **Daylight nitro glow** is still bright white-blue against snow (see G.8 notes); a further gain
+  reduction would need a new visual pass.
+- **Packed-snow after images** 03-05, 15, 17, 18 and 20 were captured before the packed-snow revert
+  (G.8 notes); the final build is slightly rougher / more textured there.
+- **Car models** are still original procedural designs with low-poly silhouettes. The 5.0 pass adds
+  detail (DRL, grilles, roundels, rotors, interior screen) but they are not manufacturer replicas
+  and the proxy is still visibly a browser model in close-ups; the external GLB option (4.0 report,
+  section G.5) remains not integrated.
+- **Heat haze** is a screen-space UV offset in the grade pass around the projected exhaust plume,
+  not a per-particle volumetric refraction; it disappears when the plume is off screen or behind the
+  camera (e.g. cockpit view) and is disabled outside gameplay states.
+- **Camera blends** are 0.32 s smoothstep blends. Rapid repeated C presses start a new blend from the
+  intermediate pose (still smooth, but the shortest path is not re-planned). Automated tests verify
+  the mode cycle and the unit-level blend math, not a frame-by-frame browser capture of the blend.
+- **Full visual capture:** `e2e/visual.mjs` was cut short by a runner restart after view 15; views
+  15b, 15c, 17, 18, 20 and mobile were captured by `e2e/visual-extra.mjs`. View 15d (extra chase
+  nitro capture from 4.0), 16 (drift spray) and 19 (side mirror) were not re-captured in 5.0; the
+  drift, mirror and mobile layouts are covered by the browser smoke test (41/41 pass).
+- **Endless Rally crossing:** the rare far-distance (beyond ~8 km) road crossing on non-shipped
+  seeds described in the 4.0 report is unchanged (not touched by 5.0).
+- **Corridor audit and 20 km long drive** were not run locally on this runner (time); they run in
+  the GitHub Actions `deploy.yml` pipeline on push, see the final report for the run result.
 
 ---
 

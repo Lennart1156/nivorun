@@ -36,6 +36,8 @@ const _mirrorTmp = new THREE.Vector3();
 export type EngineState = 'boot' | 'menu' | 'loading' | 'playing' | 'paused' | 'results';
 export type MenuScreen = 'menu' | 'modes' | 'garage' | 'settings' | 'stats' | 'credits' | 'none';
 
+const _heatProj = new THREE.Vector3();
+
 export class Engine {
   readonly canvas: HTMLCanvasElement;
   readonly renderer: THREE.WebGLRenderer;
@@ -348,10 +350,20 @@ export class Engine {
     this.settings = defaultSettings();
     saveSettings(this.settings);
     this.settings = loadSettings();
+    // Keep the active weather object in step with the reset default (the old code changed the sky
+    // target but left `this.weather` and the session on the old preset).
+    this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.after_dark;
     this.audio.setSettings(this.settings.audio);
-    this.sky.setWeather(this.settings.game.weather, false);
+    const inGarage = this.state === 'menu' && this.currentOrbitFor === 'garage';
+    this.sky.setWeather(inGarage ? 'overcast' : this.weather.id, true);
     this.applyGraphics();
-    if (this.session) this.session.setTransmission(this.settings.controls.transmission);
+    if (this.session) {
+      this.session.setTransmission(this.settings.controls.transmission);
+      if (this.state === 'menu' || this.state === 'paused') {
+        this.session.setWeather(inGarage ? WEATHER_PRESETS.overcast : this.weather);
+        if (inGarage) this.session.settleForPreview();
+      }
+    }
     this.ui.refreshPanel();
     if (this.state === 'menu') void this.rebuildPreviewForMaterials();
   }
@@ -393,9 +405,10 @@ export class Engine {
     saveActiveCar(id);
     if (this.state === 'menu') {
       // A different machine needs its own physics + visual build, so rebuild the preview session.
-      void this.buildPreview(this.menuScreen === 'garage' ? 'garage' : this.menuScreen);
+      // buildPreview() awaits material setup, so set the orbit here and let buildPreview pick the
+      // right weather for the screen (the old code touched the previous session after the await).
       this.orbitAngle = 2.3;
-      if (this.session) this.session.setWeather(this.menuScreen === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
+      void this.buildPreview(this.menuScreen === 'garage' ? 'garage' : this.menuScreen);
     }
   }
 
@@ -409,11 +422,14 @@ export class Engine {
     this.weather = WEATHER_PRESETS[id];
     this.settings.game.weather = id;
     saveSettings(this.settings);
-    this.sky.setWeather(id, false);
+    const inGarage = ctx === 'menu' && this.state === 'menu' && this.currentOrbitFor === 'garage';
+    // The garage is always lit and backed by the overcast showroom sky; the selected menu weather
+    // is restored when leaving the garage (onScreenChange). Only the game/menu sky follows the pick.
+    this.sky.setWeather(inGarage ? 'overcast' : id, false);
     this.applyGraphics();
     if (ctx === 'menu') {
       if (this.session) {
-        this.session.setWeather(this.currentOrbitFor === 'garage' ? WEATHER_PRESETS.overcast : this.weather);
+        this.session.setWeather(inGarage ? WEATHER_PRESETS.overcast : this.weather);
       }
     } else if (this.session) {
       this.session.weather = this.weather;
@@ -567,6 +583,8 @@ export class Engine {
   private setPaused(p: boolean): void {
     if (p && this.state === 'playing') {
       this.state = 'paused';
+      this.ui.resetTouch();
+      this.input.reset();
       this.input.setEnabled(false);
       this.ui.openPause();
       this.audio.setMenuMix(true);
@@ -575,6 +593,7 @@ export class Engine {
       this.ui.closeOverlays();
       this.input.setEnabled(true);
       this.input.reset();
+      this.ui.resetTouch();
       this.audio.setMenuMix(false);
     }
   }
@@ -594,8 +613,8 @@ export class Engine {
 
   onCameraCycle(): void {
     if (!this.session || this.state !== 'playing') return;
+    // cycle() now blends from the live camera pose over ~0.3 s instead of hard-cutting.
     const mode = this.rig.cycle();
-    this.rig.snap(this.session.vehicle);
     this.ui.toast(`CAMERA · ${CAMERA_LABELS[mode]}`);
   }
 
@@ -641,7 +660,6 @@ export class Engine {
     if (this.state === 'playing' && session) {
       if (this.input.consume('camera')) {
         const m = this.rig.cycle();
-        this.rig.snap(session.vehicle);
         this.ui.toast(`CAMERA · ${CAMERA_LABELS[m]}`);
       }
       if (this.input.consume('reset')) {
@@ -766,6 +784,24 @@ export class Engine {
     gu.uContrast.value = wv.contrast ?? 1.045;
     const snowing = wv.snowRate > 0.25;
     gu.uFrost.value = playing && cockpit && snowing ? clamp(0.14 + 0.26 * wv.snowRate + (wv.id === 'heavy_snow' ? 0.16 : 0), 0, 0.5) : 0;
+    // Nitro heat haze: project the exhaust plume centre into screen space and warp the scene behind it.
+    gu.uAspect.value = this.screenW / Math.max(1, this.screenH);
+    gu.uHeatTime.value = this.elapsed;
+    let heat = 0;
+    if (playing && session) {
+      const v = session.vehicle;
+      const raw = v.nitroLevel * (v.nitroActive ? 1 : 0.4);
+      if (raw > 0.015) {
+        cam.updateMatrixWorld();
+        session.car.nitroFx.exhaustCenterWorld(_heatProj).project(cam);
+        // Points behind the camera (or well off screen) have no visible plume to distort.
+        if (_heatProj.z > -1 && _heatProj.z < 1 && Math.abs(_heatProj.x) < 1.35 && Math.abs(_heatProj.y) < 1.45) {
+          heat = clamp(raw, 0, 1);
+          gu.uHeatPos.value.set(0.5 + 0.5 * _heatProj.x, 0.5 + 0.5 * _heatProj.y);
+        }
+      }
+    }
+    gu.uHeat.value = heat;
     if (session) {
       const base = wv.bloom || 0.26;
       this.bloomPass.strength = base * 1.25 * (0.55 + 0.45 * g.effects) * (this.state === 'playing' ? 1 : 0.85);

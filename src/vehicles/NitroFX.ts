@@ -37,6 +37,7 @@ uniform float uTime;
 uniform float uLevel;
 uniform float uSeed;
 uniform float uGain;
+uniform float uDiamond;
 uniform vec3 uBase;
 uniform vec3 uTip;
 varying float vAlong;
@@ -46,7 +47,12 @@ void main() {
   float fade = pow(clamp(1.0 - vAlong, 0.0, 1.0), 1.35);
   float soft = pow(clamp(vFacing, 0.0, 1.0), 1.25);
   float a = fade * soft * flick * uLevel * uGain;
-  vec3 col = mix(uBase, uTip, smoothstep(0.04, 0.86, vAlong));
+  // Blue core shifting to orange at the plume tip, with a slow hue drift for natural variation.
+  float shift = smoothstep(0.04, 0.86, vAlong) + 0.07 * sin(uTime * 23.0 + uSeed * 5.0);
+  vec3 col = mix(uBase, uTip, clamp(shift, 0.0, 1.0));
+  // Supersonic shock diamonds: bright standing nodes in the first third of the jet.
+  float nodes = pow(max(0.0, cos(vAlong * 44.0 - 0.6)), 10.0) * smoothstep(0.42, 0.03, vAlong);
+  col += vec3(0.85, 0.92, 1.05) * nodes * uDiamond * (0.35 + 0.65 * uLevel);
   if (a < 0.004) discard;
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
 }
@@ -117,6 +123,8 @@ const _back = new THREE.Vector3();
 export class NitroFX {
   /** Flames, glows and the boost light; parented to the car body. */
   readonly group = new THREE.Group();
+  /** Average exhaust tip position; used by the engine to aim the screen-space heat haze. */
+  readonly center = new THREE.Object3D();
   private readonly tips: TipFx[] = [];
   private readonly light: THREE.PointLight;
   private readonly points: THREE.Points;
@@ -133,6 +141,10 @@ export class NitroFX {
   private readonly aKind: THREE.BufferAttribute;
   private cursor = 0;
   private spawnAcc = 0;
+  /** Ignition burst (1 at the moment of engagement, decays quickly) and shut-off afterglow timer. */
+  private ignition = 0;
+  private afterglow = 0;
+  private wasActive = false;
   private time = 0;
   private rngState = 0x51f15e;
   private disposed = false;
@@ -155,8 +167,8 @@ export class NitroFX {
       coreGeo.translate(0, 0, 0.5);
       // Gains stay below 1: the bloom pass picks up additive HDR values, and higher gains washed
       // the whole rear of the car white in close-up views.
-      const outerMat = this.makeFlameMat(new THREE.Vector3(1.3, 1.9, 2.7), new THREE.Vector3(3.1, 1.1, 0.28), seed, 0.78);
-      const coreMat = this.makeFlameMat(new THREE.Vector3(3.2, 3.7, 4.4), new THREE.Vector3(0.6, 1.3, 3.0), seed + 0.9, 0.85);
+      const outerMat = this.makeFlameMat(new THREE.Vector3(1.3, 1.9, 2.7), new THREE.Vector3(3.1, 1.1, 0.28), seed, 0.78, 0.42);
+      const coreMat = this.makeFlameMat(new THREE.Vector3(3.2, 3.7, 4.4), new THREE.Vector3(0.6, 1.3, 3.0), seed + 0.9, 0.85, 0.95);
       const outer = new THREE.Mesh(outerGeo, outerMat);
       const core = new THREE.Mesh(coreGeo, coreMat);
       outer.frustumCulled = false;
@@ -176,6 +188,8 @@ export class NitroFX {
       this.group.add(anchor);
       this.tips.push({ anchor, outer, core, glow, outerMat, coreMat, seed });
     }
+    this.center.position.set(tx / tips.length, ty / tips.length, tz / tips.length + 0.18);
+    this.group.add(this.center);
     this.light = new THREE.PointLight(0x86b8ff, 0, 4.6, 2);
     this.light.position.set(tx / tips.length, ty / tips.length, tz / tips.length + 0.22);
     this.group.add(this.light);
@@ -205,11 +219,11 @@ export class NitroFX {
     this.points.renderOrder = 8;
   }
 
-  private makeFlameMat(base: THREE.Vector3, tip: THREE.Vector3, seed: number, gain: number): THREE.ShaderMaterial {
+  private makeFlameMat(base: THREE.Vector3, tip: THREE.Vector3, seed: number, gain: number, diamond: number): THREE.ShaderMaterial {
     return new THREE.ShaderMaterial({
       vertexShader: FLAME_VERT, fragmentShader: FLAME_FRAG,
       uniforms: {
-        uTime: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: seed }, uGain: { value: gain },
+        uTime: { value: 0 }, uLevel: { value: 0 }, uSeed: { value: seed }, uGain: { value: gain }, uDiamond: { value: diamond },
         uBase: { value: base }, uTip: { value: tip },
       },
       transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
@@ -236,6 +250,13 @@ export class NitroFX {
     const pixelRatio = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
     this.time += dt;
     const lv = clamp(level, 0, 1);
+    // Activation / deactivation envelopes: a sharp ignition kick, then a short glowing afterglow.
+    if (active && !this.wasActive) this.ignition = 1;
+    if (!active && this.wasActive) this.afterglow = 1;
+    this.wasActive = active;
+    this.ignition = Math.max(0, this.ignition - dt * 5.5);
+    this.afterglow = Math.max(0, this.afterglow - dt * 2.2);
+    const kick = 1 + this.ignition * this.ignition * 0.55;
     // Attach the world-space embers to the scene once the car is in the world.
     if (!this.points.parent) {
       let host: THREE.Object3D | null = this.group.parent;
@@ -248,8 +269,8 @@ export class NitroFX {
       t.outer.visible = show;
       t.core.visible = show && lv > 0.06;
       const flick = 0.86 + 0.14 * Math.sin(this.time * 37 + t.seed * 5) * Math.sin(this.time * 13.7 + t.seed);
-      const len = (0.45 + 0.85 * lv) * flick;
-      const wid = 0.8 + 0.35 * lv;
+      const len = (0.45 + 0.85 * lv) * flick * kick;
+      const wid = (0.8 + 0.35 * lv) * (1 + this.ignition * 0.3);
       t.outer.scale.set(wid, wid, len);
       t.core.scale.set(0.85 + 0.2 * lv, 0.85 + 0.2 * lv, len * (0.52 + 0.08 * flick));
       t.outer.rotation.z = Math.sin(this.time * 29 + t.seed) * 0.06;
@@ -259,12 +280,13 @@ export class NitroFX {
       t.outerMat.uniforms.uLevel.value = lv;
       t.coreMat.uniforms.uLevel.value = lv;
       // Small, dim blue halo around the tips: the cone shapes stay readable from close range.
-      const gs = (0.22 + 0.16 * lv) * flick;
+      const gs = (0.22 + 0.16 * lv) * flick * (1 + this.ignition * 1.1);
       t.glow.scale.set(gs, gs, 1);
-      (t.glow.material as THREE.SpriteMaterial).opacity = clamp(lv * 0.5 * flick, 0, 1);
+      (t.glow.material as THREE.SpriteMaterial).opacity = clamp(Math.max(lv * 0.5, this.afterglow * 0.32) * flick, 0, 1);
     }
-    this.light.intensity = lv * (2.6 + 0.7 * Math.sin(this.time * 41));
-    this.light.visible = lv > 0.02;
+    const lightOn = lv > 0.02 || this.afterglow > 0.02;
+    this.light.intensity = (lv * (2.6 + 0.7 * Math.sin(this.time * 41)) + this.ignition * 2.2 + this.afterglow * 0.9) * (active ? 1 : 0.6);
+    this.light.visible = lightOn;
 
     // Embers: advance existing particles in world space.
     const drag = Math.exp(-dt * 1.9);
@@ -311,6 +333,11 @@ export class NitroFX {
     this.aLife.needsUpdate = true;
     this.aSize.needsUpdate = true;
     this.aKind.needsUpdate = true;
+  }
+
+  /** World position of the average exhaust tip (centre of the flame plume). */
+  exhaustCenterWorld(out: THREE.Vector3): THREE.Vector3 {
+    return this.center.getWorldPosition(out);
   }
 
   dispose(): void {

@@ -18,6 +18,11 @@ export const GRADE_SHADER = {
     uDistort: { value: 0 },
     uChroma: { value: 0 },
     uFrost: { value: 0 },
+    // Nitro heat-haze (NIVORUN 5.0): strength, screen-space exhaust position (uv), clock, aspect.
+    uHeat: { value: 0 },
+    uHeatPos: { value: new THREE.Vector2(0.5, 0.3) },
+    uHeatTime: { value: 0 },
+    uAspect: { value: 16 / 9 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -39,6 +44,10 @@ export const GRADE_SHADER = {
     uniform float uDistort;
     uniform float uChroma;
     uniform float uFrost;
+    uniform float uHeat;
+    uniform vec2 uHeatPos;
+    uniform float uHeatTime;
+    uniform float uAspect;
     varying vec2 vUv;
     float hash(vec2 p) {
       return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
@@ -53,10 +62,22 @@ export const GRADE_SHADER = {
       float d = hash(i + vec2(1.0, 1.0));
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     }
+    // Hot exhaust plume refraction: rising, noisy UV offset inside a soft falloff around the tips.
+    vec2 heatOffset(vec2 uv) {
+      if (uHeat <= 0.001) return vec2(0.0);
+      vec2 hd = (uv - uHeatPos) * vec2(uAspect, 1.0);
+      float fall = smoothstep(0.30, 0.015, length(hd));
+      fall *= fall;
+      if (fall <= 0.0005) return vec2(0.0);
+      float rise = -uHeatTime * 7.5;
+      float n1 = vnoise(hd * 38.0 + vec2(0.0, rise));
+      float n2 = vnoise(hd * 23.0 + vec2(5.2, rise * 0.8) + n1 * 1.7);
+      return vec2(n1 - 0.5, (n2 - 0.5) * 1.45) * (fall * uHeat) * 0.05;
+    }
     // Sample the scene through the lens: radial distortion, optional chromatic fringing.
     vec3 lens(vec2 uv, float r2) {
       vec2 d = uv - 0.5;
-      vec2 duv = 0.5 + d * (1.0 + uDistort * r2);
+      vec2 duv = 0.5 + d * (1.0 + uDistort * r2) + heatOffset(uv);
       vec3 c = texture2D(tDiffuse, duv).rgb;
       if (uChroma > 0.00001) {
         vec2 off = d * r2 * uChroma * 4.0;

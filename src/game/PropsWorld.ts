@@ -235,7 +235,7 @@ const smooth = (a: number, b: number, x: number): number => {
 };
 
 export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
-  const angSegs = 220;
+  const angSegs = 260;
   // Rings start beyond the playable terrain and widen to the horizon; the summit ridge sits at
   // roughly 900-1400 m, so the peaks stay a backdrop instead of filling the sky.
   const radii = [240, 360, 500, 660, 850, 1070, 1330, 1640, 2000, 2430, 2940, 3540];
@@ -263,7 +263,10 @@ export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
       const spur = Math.sin(ang * 17 + r * 0.9 + n2 * 4) * 11 * smooth(0.18, 0.62, t);
       const crag = (ringNoise(ang * 2 + r * 0.31, seed + 21) - 0.5) * 40 * smooth(0.2, 0.55, t) * (1 - smooth(0.75, 1, t));
       const serr = (ringNoise(ang * 4 + r * 0.7, seed + 51) - 0.5) * 46 * smooth(0.16, 0.55, t) * (1 - smooth(0.72, 1, t));
-      const h = profile * (0.34 + ridge * 1.12) + spur + crag + serr;
+      // Fine crags and fluted gullies (NIVORUN 5.0): breaks the smooth ridge silhouette into rock faces.
+      const flutes = Math.sin(ang * 46 + n2 * 9 + r * 0.5) * 6 * smooth(0.28, 0.58, t) * (1 - smooth(0.7, 1, t));
+      const fine = (ringNoise(ang * 9 + r * 1.7, seed + 77) - 0.5) * 22 * smooth(0.22, 0.56, t) * (1 - smooth(0.74, 1, t));
+      const h = profile * (0.34 + ridge * 1.12) + spur + crag + serr + flutes + fine;
       const rr = radii[r] * (1 + 0.05 * Math.sin(ang * 5 + r * 0.7 + seed) + 0.018 * Math.sin(ang * 11 + r * 1.3));
       pos.push(Math.cos(ang) * rr, h, Math.sin(ang) * rr);
       heights[r].push(h);
@@ -299,14 +302,17 @@ export const buildMountainsGeometry = (seed = 5): THREE.BufferGeometry => {
       const tone = 0.92 + 0.18 * (n3 - 0.5);
       // Snow: bright cold white.
       let cr = 0.91 * tone, cg = 0.94 * tone, cb = 0.98 * tone;
-      // Only the steepest faces shed snow and show blue-grey rock; most summits stay white.
-      const steep = smooth(0.74, 0.38, ny);
-      const rockAmt = Math.max(0, Math.min(1, steep * 1.1 + (n2 - 0.5) * 0.35));
+      // Steep faces shed snow and show banded blue-grey rock; most summits stay white.
+      const steep = smooth(0.8, 0.36, ny);
+      const rockAmt = Math.max(0, Math.min(1, steep * 1.22 + (n2 - 0.5) * 0.4));
       if (rockAmt > 0.001) {
-        const rt = (0.38 + 0.12 * n2) * tone;
-        cr = lerp(cr, rt * 1.02, rockAmt);
-        cg = lerp(cg, rt * 1.08, rockAmt);
-        cb = lerp(cb, rt * 1.22, rockAmt);
+        // Horizontal strata bands with a warm sunlit edge and cool shadowed seams.
+        const band = 0.84 + 0.16 * Math.sin(y * 0.24 + n3 * 5.0 + n2 * 2.0);
+        const warm = smooth(0.35, 0.75, n3);
+        const rt = (0.34 + 0.14 * n2) * tone * band;
+        cr = lerp(cr, rt * (1.04 + warm * 0.14), rockAmt);
+        cg = lerp(cg, rt * (1.06 + warm * 0.04), rockAmt);
+        cb = lerp(cb, rt * (1.2 - warm * 0.08), rockAmt);
       }
       // Dark conifer belt on the lower slopes (fades out with altitude).
       const low = smooth(85, 25, y) * smooth(0.06, 0.2, t) * (1 - rockAmt * 0.7);

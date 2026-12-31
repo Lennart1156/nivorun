@@ -50,20 +50,45 @@ painted procedurally into a 512 × 512 atlas and laid over the lower body panels
 semi-transparent mesh per car (`src/vehicles/CarDirt.ts`).
 All three cars remain original fictional designs.
 
-### Nitro boost (NIVORUN 4.0)
+### Nitro boost (NIVORUN 4.0, effects upgraded in 5.0)
 - **Gameplay:** hold the nitro control (default **N**, gamepad **B / Circle**, touch **NITRO**) with
   the throttle open in a forward gear. A full tank gives about 3.3 s of +50 % crank torque; the
   tank then refills at 10 units/s after a 1.2 s pause, and an empty tank must recharge to the
   minimum before it can fire again. Nitro is cancelled in reverse, with the throttle closed and on
   reset, and it adds no grip or downforce, so drifting and handling stay the same.
 - **3D effects:** every exhaust tip carries layered additive flames (blue-white core, orange outer
-  plume) that flicker and lengthen with boost strength, a soft glow sprite, a blue boost light that
+  plume) with supersonic shock-diamond nodes and a slow blue/orange hue drift, a sharp ignition
+  burst and a short shut-off afterglow on the glow sprites and boost light, a blue light that
   lights the snow and bumper at night, and world-space ember / unburnt-gas particles that trail
   behind the car and react to its velocity. Flames start at the real exhaust tip positions of each
   car (twin tips on the Vargen R-7 and Nordkapp S, single tip on the Fjelldal 240 RS).
+- **Heat haze:** while boosting, the exhaust plume centre is projected to screen space and the
+  grade pass refracts the scene behind it with rising noise-driven UV distortion (`uHeat`,
+  `uHeatPos`, `uHeatTime`, `uAspect` in `src/core/GradeShader.ts`). It is skipped when the plume is
+  off screen or behind the camera (e.g. in the cockpit view).
 - **Feel & feedback:** HUD nitro bar in the cluster (also shown in the minimal cockpit HUD), boost
-  micro-bar on the dashboard cluster, nitro roar layer in the synthesized engine audio, a small
-  camera FOV kick, slight chase pull-back and controlled shake, and the exhaust light.
+  micro-bar on the dashboard cluster, ignition thump / crackle, shut-off pop and a denied double
+  click in the synthesized audio, a small camera FOV kick, slight chase pull-back and controlled
+  shake, and the exhaust light. When nitro is requested on an empty or still-refilling tank the
+  HUD bar pulses amber-red (`.cbar.nitro.denied`).
+
+### NIVORUN 5.0 realism pass
+- **Cars:** LED daytime running light strips (Vargen R-7, Nordkapp S), denser grilles with vertical
+  bars and centre emblems, lower intake slats, accent splitter lips, tail-light bars and rear
+  bumper accents, rally door number roundels on all three cars, fuel filler flaps, a shark-fin
+  antenna, rubber mud flaps with accent tabs, drilled and slotted brake rotors, a rear parcel
+  shelf and a centre infotainment display.
+- **Cameras:** switching modes (C) blends from the live camera pose over 0.32 s with a small lift
+  (cabin to cabin) or a roof-clearing arc (to/from chase and orbit) instead of hard-cutting. The
+  chase camera samples the terrain along the whole boom and is lifted over banks, then hard-clamped
+  above the ground so it cannot sink into rising terrain.
+- **Environment:** smooth-shaded conifer boughs, snow caps and trunks (procedural outward / up
+  normals blended with the face normal), a finer 260-segment mountain ring with extra crags,
+  flutes and banded rock strata, a wetter wet-asphalt sheen (roughness 0.29, env 1.55) and a faint
+  ice glaze on packed snow.
+- **Bugs:** see the 5.0 section of `docs/VISUAL_QA_REPORT.md` for the defects found and fixed
+  (persistence, input / pause cleanup, weather / garage reset state, drift reset, gamepad edges,
+  nitro feedback states).
 
 ### Garage
 - Live 3D inspection of each car with orbiting camera, studio lighting and stats (power, grip,
@@ -389,8 +414,12 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
   and headliner sat only 3-7 cm below the roof skin. 4.0 lowers the paint reflection strength,
   moves the canopy and headliner below the roof skin and raises the preview camera; see the 4.0
   part of `docs/VISUAL_QA_REPORT.md` for the captures.
-- Nitro heat shimmer is not a screen-space refraction pass. It is shown with layered animated
-  additive plumes and rising ember particles, so it costs no extra full-screen buffer.
+- Nitro heat haze is a 2D screen-space UV refraction in the grade pass around the projected exhaust
+  plume (not a per-particle volumetric simulation), and it is skipped when the plume is off screen.
+- The car models remain original fictional procedural designs optimised for browser frame time;
+  an external GLB model was evaluated and is not integrated (see the 4.0 report, section G.5).
+- Camera mode blends (0.32 s) and the chase boom lift are covered by unit tests; automated browser
+  checks verify the mode cycle and screenshot views, not a frame-by-frame capture of the blend.
 - Mirror housings are static; mirrors can be switched on/off in Settings, not aimed per pixel.
 - Synchronous npm 11 `npm install` without a lockfile failed in CI with `edgesOut`. The fix is a
   committed `package-lock.json` generated on Node 22 plus `npm ci`; no npm version upgrade is

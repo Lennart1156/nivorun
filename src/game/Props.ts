@@ -13,6 +13,7 @@ const pushTri = (
   pos: number[], col: number[], nrm: number[],
   ax: number, ay: number, az: number, bx: number, by: number, bz: number, cx: number, cy: number, cz: number,
   r: number, g: number, b: number, refX = 0, refY = 1, refZ = 0,
+  soft: 'radial' | 'up' | 0 = 0,
 ): void => {
   let nx = (by - ay) * (cz - az) - (bz - az) * (cy - ay);
   let ny = (bz - az) * (cx - ax) - (bx - ax) * (cz - az);
@@ -26,7 +27,28 @@ const pushTri = (
   const l = Math.hypot(nx, ny, nz) || 1;
   nx /= l; ny /= l; nz /= l;
   pos.push(ax, ay, az, bx, by, bz, cx, cy, cz);
-  for (let k = 0; k < 3; k++) nrm.push(nx, ny, nz);
+  if (soft) {
+    // Smooth-shaded normals (NIVORUN 5.0): procedural outward/up normals blended with the face
+    // normal so adjacent tiers and segments shade continuously instead of as flat facets.
+    const verts = [ax, ay, az, bx, by, bz, cx, cy, cz];
+    for (let k = 0; k < 3; k++) {
+      const vx = verts[k * 3], vz = verts[k * 3 + 2];
+      let sx: number, sy: number, sz: number;
+      if (soft === 'up') {
+        sx = vx * 0.3; sy = 1; sz = vz * 0.3;
+      } else {
+        const rr = Math.hypot(vx, vz);
+        sx = vx; sy = 0.32 + 0.5 * rr; sz = vz;
+        if (rr < 1e-4) { sx = refX; sy = 1; sz = refZ; }
+      }
+      let lx = sx * 0.82 + nx * 0.18, ly = sy * 0.82 + ny * 0.18, lz = sz * 0.82 + nz * 0.18;
+      const ll = Math.hypot(lx, ly, lz) || 1;
+      lx /= ll; ly /= ll; lz /= ll;
+      nrm.push(lx, ly, lz);
+    }
+  } else {
+    for (let k = 0; k < 3; k++) nrm.push(nx, ny, nz);
+  }
   for (let k = 0; k < 3; k++) col.push(r, g, b);
 };
 
@@ -62,12 +84,12 @@ export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId
     const r0 = trunkR * 1.55, r1 = trunkR * 0.3;
     const mx = c0 + c1, mz = s0 + s1;
     // root flare
-    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * r0, 0, s1 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz);
-    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c0 * trunkR, trunkH * 0.09, s0 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz);
+    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * r0, 0, s1 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz, 'radial');
+    pushTri(pos, col, nrm, c0 * r0, 0, s0 * r0, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c0 * trunkR, trunkH * 0.09, s0 * trunkR, bark[0] * sh, bark[1] * sh, bark[2] * sh, mx, 0, mz, 'radial');
     // trunk
     const sh2 = 0.86 + 0.24 * (0.5 + 0.5 * Math.cos(a0 + 0.7));
-    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c1 * r1, trunkH, s1 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz);
-    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * r1, trunkH, s1 * r1, c0 * r1, trunkH, s0 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz);
+    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * trunkR, trunkH * 0.09, s1 * trunkR, c1 * r1, trunkH, s1 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz, 'radial');
+    pushTri(pos, col, nrm, c0 * trunkR, trunkH * 0.09, s0 * trunkR, c1 * r1, trunkH, s1 * r1, c0 * r1, trunkH, s0 * r1, bark[0] * sh2, bark[1] * sh2, bark[2] * sh2, mx, 0, mz, 'radial');
   }
 
   // Bough tiers, bottom to top: drooping jagged skirts with a broken snow load on top.
@@ -97,8 +119,8 @@ export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId
       const xT1 = Math.cos(a1) * rT, zT1 = Math.sin(a1) * rT;
       const cc = i % 2 ? cA : cB;
       const mx = Math.cos((a0 + a1) / 2), mz = Math.sin((a0 + a1) / 2);
-      pushTri(pos, col, nrm, xT0, yT, zT0, x0, tipY0, z0, x1, tipY1, z1, cc[0] * 1.1, cc[1] * 1.1, cc[2] * 1.1, mx, 0.35, mz);
-      pushTri(pos, col, nrm, xT0, yT, zT0, x1, tipY1, z1, xT1, yT, zT1, cc[0], cc[1], cc[2], mx, 0.35, mz);
+      pushTri(pos, col, nrm, xT0, yT, zT0, x0, tipY0, z0, x1, tipY1, z1, cc[0] * 1.1, cc[1] * 1.1, cc[2] * 1.1, mx, 0.35, mz, 'radial');
+      pushTri(pos, col, nrm, xT0, yT, zT0, x1, tipY1, z1, xT1, yT, zT1, cc[0], cc[1], cc[2], mx, 0.35, mz, 'radial');
       if (near) {
         // Dark inner underside, as if shaded by the boughs above.
         const ix0 = Math.cos(a0) * r0 * 0.45, iz0 = Math.sin(a0) * r0 * 0.45;
@@ -124,14 +146,14 @@ export const buildPineGeometry = (detail: 'near' | 'far', variant: PineVariantId
       const xT1 = Math.cos(a1) * 0.05, zT1 = Math.sin(a1) * 0.05;
       const yS = yT + 0.09;
       const sr = 0.78 + 0.09 * f, sg = 0.83 + 0.07 * f, sb = 0.9;
-      pushTri(pos, col, nrm, xT0, yS, zT0, x0, ySnowBase + 0.05, z0, x1, ySnowBase + 0.05, z1, sr, sg, sb, 0, 1, 0);
-      pushTri(pos, col, nrm, xT0, yS, zT0, x1, ySnowBase + 0.05, z1, xT1, yS, zT1, sr * 0.9, sg * 0.93, sb, 0, 1, 0);
+      pushTri(pos, col, nrm, xT0, yS, zT0, x0, ySnowBase + 0.05, z0, x1, ySnowBase + 0.05, z1, sr, sg, sb, 0, 1, 0, 'up');
+      pushTri(pos, col, nrm, xT0, yS, zT0, x1, ySnowBase + 0.05, z1, xT1, yS, zT1, sr * 0.9, sg * 0.93, sb, 0, 1, 0, 'up');
     }
   }
   // Snow-capped tip.
   for (let i = 0; i < 4; i++) {
     const a0 = (i / 4) * Math.PI * 2, a1 = ((i + 1) / 4) * Math.PI * 2;
-    pushTri(pos, col, nrm, 0, H + 0.35, 0, Math.cos(a0) * 0.2, H - 0.5, Math.sin(a0) * 0.2, Math.cos(a1) * 0.2, H - 0.5, Math.sin(a1) * 0.2, 0.8, 0.85, 0.93, Math.cos((a0 + a1) / 2), 0.3, Math.sin((a0 + a1) / 2));
+    pushTri(pos, col, nrm, 0, H + 0.35, 0, Math.cos(a0) * 0.2, H - 0.5, Math.sin(a0) * 0.2, Math.cos(a1) * 0.2, H - 0.5, Math.sin(a1) * 0.2, 0.8, 0.85, 0.93, Math.cos((a0 + a1) / 2), 0.3, Math.sin((a0 + a1) / 2), 'radial');
   }
 
   const g = new THREE.BufferGeometry();

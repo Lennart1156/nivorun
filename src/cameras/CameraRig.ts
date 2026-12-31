@@ -42,6 +42,14 @@ export class CameraRig {
   private lastMode: CameraMode = 'cockpit';
   private shakeVec = new THREE.Vector3();
   private headSway = 0;
+  // Smooth mode transitions (NIVORUN 5.0): blend from the previous pose to the new mode.
+  private transActive = false;
+  private transT = 1;
+  private transDur = 0.32;
+  private transPos = new THREE.Vector3();
+  private transQuat = new THREE.Quaternion();
+  private transFov = 54;
+  private transArc = 0;
 
   constructor(aspect: number) {
     this.camera = new THREE.PerspectiveCamera(54, aspect, 0.08, 1400);
@@ -49,6 +57,18 @@ export class CameraRig {
   }
 
   setMode(mode: CameraMode): void {
+    if (mode === this.mode) return;
+    if (this.initialized && this.camera.position.lengthSq() > 0.0001) {
+      const inside = (m: CameraMode): boolean => m === 'cockpit' || m === 'hood' || m === 'bumper';
+      this.transPos.copy(this.camera.position);
+      this.transQuat.copy(this.camera.quaternion);
+      this.transFov = this.camera.fov;
+      this.transT = 0;
+      this.transActive = true;
+      // Cabin <-> cabin moves get a small lift; anything involving the chase / orbit cameras
+      // arcs over the roof so the camera never sweeps through the car body.
+      this.transArc = inside(mode) && inside(this.mode) ? 0.1 : 0.5;
+    }
     this.mode = mode;
     if (mode !== this.lastMode) {
       this.initialized = false;
@@ -63,6 +83,7 @@ export class CameraRig {
   }
 
   snap(vehicle: VehiclePhysics, settings: CameraSettings | null = null): void {
+    this.transActive = false;
     this.initialized = false;
     this.speedFov = 0;
     this.yaw = Math.atan2(-vehicle.forward.x, -vehicle.forward.z);
@@ -207,11 +228,18 @@ export class CameraRig {
       const height = (1.78 + speedPull * 0.22) * heightMul + 0.28;
       const sinY = Math.sin(this.yaw), cosY = Math.cos(this.yaw);
       // Behind the car: forward = (-sin(yaw), -cos(yaw)), so behind = (+sin, +cos).
-      _p.set(carPos.x + sinY * dist, carPos.y + height, carPos.z + cosY * dist);
+      let camY = carPos.y + height;
       if (groundAt) {
-        const g = groundAt(_p.x, _p.z) + 0.55;
-        if (_p.y < g) _p.y = g;
+        // Boom collision: sample the terrain along the whole chase boom and lift the camera so the
+        // sight line from the car to the camera clears banks, drifts and rocks (no clipping).
+        for (let i = 1; i <= 5; i++) {
+          const f = i / 5;
+          const gy = groundAt(carPos.x + sinY * dist * f, carPos.z + cosY * dist * f) + 0.5;
+          if (gy > carPos.y + (camY - carPos.y) * f) camY = Math.max(camY, carPos.y + (gy - carPos.y) / f);
+        }
+        camY = Math.max(camY, groundAt(carPos.x + sinY * dist, carPos.z + cosY * dist) + 0.55);
       }
+      _p.set(carPos.x + sinY * dist, camY, carPos.z + cosY * dist);
       // Look at a point well ahead of the car so the road fills the frame and the car sits low.
       _target.set(carPos.x - sinY * 2.2 + vehicle.forward.x * 3.4, carPos.y + 0.62 * heightMul, carPos.z - cosY * 2.2 + vehicle.forward.z * 3.4);
       if (!this.initialized) {
@@ -223,6 +251,11 @@ export class CameraRig {
         const kl = 1 - Math.exp(-dt * 10);
         this.pos.lerp(_p, kp);
         this.look.lerp(_target, kl);
+      }
+      // Hard floor after smoothing: the damped camera can never sink into rising terrain.
+      if (groundAt) {
+        const floorY = groundAt(this.pos.x, this.pos.z) + 0.42;
+        if (this.pos.y < floorY) this.pos.y = floorY;
       }
       cam.position.copy(this.pos);
       cam.up.set(0, 1, 0);
@@ -244,7 +277,17 @@ export class CameraRig {
     // Speed FOV: widen with velocity; cockpit/hood/bumper get a little extra.
     this.baseFov = fovBase;
     const targetFov = (fovBase + this.speedFov * 9 + nitro * 5.5) * fovMul;
-    cam.fov = damp(cam.fov, targetFov, 5, dt);
+    if (this.transActive) {
+      this.transT = Math.min(1, this.transT + dt / this.transDur);
+      const e = this.transT * this.transT * (3 - 2 * this.transT);
+      cam.position.lerpVectors(this.transPos, cam.position, e);
+      cam.position.y += Math.sin(Math.PI * e) * this.transArc;
+      cam.quaternion.slerpQuaternions(this.transQuat, cam.quaternion, e);
+      cam.fov = this.transFov + (targetFov - this.transFov) * e;
+      if (this.transT >= 1) this.transActive = false;
+    } else {
+      cam.fov = damp(cam.fov, targetFov, 5, dt);
+    }
     if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
     cam.updateProjectionMatrix();
     void _q;

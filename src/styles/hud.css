@@ -129,6 +129,11 @@
 .cbar.nitro i { background: linear-gradient(90deg, #2f6bff, #7fe0ff 60%, #e8f8ff); }
 .cbar.nitro.active { border-color: rgba(140, 225, 255, 0.85); box-shadow: 0 0 10px rgba(80, 180, 255, 0.75); }
 .cbar.nitro.empty i { background: linear-gradient(90deg, #4a3a2a, #6a5340); }
+/* Nitro requested on an empty / still-refilling tank: amber-red pulse instead of the blue burn. */
+.cbar.nitro.denied { border-color: rgba(255, 126, 92, 0.95); box-shadow: 0 0 12px rgba(255, 92, 58, 0.8); animation: nitroDenied 0.3s ease-in-out infinite alternate; }
+.cbar.nitro.denied i { background: linear-gradient(90deg, #7a2a1a, #ff8a4a); }
+@keyframes nitroDenied { from { opacity: 0.6; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .cbar.nitro.denied { animation: none; } }
 .cbar.pedals { height: 6px; }
 .cbar.pedals #hud-throttle-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--orange); opacity: 0.9; }
 .cbar.pedals #hud-brake-fill { position: absolute; right: 0; top: 0; bottom: 0; background: var(--red); opacity: 0.9; }

@@ -518,7 +518,10 @@ export class WorldMaterials {
 
     this.roadMats = {
       dry_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.9, 0.9), repeatV: ROAD_REPEAT_V, roughness: 0.95, envMapIntensity: 0.8 }),
-      wet_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.7, 0.7), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x8c97a3), roughness: 0.42, envMapIntensity: 1.25 }),
+      // Wet asphalt (NIVORUN 5.0): a tighter specular lobe and stronger sky reflection give the
+      // rain-soaked sheen without turning the surface chrome. Packed snow keeps its rougher,
+      // texture-preserving surface (a lower roughness washed the ruts out under the bright sky).
+      wet_asphalt: mkRoad(this.asphalt, { normalScale: new THREE.Vector2(0.78, 0.78), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0x84909c), roughness: 0.29, envMapIntensity: 1.55 }),
       packed_snow: mkRoad(this.packedSnow, { normalScale: new THREE.Vector2(0.35, 0.35), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xdce5ee), roughness: 1.0, envMapIntensity: 0.65 }),
       loose_snow: mkRoad(this.looseSnow, { normalScale: new THREE.Vector2(0.55, 0.55), repeatV: ROAD_REPEAT_V, color: new THREE.Color(0xe4ebf2), roughness: 1.0, envMapIntensity: 0.7 }),
       gravel: mkRoad(this.gravel, { normalScale: new THREE.Vector2(1.0, 1.0), repeatV: ROAD_REPEAT_V, roughness: 1.0, envMapIntensity: 0.65 }),
