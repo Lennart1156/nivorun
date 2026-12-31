@@ -71,6 +71,10 @@ export class VehiclePhysics {
   nitroActive = false;
   /** Smoothed 0..1 nitro strength used by the FX, camera and audio layers. */
   nitroLevel = 0;
+  /** True while the driver holds nitro but the tank is below the minimum engage level. */
+  nitroEmpty = false;
+  /** True while the tank is refilling (not burning). */
+  nitroRecharging = false;
   throttle = 0;
   brake = 0;
   handbrake = 0;
@@ -220,6 +224,8 @@ export class VehiclePhysics {
     this.nitroFuel = NITRO.capacity;
     this.nitroActive = false;
     this.nitroLevel = 0;
+    this.nitroEmpty = false;
+    this.nitroRecharging = false;
     this.steerAngle = 0;
     this.steerInput = 0;
     this.speed = 0;
@@ -399,10 +405,16 @@ export class VehiclePhysics {
 
     // Nitro: burns while held with the throttle open in a forward gear, then recharges after a
     // short delay. An empty tank cuts out and must refill before it can engage again.
-    this.nitro.step(dt, (input.nitro ?? 0) > 0.5, !inReverse && throttlePedal > 0.05);
+    const wantNitro = (input.nitro ?? 0) > 0.5;
+    const nitroAllowed = !inReverse && throttlePedal > 0.05;
+    this.nitro.step(dt, wantNitro, nitroAllowed);
     this.nitroFuel = this.nitro.fuel;
     this.nitroActive = this.nitro.active;
     this.nitroLevel = this.nitro.level;
+    // Feedback states: a held boost request that cannot fire because the tank is below the minimum
+    // engage level (HUD "empty" pulse + denied blip), and a tank that is refilling after a burn.
+    this.nitroEmpty = wantNitro && nitroAllowed && !this.nitro.active && this.nitro.fuel < NITRO.minEngage;
+    this.nitroRecharging = !this.nitro.active && this.nitro.fuel < NITRO.capacity - 1e-6;
 
     // Automatic shift decisions use rpm before the current step's force update.
     if (auto && this.shiftTimer <= 0) {

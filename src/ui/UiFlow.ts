@@ -208,10 +208,15 @@ export const installUiFlow = (): void => {
     this.$('hud-boost-wrap').classList.toggle('hidden', !h.hasTurbo);
     const nw = Math.round(Math.max(0, Math.min(1, h.nitro)) * 1000) / 10;
     if (nw !== this.nitroWidth) { this.$('hud-nitro-fill').style.width = `${nw}%`; this.nitroWidth = nw; }
-    if (h.nitroActive !== this.nitroActive) {
+    // Track both classes every frame: the old cache only refreshed them when active flipped, so the
+    // empty warning never lit while the tank drained past 15 % and stayed lit after a recharge.
+    const nKey = `${h.nitroActive ? 1 : 0}${h.nitro <= 0.15 ? 1 : 0}${h.nitroEmpty ? 1 : 0}`;
+    if (nKey !== this.nitroState) {
       const wrap = this.$('hud-nitro-wrap');
       wrap.classList.toggle('active', h.nitroActive);
-      wrap.classList.toggle('empty', h.nitro < 0.15);
+      wrap.classList.toggle('empty', h.nitro <= 0.15 || h.nitroEmpty);
+      wrap.classList.toggle('denied', h.nitroEmpty);
+      this.nitroState = nKey;
       this.nitroActive = h.nitroActive;
     }
     const tw = Math.round(h.throttle * 100);

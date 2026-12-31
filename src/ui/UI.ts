@@ -30,6 +30,8 @@ export interface HudData {
   /** Nitro tank 0..1 and whether the boost is burning. */
   nitro: number;
   nitroActive: boolean;
+  /** Driver holds nitro, but the tank is below the minimum engage level. */
+  nitroEmpty: boolean;
   surfaceName: string;
   surfaceId: string;
   drifting: boolean;
@@ -150,6 +152,7 @@ export class UI {
   boostWidth = -1;
   nitroWidth = -1;
   nitroActive = false;
+  nitroState = '';
   thrWidth = -1;
   brkWidth = -1;
   driftMarker = -1;
@@ -222,6 +225,13 @@ export class UI {
   setTouchVisible(v: boolean): void {
     this.hudWantTouch = v;
     this.$('touch-controls').classList.toggle('hidden', !(v && this.hudVisible));
+  }
+  /** Release every touch button (pause, app switch, session start) so none can stick. */
+  resetTouch(): void {
+    if (this.activeTouches.size === 0 && this.touchState.throttle === 0 && this.touchState.brake === 0 && this.touchState.steer === 0 && this.touchState.handbrake === 0 && this.touchState.nitro === 0) return;
+    this.activeTouches.clear();
+    this.touchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
+    this.engine.onTouch({ ...this.touchState });
   }
   setText(id: string, value: string): void {
     const prev = this.lastText.get(id);

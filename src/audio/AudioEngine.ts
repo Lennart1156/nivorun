@@ -37,6 +37,8 @@ export class AudioEngine {
   private started = false;
   private failed = false;
   private shiftNoiseTimer = 0;
+  private nitroWasActive = false;
+  private nitroWasEmpty = false;
 
   constructor(settings: AudioSettings) {
     this.settings = { ...settings };
@@ -287,6 +289,79 @@ export class AudioEngine {
     }
   }
 
+  /** Nitro ignition thump + crackle when the boost fires (rising edge in update). */
+  private nitroIgnite(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.engine * 0.9;
+    const t = ctx.currentTime;
+    // Low pressure thump.
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(92, t);
+    osc.frequency.exponentialRampToValueAtTime(44, t + 0.16);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.42 * vol, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+    osc.connect(g); g.connect(this.master);
+    osc.start(t); osc.stop(t + 0.28);
+    // Ignition crackle burst (band-passed noise).
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.setValueAtTime(1500, t); f.frequency.exponentialRampToValueAtTime(620, t + 0.16); f.Q.value = 1.1;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, t);
+      ng.gain.exponentialRampToValueAtTime(0.5 * vol, t + 0.008);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.19);
+      src.connect(f); f.connect(ng); ng.connect(this.master);
+      src.start(t, Math.random() * 2, 0.22);
+    }
+  }
+
+  /** Short afterburn pop when the boost cuts out. */
+  private nitroShutoff(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.engine * 0.65;
+    const t = ctx.currentTime;
+    if (this.noiseBuf) {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuf;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.setValueAtTime(780, t); f.frequency.exponentialRampToValueAtTime(260, t + 0.2); f.Q.value = 0.8;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.34 * vol, t);
+      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.26);
+      src.connect(f); f.connect(ng); ng.connect(this.master);
+      src.start(t, Math.random() * 2, 0.28);
+    }
+  }
+
+  /** Dull double click when boost is requested but the tank is below the minimum level. */
+  private nitroDenied(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.sfx * 0.28;
+    const t = ctx.currentTime;
+    for (const dt of [0, 0.07]) {
+      const o = ctx.createOscillator();
+      o.type = 'square';
+      o.frequency.value = dt === 0 ? 190 : 150;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + dt);
+      g.gain.exponentialRampToValueAtTime(vol, t + dt + 0.008);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dt + 0.055);
+      o.connect(g); g.connect(this.master);
+      o.start(t + dt); o.stop(t + dt + 0.07);
+    }
+  }
+
   /** Short UI/feedback chime (checkpoint, finish). */
   chime(finish = false): void {
     const ctx = this.ctx;
@@ -320,6 +395,8 @@ export class AudioEngine {
     this.master.gain.setTargetAtTime(masterVol, now, 0.05);
     const smooth = (p: AudioParam, value: number, tc = 0.04): void => { p.setTargetAtTime(value, now, tc); };
     if (!vehicle) {
+      this.nitroWasActive = false;
+      this.nitroWasEmpty = false;
       smooth(this.engineGain!.gain, 0, 0.08);
       smooth(this.intakeGain!.gain, 0, 0.08);
       smooth(this.turboGain!.gain, 0, 0.08);
@@ -357,6 +434,13 @@ export class AudioEngine {
     } else {
       smooth(this.turboGain!.gain, 0, 0.1);
     }
+
+    // Nitro ignition / cut-out / denied feedback (edges only, cheap one-shot nodes).
+    if (vehicle.nitroActive && !this.nitroWasActive) this.nitroIgnite();
+    else if (!vehicle.nitroActive && this.nitroWasActive) this.nitroShutoff();
+    if (vehicle.nitroEmpty && !this.nitroWasEmpty) this.nitroDenied();
+    this.nitroWasActive = vehicle.nitroActive;
+    this.nitroWasEmpty = vehicle.nitroEmpty;
 
     // Nitro roar + hiss: a hard-edged bandpass swell that tracks the boost level
     if (this.nitroGain && this.nitroFilter) {

@@ -292,9 +292,16 @@ export const loadStats = (): GameStats => {
   const def = defaultStats();
   const raw = readJson<unknown>(STATS_KEY, null);
   if (!isRecord(raw)) return def;
-  for (const k of Object.keys(def) as (keyof GameStats)[]) {
+  // Sprint records start as null, so a plain `typeof v === typeof def[k]` check rejected every
+  // stored sprint time and weather (numbers / strings never match typeof null === 'object').
+  // Accept finite numbers (or null) for the nullable sprint fields explicitly.
+  if (raw.sprintBest === null) def.sprintBest = null;
+  else if (typeof raw.sprintBest === 'number' && Number.isFinite(raw.sprintBest) && raw.sprintBest > 0) def.sprintBest = raw.sprintBest;
+  if (raw.sprintBestWeather === null) def.sprintBestWeather = null;
+  else if (typeof raw.sprintBestWeather === 'string' && raw.sprintBestWeather.length <= 40) def.sprintBestWeather = raw.sprintBestWeather;
+  for (const k of ['endlessBest', 'driftBest', 'totalDistanceKm', 'topSpeedKmh', 'totalDrifts', 'runs', 'lastUpdated'] as const) {
     const v = raw[k];
-    if (typeof v === typeof def[k] && v !== null) (def as unknown as Record<string, unknown>)[k] = v;
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) def[k] = v;
   }
   return def;
 };

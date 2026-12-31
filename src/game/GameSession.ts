@@ -323,8 +323,9 @@ export class GameSession {
           this.state = 'running';
           this.events.push({ type: 'go' });
         }
-        // Hold the car on the line with brakes while the driver revs on throttle.
-        const revInput: VehicleInput = { ...zero, throttle: this.vehicle.autoTransmission ? 0 : input.throttle };
+        // Hold the car on the line with the handbrake while the driver revs on the throttle
+        // (both gearboxes: the clutch slips on launch once the countdown reaches GO).
+        const revInput: VehicleInput = { ...zero, throttle: input.throttle };
         this.vehicle.step(h, revInput);
       } else if (this.state === 'running') {
         this.vehicle.step(h, input);
@@ -499,8 +500,9 @@ export class GameSession {
     this.resetCount++;
     let sAt = this.s;
     if (this.mode === 'drift') {
-      this.vehicle.resetTo({ x: 0, y: PHYSICS.comHeight + 0.14, z: 36, yaw: 0 });
-      this.events.push({ type: reason === 'manual' ? 'reset' : 'offroadReset' });
+      // Same path as a road reset: clears the substep accumulator, flip timer and projection so a
+      // reset after a rollover cannot immediately re-trigger on the stale timer.
+      this.resetTo({ x: 0, y: PHYSICS.comHeight + 0.14, z: 36, yaw: 0 }, reason === 'manual' ? 'reset' : 'offroadReset');
       return;
     }
     const path = this.path!;
@@ -516,6 +518,9 @@ export class GameSession {
     this.accumulator = 0;
     this.flipTimer = 0;
     this.offroadTimer = 0;
+    this.grace = 0;
+    this.chainTime = 0;
+    this.multiplier = 1;
     this.refreshProjection(true);
     this.events.push({ type: eventType });
     void eventType;

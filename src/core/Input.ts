@@ -88,6 +88,11 @@ export class InputManager {
     if (!enabled) {
       this.keys.clear();
       this.steer = 0;
+      // A finger still resting on a touch button when the game pauses must not stay pressed on
+      // resume (the touch controls are hidden while paused, so no pointerup would arrive).
+      this.touch = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
+      this.touchActive = false;
+      this.dragging = false;
     }
   }
 
@@ -296,20 +301,11 @@ export class InputManager {
             if (left) rawSteer = Math.max(rawSteer, 1);
             if (right) rawSteer = Math.min(rawSteer, -1);
             if (aBtn) handbrake = 1;
-            if (gp.buttons[1]?.pressed) nitro = 1; // B / Circle
+            if (gp.buttons[1]?.pressed) nitro = 1; // B / Circle (boost still needs the throttle)
+            // The digital one-shot buttons (camera, reset, pause, shift) were already
+            // edge-detected above. An older duplicate edge block re-read gamepadPrev after it had
+            // been updated, so it could never fire; removed.
           }
-          // Digital buttons the keyboard does not cover are tracked here.
-          const edge = (idx: number, prev: boolean): boolean => {
-            const now = gp.buttons[idx]?.pressed ?? false;
-            const res = now && !prev;
-            this.gamepadPrev[idx] = now;
-            return res;
-          };
-          if (edge(3, this.gamepadPrev[3] ?? false)) this.gamepadCameraLatched = true; // Y / triangle
-          if (edge(2, this.gamepadPrev[2] ?? false)) this.gamepadResetLatched = true; // X / square
-          if (edge(9, this.gamepadPrev[9] ?? false)) this.gamepadPauseLatched = true; // Start
-          if (edge(5, this.gamepadPrev[5] ?? false)) this.gamepadShiftUpLatched = true; // RB
-          if (edge(4, this.gamepadPrev[4] ?? false)) this.gamepadShiftDownLatched = true; // LB
         }
       } catch {
         // Gamepad API absent
@@ -362,6 +358,10 @@ export class InputManager {
 
   reset(): void {
     this.steer = 0;
+    this.keys.clear();
+    this.touch = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
+    this.touchActive = false;
+    this.dragging = false;
     this.latched.clear();
     this.gamepadCameraLatched = false;
     this.gamepadPauseLatched = false;
