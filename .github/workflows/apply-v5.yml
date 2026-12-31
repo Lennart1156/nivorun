@@ -1,0 +1,24 @@
+name: apply-v5
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  apply:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v5-apply
+          fetch-depth: 0
+      - name: Apply patch to main
+        run: |
+          cat v5a.b64 v5b.b64 v5c.b64 v5d.b64 v5e.b64 v5f.b64 v5g.b64 v5h.b64 v5i.b64 v5j.b64 v5k.b64 v5l.b64 | tr -d '[:space:]' | base64 -d | xz -d > /tmp/v5.patch
+          sha256sum /tmp/v5.patch
+          test "$(sha256sum /tmp/v5.patch | cut -d' ' -f1)" = "a01aa86d00967ec5d41f1788dd5fa7223c62299e6baaa837e02b65d7674b7b28"
+          git config user.name "Freebuff"
+          git config user.email "cloud@freebuff.local"
+          git fetch origin main
+          git checkout -B main origin/main
+          git am /tmp/v5.patch
+          git log --oneline -5
+          git push origin main
