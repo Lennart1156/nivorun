@@ -10,11 +10,13 @@ export interface ExteriorCtx {
   kAt: (z: number) => BodyKey;
   paint: Bucket; black: Bucket; trim: Bucket; chrome: Bucket; housing: Bucket;
   head: Bucket; tail: Bucket; reverse: Bucket; amber: Bucket; exhaust: Bucket;
+  /** Cool white DRL strips and satin accent paint details (NIVORUN 5.0). */
+  drl: Bucket; accent: Bucket;
 }
 
 /** Style-specific bumpers, lights, wings, vents and exhausts. */
 export const buildStyleExterior = (ctx: ExteriorCtx): void => {
-  const { spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust } = ctx;
+  const { spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust, drl, accent } = ctx;
   const frontTip = -Lh, rearTip = Lh;
 
   if (spec.id === 'vargen-r7') {
@@ -38,10 +40,22 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
       // amber side marker
       rb(amber, 0.07, 0.02, 0.028, sx * (halfW * kAt(frontTip + 0.34).ws * 0.99), 0.7, frontTip + 0.34, 0.008, 0, ry, 0, 1);
     }
-    // Upper grille with slats.
+    // Upper grille with slats, vertical mesh bars and a painted centre emblem.
     rb(housing, fbW * 0.44, 0.105, 0.065, 0, 0.705, frontTip + 0.012, 0.028, 0, 0, 0, 2);
     for (let i = -1; i <= 1; i++) bx(trim, fbW * 0.4, 0.014, 0.016, 0, 0.705 + i * 0.028, frontTip - 0.024);
+    for (let i = -3; i <= 3; i++) bx(black, 0.009, 0.086, 0.016, i * 0.055, 0.705, frontTip - 0.031);
+    rb(accent, 0.058, 0.036, 0.018, 0, 0.706, frontTip - 0.036, 0.008, 0, 0, 0, 1);
     bx(paint, 0.028, 0.07, 0.02, 0.2, 0.705, frontTip - 0.028);
+    // Lower intake slats.
+    for (let i = -1; i <= 1; i++) bx(trim, fbW * 0.6, 0.011, 0.018, 0, 0.39 + i * 0.042, frontTip - 0.058);
+    // Accent lip along the splitter edge.
+    rb(accent, fbW * 0.52, 0.013, 0.02, 0, 0.252, frontTip + 0.002, 0.005, 0, 0, 0, 1);
+    // LED daytime running light strips above each headlight cluster with a vertical outer hook.
+    for (const sx of [-1, 1]) {
+      const ry = -sx * 0.22;
+      rb(drl, 0.29, 0.013, 0.016, sx * 0.565, 0.842, frontTip + 0.051, 0.005, 0, ry, 0, 1);
+      rb(drl, 0.013, 0.052, 0.016, sx * 0.712, 0.818, frontTip + 0.058, 0.005, 0, ry, 0, 1);
+    }
     // Rally lamp pod: four round lamps on a low bar just ahead of the grille.
     rb(black, 1.16, 0.048, 0.085, 0, 0.63, frontTip - 0.045, 0.016, 0, 0, 0, 2);
     for (const lx of [-0.42, -0.14, 0.14, 0.42]) {
@@ -87,6 +101,11 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
     }
     // Rear wing blade, sitting just above the boot lid.
     rb(paint, 1.42, 0.04, 0.25, 0, 1.24, rearTip - 0.23, 0.02, -0.13, 0, 0, 3);
+    // Full-width tail light bar linking the clusters + accent line in the bumper.
+    rb(tail, 0.62, 0.016, 0.02, 0, 0.832, rearTip - 0.004, 0.006, 0, 0, 0, 1);
+    rb(accent, rbW * 0.46, 0.016, 0.02, 0, 0.472, rearTip + 0.008, 0.005, 0, 0, 0, 1);
+    // Rear exhaust cut-out trim panel between the twin tips.
+    rb(black, 0.62, 0.085, 0.03, 0, 0.308, rearTip + 0.006, 0.02, 0, 0, 0, 1);
   } else if (spec.id === 'fjelldal-240') {
     // ---------------------------------------------------------------- front end (1980s coupe)
     rb(paint, 1.56, 0.22, 0.24, 0, 0.36, frontTip + 0.09, 0.06, 0, 0, 0, 2);
@@ -135,8 +154,10 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
       rb(reverse, 0.075, 0.036, 0.026, sx * 0.52, 0.63, rearTip + 0.085, 0.009, 0, 0, 0, 1);
       rb(chrome, 0.075, 0.2, 0.09, sx * 0.42, 0.49, rearTip + 0.095, 0.026, 0, 0, 0, 2);
     }
-    // Ducktail spoiler lip.
+    // Ducktail spoiler lip + chrome boot and bumper trim strips.
     rb(paint, 1.22, 0.055, 0.24, 0, 0.975, rearTip - 0.22, 0.026, 0.34, 0, 0, 2);
+    rb(chrome, 1.0, 0.016, 0.03, 0, 0.635, rearTip + 0.01, 0.004, 0, 0, 0, 1);
+    bx(chrome, 1.3, 0.014, 0.02, 0, 0.483, rearTip + 0.094);
     // Single exhaust.
     cyl(exhaust, 0.045, 0.05, 0.16, 16, -0.44, 0.285, rearTip + 0.08, Math.PI / 2, 0, 0, true);
     cyl(black, 0.038, 0.038, 0.15, 12, -0.44, 0.285, rearTip + 0.075, Math.PI / 2, 0, 0, true);
@@ -160,10 +181,22 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
       cyl(exhaust, 0.044, 0.048, 0.14, 16, sx * 0.4, 0.3, rearTip + 0.0, Math.PI / 2, 0, 0, true);
       cyl(black, 0.037, 0.037, 0.13, 12, sx * 0.4, 0.3, rearTip - 0.005, Math.PI / 2, 0, 0, true);
     }
-    // slim upper grille + accent
+    // slim upper grille with vertical bars and painted accent
     rb(housing, fbW * 0.5, 0.08, 0.06, 0, 0.705, frontTip + 0.015, 0.026, 0, 0, 0, 2);
-    bx(paint, 0.22, 0.02, 0.018, 0, 0.675, frontTip - 0.018);
-    bx(trim, fbW * 0.44, 0.012, 0.018, 0, 0.725, frontTip - 0.016);
+    for (let i = -3; i <= 3; i++) bx(black, 0.008, 0.06, 0.014, i * 0.052, 0.705, frontTip - 0.016);
+    bx(paint, 0.22, 0.02, 0.018, 0, 0.675, frontTip - 0.024);
+    bx(trim, fbW * 0.44, 0.012, 0.018, 0, 0.725, frontTip - 0.022);
+    // Lower intake slats + accent splitter lip.
+    for (let i = -1; i <= 1; i++) bx(trim, fbW * 0.58, 0.011, 0.016, 0, 0.392 + i * 0.042, frontTip - 0.052);
+    rb(accent, fbW * 0.5, 0.013, 0.02, 0, 0.252, frontTip + 0.002, 0.005, 0, 0, 0, 1);
+    // LED daytime running light signature: slim strip above each headlight + vertical outer hook.
+    for (const sx of [-1, 1]) {
+      const ry = -sx * 0.2;
+      rb(drl, 0.31, 0.012, 0.016, sx * 0.54, 0.834, frontTip + 0.058, 0.005, 0, ry, 0, 1);
+      rb(drl, 0.012, 0.048, 0.016, sx * 0.69, 0.81, frontTip + 0.064, 0.005, 0, ry, 0, 1);
+    }
+    // Shark-fin roof antenna.
+    rb(black, 0.032, 0.085, 0.13, 0, cabin.roofH + 0.085, cabin.zRoofRear - 0.2, 0.012, 0.22, 0, 0, 1);
     // hood black trim
     const hy = kAt(-1.3).yt + kAt(-1.3).cr + 0.005;
     rb(black, 0.78, 0.016, 0.2, 0, hy, -1.32, 0.01, 0, 0, 0, 2);
@@ -183,5 +216,8 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
       rb(reverse, 0.085, 0.03, 0.024, sx * 0.33, 0.815, rearTip - 0.012, 0.009, 0, sx * 0.08, 0, 1);
       rb(tail, 0.04, 0.085, 0.024, sx * (rbW * 0.4), 0.5, rearTip + 0.012, 0.009, 0, 0, 0, 1);
     }
+    // Light bar across the hatch + accent strip in the rear bumper.
+    rb(tail, 0.6, 0.015, 0.02, 0, 0.865, rearTip - 0.004, 0.006, 0, 0, 0, 1);
+    rb(accent, rbW * 0.44, 0.015, 0.02, 0, 0.472, rearTip + 0.01, 0.005, 0, 0, 0, 1);
   }
 };

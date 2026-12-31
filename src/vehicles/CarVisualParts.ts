@@ -214,6 +214,8 @@ export const installCarVisualParts = (): void => {
     this.tailMat.emissiveIntensity = braking ? beam.tailBrake : beam.tailIdle;
     this.reverseMat.emissiveIntensity = v.gear === -1 ? beam.reverseOn : 0.04;
     this.headMat.emissiveIntensity = beam.lensEmissive;
+    // LED daytime running lights stay faintly lit with the car off and brighten with the lamps.
+    this.drlMat.emissiveIntensity = beam.on ? 1.45 : 0.42;
     const frontTip = -this.spec.model.length / 2;
     for (let i = 0; i < this.spots.length; i++) {
       const sp = this.spots[i];

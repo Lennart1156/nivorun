@@ -188,6 +188,10 @@ export interface CarMaterials {
   lens: THREE.MeshPhysicalMaterial;
   /** Warm night backlighting for switches, knobs and steering-wheel buttons. */
   backlight: THREE.MeshStandardMaterial;
+  /** Satin body accent paint (rally stripes, mirror accents, calipers / livery details). */
+  accentPaint: THREE.MeshPhysicalMaterial;
+  /** Daytime running light strips (cool white LED, always faintly lit). */
+  drl: THREE.MeshStandardMaterial;
 }
 
 /**
@@ -258,9 +262,17 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
   const backlight = new THREE.MeshStandardMaterial({
     color: 0x2a1608, emissive: 0xff9448, emissiveIntensity: 0.85, roughness: 0.5, metalness: 0.1,
   });
+  // Satin accent paint for livery details: picks up the car's accent colour with a soft clearcoat.
+  const accentPaint = new THREE.MeshPhysicalMaterial({
+    color: accentHex, metalness: 0.25, roughness: 0.34, clearcoat: 0.8, clearcoatRoughness: 0.12, envMapIntensity: 0.85,
+  });
+  // Cool white LED daytime running light strips (emissive intensity is driven per frame by CarVisual).
+  const drl = new THREE.MeshStandardMaterial({
+    color: 0xc8d8ea, emissive: 0xcfe2ff, emissiveIntensity: 0.5, roughness: 0.18, metalness: 0.05, toneMapped: true,
+  });
   return {
     paint, black, gloss, trim, chrome, glass, housing, head, tail, reverse, amber, mirror,
-    interior, seat, seatAccent, alu, exhaust, well, tire, lens, backlight,
+    interior, seat, seatAccent, alu, exhaust, well, tire, lens, backlight, accentPaint, drl,
   };
 };
 

@@ -10,7 +10,7 @@ import { BodyKey, styleOf, keyAt, Bucket, _m4, _e, _q, _v, prep, place, rb, bx, 
 import { buildStyleExterior } from './CarStyleExterior';
 import { installCarVisualParts } from './CarVisualParts';
 import { createCarMaterials } from './CarMaterials';
-import { createCarDirt } from './CarDirt';
+import { createCarDirt, sideSurfaceX } from './CarDirt';
 import { NitroFX } from './NitroFX';
 
 export interface CarVisualOptions {
@@ -32,6 +32,8 @@ export class CarVisual {
   readonly tailMat: THREE.MeshStandardMaterial;
   readonly reverseMat: THREE.MeshStandardMaterial;
   readonly headMat: THREE.MeshStandardMaterial;
+  /** Cool white LED daytime running light strips (NIVORUN 5.0). */
+  readonly drlMat: THREE.MeshStandardMaterial;
   /** Physical glass material (windscreen, side and rear glass) exposed for QA checks. */
   readonly glassMat: THREE.MeshPhysicalMaterial;
   readonly spots: THREE.SpotLight[] = [];
@@ -83,9 +85,11 @@ export class CarVisual {
     const paintMat = mats.paint, blackMat = mats.black, glossMat = mats.gloss, trimMat = mats.trim, chromeMat = mats.chrome;
     const glassMat = mats.glass, housingMat = mats.housing, amberMat = mats.amber, mirrorMat = mats.mirror;
     const interiorMat = mats.interior, seatMat = mats.seat, seatAccentMat = mats.seatAccent, aluMat = mats.alu, exhaustMat = mats.exhaust;
+    const accentPaintMat = mats.accentPaint, drlMat = mats.drl;
     this.headMat = mats.head;
     this.tailMat = mats.tail;
     this.reverseMat = mats.reverse;
+    this.drlMat = drlMat;
     this.glassMat = glassMat;
     this.materials.push(...Object.values(mats));
     this.materials.push(this.mirrorMats.left, this.mirrorMats.right, this.mirrorMats.center);
@@ -94,6 +98,7 @@ export class CarVisual {
     const paint: Bucket = [], black: Bucket = [], gloss: Bucket = [], trim: Bucket = [], chrome: Bucket = [], glass: Bucket = [];
     const housing: Bucket = [], head: Bucket = [], tail: Bucket = [], reverse: Bucket = [], amber: Bucket = [];
     const mirrorB: Bucket = [], interior: Bucket = [], seats: Bucket = [], seatAccent: Bucket = [], alu: Bucket = [], exhaust: Bucket = [], wellB: Bucket = [], backlight: Bucket = [];
+    const drl: Bucket = [], accent: Bucket = [];
     const backlightMat = mats.backlight;
 
     const kAt = (z: number): BodyKey => keyAt(keys, z);
@@ -369,12 +374,13 @@ export class CarVisual {
           const liner = new THREE.CylinderGeometry(spec.wheelRadius + 0.038, spec.wheelRadius + 0.038, 0.34, 28, 1, true);
           liner.rotateZ(Math.PI / 2);
           wellB.push(prep(place(liner, side * (hw * 0.74), spec.wheelRadius, ax)));
-          // small mud flap behind each wheel (rally style)
-          if (spec.bodyStyle !== 'coupe') {
-            const mf = new RoundedBoxGeometry(0.03, 0.17, 0.2, 1, 0.012);
-            place(mf, side * (this.visualWheelX - 0.03), 0.24, ax + spec.wheelRadius + 0.2);
-            black.push(prep(mf));
-          }
+          // rubber mud flap behind each wheel (all three cars, with a small accent tab)
+          const mf = new RoundedBoxGeometry(0.03, 0.17, 0.2, 1, 0.012);
+          place(mf, side * (this.visualWheelX - 0.03), 0.24, ax + spec.wheelRadius + 0.2);
+          black.push(prep(mf));
+          const tab = new RoundedBoxGeometry(0.034, 0.035, 0.06, 1, 0.008);
+          place(tab, side * (this.visualWheelX - 0.032), 0.3, ax + spec.wheelRadius + 0.2);
+          accent.push(prep(tab));
         }
       }
     }
@@ -383,7 +389,7 @@ export class CarVisual {
     const frontTip = -Lh, rearTip = Lh;
     const frontPlateText = spec.id === 'vargen-r7' ? 'NVR 07' : spec.id === 'fjelldal-240' ? 'FJ 240' : 'NK 25';
     const rearPlateText = spec.id === 'vargen-r7' ? 'NVR 07' : spec.id === 'fjelldal-240' ? 'FJ 240' : 'NK 25';
-    buildStyleExterior({ spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust });
+    buildStyleExterior({ spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust, drl, accent });
 
     // Common plate, badging, interior handles etc.
     const plateMatF = new THREE.MeshBasicMaterial({ map: makePlate(frontPlateText), toneMapped: true });
@@ -400,6 +406,48 @@ export class CarVisual {
     if (spec.id === 'vargen-r7') { addPlate(plateMatF, 0, 0.52, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.016, 'rear'); }
     else if (spec.id === 'fjelldal-240') { addPlate(plateMatF, 0, 0.478, frontTip - 0.066, 'front'); addPlate(plateMatR, 0, 0.625, rearTip + 0.062, 'rear'); }
     else { addPlate(plateMatF, 0, 0.5, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.018, 'rear'); }
+
+    // Rally door number roundels (NIVORUN 5.0): curved to the door skin with a small polygon offset.
+    {
+      const zDoor = (style.doorSeams[0] + style.doorSeams[1]) / 2 + 0.05;
+      const kDoor = kAt(zDoor);
+      const yNum = kDoor.yt - 0.275;
+      const numTex = makeDoorNumber(spec, style.accentHex);
+      const numMat = new THREE.MeshStandardMaterial({
+        map: numTex, transparent: true, alphaTest: 0.12, roughness: 0.46, metalness: 0.05,
+        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+      });
+      const numGeo = new THREE.PlaneGeometry(0.31, 0.31);
+      for (const side of [-1, 1]) {
+        const m = new THREE.Mesh(numGeo, numMat);
+        const xs = sideSurfaceX(spec, kDoor, halfW, zDoor, yNum) + 0.007;
+        m.position.set(side * xs, yNum, zDoor);
+        m.rotation.y = side * Math.PI / 2;
+        m.renderOrder = 2;
+        this.body.add(m);
+      }
+      this.materials.push(numMat);
+      this.disposables.push(numTex);
+      this.geometries.push(numGeo);
+    }
+
+    // Fuel filler flap on the rear right quarter.
+    {
+      const zFuel = (cabin.zRoofRear + cabin.zRwBase) / 2;
+      const kF = kAt(zFuel);
+      const yFuel = kF.yt - 0.16;
+      const xFuel = sideSurfaceX(spec, kF, halfW, zFuel, yFuel) + 0.005;
+      const capGeo = new THREE.CylinderGeometry(0.056, 0.06, 0.016, 20);
+      const ringGeo = new THREE.TorusGeometry(0.057, 0.006, 8, 24);
+      const cap = new THREE.Mesh(capGeo, spec.bodyStyle === 'coupe' ? chromeMat : paintMat);
+      cap.rotation.z = Math.PI / 2;
+      cap.position.set(xFuel, yFuel, zFuel);
+      const ring = new THREE.Mesh(ringGeo, blackMat);
+      ring.rotation.y = Math.PI / 2;
+      ring.position.set(xFuel + 0.004, yFuel, zFuel);
+      this.body.add(cap, ring);
+      this.geometries.push(capGeo, ringGeo);
+    }
 
     // -------------------------------------------------------------- interior
     const belt = kAt(0.2).yt;
@@ -493,6 +541,11 @@ export class CarVisual {
       rb(interior, 1.08, 0.13, 0.48, 0, cushionY - 0.01, rz, 0.05, 0, 0, 0, 2);
       rb(seats, 1.06, 0.32, 0.14, 0, cushionTop - 0.04 + 0.16, rz + 0.23, 0.05, 0.2, 0, 0, 2);
       for (const sx of [-0.34, 0.34]) rb(seatAccent, 0.1, 0.22, 0.02, sx, cushionTop - 0.04 + 0.16, rz + 0.302, 0.01, 0.2, 0, 0, 1);
+      // parcel shelf behind the rear bench (fills the dark space under the rear glass)
+      {
+        const shelfD = Math.max(0.1, cabin.zRwBase - rz - 0.42);
+        rb(interior, 1.04, 0.03, shelfD, 0, cushionTop + 0.05, rz + 0.31 + shelfD / 2, 0.012, 0, 0, 0, 1);
+      }
       // rear-view mirror housing + live mirror glass (layer 1: skipped by the mirror cameras)
       rb(black, 0.23, 0.062, 0.035, 0.02, cabin.roofH - 0.155, cabin.zRoofFront - 0.055, 0.016, 0, 0, 0, 2);
       rb(black, 0.02, 0.05, 0.02, 0.02, cabin.roofH - 0.12, cabin.zRoofFront - 0.06, 0.008, 0, 0, 0, 1);
@@ -586,6 +639,50 @@ export class CarVisual {
       this.drawDash(0, 950, 0, 'N', 0, 7000);
     }
 
+    // -------------------------------------------------------------- centre infotainment display (NIVORUN 5.0)
+    {
+      const c = document.createElement('canvas');
+      c.width = 256; c.height = 128;
+      const ctx = c.getContext('2d')!;
+      const grad = ctx.createLinearGradient(0, 0, 256, 128);
+      grad.addColorStop(0, '#06111d'); grad.addColorStop(1, '#0d1e30');
+      ctx.fillStyle = grad; ctx.fillRect(0, 0, 256, 128);
+      ctx.fillStyle = '#e9f1f8'; ctx.font = '700 18px Arial'; ctx.textBaseline = 'alphabetic';
+      ctx.fillText('NIVORUN', 14, 27);
+      ctx.fillStyle = '#ff9448'; ctx.font = '600 9px Arial';
+      ctx.fillText('RALLY OS 5.0', 132, 26);
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(14, 36, 228, 1);
+      // Route preview: stylised stage map with the next split highlighted.
+      ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#33485c'; ctx.lineWidth = 9;
+      ctx.beginPath(); ctx.moveTo(24, 108); ctx.bezierCurveTo(46, 62, 72, 92, 94, 70); ctx.bezierCurveTo(112, 52, 126, 82, 148, 60); ctx.stroke();
+      ctx.strokeStyle = '#ffad62'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(24, 108); ctx.bezierCurveTo(44, 66, 68, 92, 86, 73); ctx.stroke();
+      ctx.fillStyle = '#ff7a2a'; ctx.beginPath(); ctx.arc(86, 73, 4.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#d7e3ee'; ctx.beginPath(); ctx.arc(152, 57, 4, 0, Math.PI * 2); ctx.fill();
+      // Right column: stage info and boost gauge.
+      ctx.fillStyle = '#7d93a8'; ctx.font = '600 9px Arial'; ctx.fillText('STAGE', 172, 56);
+      ctx.fillStyle = '#e9f1f8'; ctx.font = '700 20px Arial'; ctx.fillText('SS1', 172, 78);
+      ctx.fillStyle = '#7d93a8'; ctx.font = '600 9px Arial'; ctx.fillText('BOOST', 172, 96);
+      ctx.fillStyle = '#182a3b'; ctx.fillRect(172, 102, 68, 8);
+      ctx.fillStyle = '#ff9448'; ctx.fillRect(172, 102, 50, 8);
+      ctx.fillStyle = '#9fb4c8'; ctx.fillRect(224, 102, 3, 8); ctx.fillRect(230, 102, 3, 8);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+      this.disposables.push(tex);
+      const mat = new THREE.MeshBasicMaterial({ map: tex, toneMapped: false });
+      this.materials.push(mat);
+      const geo = new THREE.PlaneGeometry(0.19, 0.095);
+      const display = new THREE.Mesh(geo, mat);
+      display.position.set(0.02, belt + 0.04, dashZ + 0.203);
+      display.rotation.x = -0.16;
+      this.body.add(display);
+      this.geometries.push(geo);
+      const bezel = new RoundedBoxGeometry(0.215, 0.12, 0.022, 1, 0.008);
+      place(bezel, 0.02, belt + 0.037, dashZ + 0.19, -0.16, 0, 0);
+      black.push(prep(bezel));
+    }
+
     // -------------------------------------------------------------- wipers (parked along the cowl, sweeping up the windscreen)
     {
       const phi = Math.atan2(cabinAt(cabin.zRoofFront + 0.05).ty - baseAtZ(cabin.zWsBase).y, cabin.zRoofFront - cabin.zWsBase);
@@ -646,6 +743,8 @@ export class CarVisual {
     finish(exhaust, exhaustMat, this.body, false, true, 'exhaust');
     finish(wellB, mats.well, this.body, false, true, 'wheelWells');
     finish(backlight, backlightMat, this.body, false, false, 'backlights');
+    finish(drl, drlMat, this.body, false, false, 'drl');
+    finish(accent, accentPaintMat, this.body, true, true, 'accentPaint');
 
     // -------------------------------------------------------------- wheels
     const axlesZ = [-spec.wheelbase / 2, spec.wheelbase / 2];
@@ -706,3 +805,33 @@ export class CarVisual {
 
 
 installCarVisualParts();
+
+/** Rally door number roundel (white disc, accent ring, race number, marque and event lettering). */
+const makeDoorNumber = (spec: VehicleSpec, accentHex: number): THREE.CanvasTexture => {
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = n; c.height = n;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, n, n);
+  const accent = `#${accentHex.toString(16).padStart(6, '0')}`;
+  ctx.beginPath(); ctx.arc(128, 128, 118, 0, Math.PI * 2); ctx.fillStyle = '#f2f3ee'; ctx.fill();
+  ctx.lineWidth = 12; ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(128, 128, 109, 0, Math.PI * 2); ctx.stroke();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#101418'; ctx.beginPath(); ctx.arc(128, 128, 121, 0, Math.PI * 2); ctx.stroke();
+  const number = spec.id === 'vargen-r7' ? '07' : spec.id === 'fjelldal-240' ? '240' : '25';
+  ctx.fillStyle = '#0e1216';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `900 ${number.length > 2 ? 84 : 112}px Arial`;
+  ctx.fillText(number, 128, 126);
+  ctx.fillStyle = accent;
+  ctx.font = '700 12px Arial';
+  ctx.fillText(spec.brand.toUpperCase(), 128, 62);
+  ctx.fillStyle = '#2a3038';
+  ctx.font = '700 10px Arial';
+  ctx.fillText('NIVORUN RALLY', 128, 196);
+  ctx.font = '600 9px Arial';
+  ctx.fillText('KALDVIK 2026', 128, 210);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+};

@@ -273,6 +273,55 @@ export const getTireBump = (): THREE.CanvasTexture => {
   return t;
 };
 
+let rotorBumpTex: THREE.CanvasTexture | null = null;
+/** Drilled and slotted brake rotor face (greyscale height map for the spinning disc). */
+export const getRotorBump = (): THREE.CanvasTexture => {
+  if (rotorBumpTex) return rotorBumpTex;
+  const n = 256;
+  const c = document.createElement('canvas');
+  c.width = n; c.height = n;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#b4b4b4'; ctx.fillRect(0, 0, n, n);
+  // Faint concentric machining lines.
+  for (let r = 18; r < 124; r += 3) {
+    ctx.strokeStyle = r % 6 === 0 ? 'rgba(70,70,70,0.35)' : 'rgba(235,235,235,0.28)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(n / 2, n / 2, r, 0, Math.PI * 2); ctx.stroke();
+  }
+  // Curved cooling slots.
+  ctx.strokeStyle = '#2a2a2a';
+  ctx.lineCap = 'round';
+  for (let i = 0; i < 8; i++) {
+    const a0 = (i / 8) * Math.PI * 2;
+    for (const r0 of [56, 86]) {
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      for (let k = 0; k <= 10; k++) {
+        const a = a0 + k * 0.035;
+        const r = r0 + k * 1.8;
+        const x = n / 2 + Math.cos(a) * r, y = n / 2 + Math.sin(a) * r;
+        if (k === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
+  }
+  // Cross-drilled holes between the slots.
+  ctx.fillStyle = '#1c1c1c';
+  for (let i = 0; i < 24; i++) {
+    const a = ((i + 0.5) / 24) * Math.PI * 2;
+    for (const r of [70, 100]) {
+      ctx.beginPath();
+      ctx.arc(n / 2 + Math.cos(a) * r, n / 2 + Math.sin(a) * r, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.NoColorSpace;
+  t.anisotropy = 4;
+  rotorBumpTex = t;
+  return t;
+};
+
 let sidewallTexCache: { key: string; tex: THREE.CanvasTexture } | null = null;
 export const getSidewallTex = (brand: string, radius: number): THREE.CanvasTexture => {
   const key = `${brand}-${radius}`;
@@ -328,7 +377,10 @@ export const buildWheel = (
   materials.push(rimMat);
   const barrelMat = new THREE.MeshStandardMaterial({ color: 0x16191d, roughness: 0.42, metalness: 0.85, envMapIntensity: 0.8, side: THREE.DoubleSide });
   materials.push(barrelMat);
-  const discMat = new THREE.MeshStandardMaterial({ color: 0x9aa1a8, roughness: 0.3, metalness: 0.95, envMapIntensity: 1.2 });
+  const discMat = new THREE.MeshStandardMaterial({
+    color: 0x9aa1a8, roughness: 0.3, metalness: 0.95, envMapIntensity: 1.2,
+    bumpMap: getRotorBump(), bumpScale: 1.4,
+  });
   materials.push(discMat);
   const caliperMat = new THREE.MeshStandardMaterial({ color: caliperColor, roughness: 0.4, metalness: 0.3, envMapIntensity: 0.7 });
   materials.push(caliperMat);
