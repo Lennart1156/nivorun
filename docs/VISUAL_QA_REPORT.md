@@ -1,8 +1,154 @@
-# NIVORUN — Visual QA Report (5.0, 4.0, 3.2, 3.1)
+# NIVORUN — Visual QA Report (5.1, 5.0, 4.0, 3.2, 3.1)
 
-Report date: 2026-12-31 (NIVORUN 5.0).
-Part G below is the current status (NIVORUN 5.0). Part C is the 4.0 report; Parts A (3.2), B (3.1),
-D/E (4.0 graphics stages) and the 3.0 archive are kept for history.
+Report date: 2026-12-31 (NIVORUN 5.1).
+Part H below is the current status (NIVORUN 5.1). Part G is the 5.0 report; Part C is the 4.0 report;
+Parts A (3.2), B (3.1), D/E (4.0 graphics stages) and the 3.0 archive are kept for history.
+
+---
+
+# Part H — NIVORUN 5.1 (advanced features, realistic vehicles and professional gameplay)
+
+## H.1 Scope and constraints
+
+- Continuation of NIVORUN 5.0 on the same architecture (TypeScript, Three.js WebGL2, Rapier 3D,
+  synthesised Web Audio). Roblox is out of scope. No new dependencies, no paid or third-party
+  assets; every new texture and sound is procedural and original.
+- One road-surface / weather rule was kept: the game still has **eight** weather presets (the 5.1
+  smoke test pins all eight buttons). No rain preset was added; precipitation audio follows the
+  existing snow rate.
+- Environment for all browser runs: 2 vCPU cloud VM, Chromium, ANGLE / SwiftShader software GL
+  (**no hardware GPU**). No 60 FPS claim is made.
+
+## H.2 Vehicle customisation (all real 3D geometry or live materials, saved per car)
+
+| Option | Choices | Implementation |
+| --- | --- | --- |
+| Paint | Factory paints + 12 custom swatches + native colour picker (`customColor: '#rrggbb'`) | `CarMaterials.ts` uses the custom hex over the factory colour; `CUSTOM_PAINTS` / `sanitizeCustomization` in `config/customization.ts`; stock swatches and custom row in the garage |
+| Finish | Metallic, gloss, pearl, matte (existing, preserved) | Existing physical material path in `CarMaterials.ts`; still live (smoke pearl/glass check passes) |
+| Wheels | Existing rim designs + wheel finish colours | `CarBodyKit.ts` / `CarModel.ts`; unchanged behaviour plus new per-wheel `discMat` handle |
+| Spoilers | None, lip, wing, rally | 3D bucket in `CarModel.ts`: lip on the deck, wing on twin uprights, tall rally wing with end plates and accent edge |
+| Front splitters | Stock, street, rally | 3D blade under the bumper; rally adds accent edge and two support rods |
+| Side skirts | Stock, aero, rally | 3D sill blades both sides; rally adds an accent top strip |
+| Rear diffusers | Stock, street, rally | 3D undertray with 4 (street) or 6 (rally, accent) fins |
+| Exhausts | Single, twin, quad, centre | 1 / 2 / 4 / 2 centre 3D tips plus black collars; also drives `EXHAUST_PROFILE` audio tone / volume / pop |
+| Window tint | Clear, light, dark, limo | `TINT_PROFILE` opacity (0.32 / 0.42 / 0.58 / 0.74) on the glass material in `CarMaterials.ts` |
+| Headlights | Halogen, LED, xenon, amber | `HEADLIGHT_PROFILE`: lens tint, emissive and beam colour plus spot power multiplier in `CarMaterials.ts` / `CarVisualParts.ts` |
+| Underglow | Off, ice blue, amber, violet, red, green | Additive ground plane under the car + two real `PointLight`s (`underglowLights`) in `CarModel.ts` |
+| Licence plates | Kaldvik, Nordland, Rally, Winter | `PLATE_TEXTS` text drawn into the front and rear plate canvas textures |
+
+- Saved shape: `CarConfig extends CustomizationState` in `src/core/Settings.ts`; old saved configs
+  are migrated with defaults for every new field; corrupt values fall back individually
+  (`sanitizeCustomization`).
+- `Engine.onCarConfigChange(id, partial)` now **merges** partial configs, so the existing
+  paint-only callers and the browser smoke call keep stored 5.1 fields.
+- The same `CarVisual` is used in the garage preview and in gameplay, so every part is visible in
+  both.
+
+## H.3 Systems added or improved
+
+| Area | Change | Files |
+| --- | --- | --- |
+| Engine / audio | Engine start crank + ramp to idle on run start, fade-out on quit; gear changes detected from `vehicle.gearLabel` call the shift pop only on real shifts; throttle lifts under load give overrun exhaust pops (extra pop on quad); turbo blow-off hiss on lift under boost; exhaust layout scales engine tone / volume / pop; precipitation hiss rises with `weather.snowRate` and speed; short synthesised UI blips for menu clicks / toggles / backs | `AudioEngine.ts`, `Engine.ts`, `config/customization.ts` |
+| Wheels / brakes | Tyres squash and bulge sideways with real suspension compression (pivot scale + lower centre so contact is kept); brake discs heat up under sustained hard braking (`brakeHeat`, emissive `0xff3a12`, decays after release); body shell vibrates with rpm and throttle; collisions kick body roll / yaw | `CarVisualParts.ts`, `CarModel.ts` |
+| Condition / damage | Dirt overlay opacity accumulates off-road and in speed, washes off slowly on road; off-road snow / mud use the same dirt decal; procedural scratch ribbon along the door skins fades in with impact damage (`CarCondition.ts`); each front headlight has its own damage value (dims + flickers when above 0.5, lens emissive reduced); impacts kick the body. Nothing changes physics grip, damage or speed | `CarCondition.ts`, `CarVisualParts.ts`, `GameSession.ts` (`onCollision` -> `registerImpact`) |
+| Drift 5.1 | Scoring in every driving mode; controlled angle window 14-60 deg scores best, spin (> ~72 deg) earns 20 % and banks after 1.4 s; multiplier `min(8, 1 + floor(chainTime / 1.25) + min(2, chain - 1))`; chain counter, drift distance, spin penalty; HUD drift panel opens in any mode via `.live` when drifting / pending / score; bank toasts in non-drift modes | `GameSession.ts`, `UiFlow.ts`, `styles/hud.css`, `EngineEvents.ts`, `Telemetry.ts` |
+| Tyre smoke | Rear axle emits white slip smoke from the real wheel `slipAngle` and `wheelspin` on every surface, on top of existing spray / dust | `Effects.ts` |
+| Modes | Six working modes: Sprint, Time Trial (clean lap record), Checkpoint Challenge (26 s start, +11 s per gate, cap 46 s, 8 gates, ends on finish or timeout, best gate record), Distance Challenge (same endless generator, renamed), Drift Challenge, Free Drive. Mode cards, HUD timer / gate labels, pause meta, results screens and statistics cover all six | `GameSession.ts`, `EngineEvents.ts`, `Telemetry.ts`, `UiFlow.ts`, `UiScreens.ts`, `UI.ts` |
+| Showroom | Lit showroom pad (glossy disc + emissive ring + key and fill point lights, only in the garage), smooth camera-angle presets with `‹ ANGLE` / `ANGLE ›` holding 8 s before slow auto-orbit, customisation groups, specification sheet, estimated tuning preview (grip / stability / downforce from `configStats`; engine power stays stock) | `Engine.ts`, `UiScreens.ts`, `styles/panels.css`, `config/customization.ts` |
+| World | Instanced reflective road markers every 24 m on both sides at `ROAD_HALF_WIDTH + 0.5 m`, instanced roadside lamp posts every 64 m at `ROAD_HALF_WIDTH + 0.9 m` with lamp heads at `+0.28 m` overhang height 5 m (skipped on the bridge); geometry and materials disposed with the chunk set | `RoadWorld.ts` |
+| UI / CSS | Six mode cards in a 3 x 2 grid, garage option grid and colour picker CSS, live drift panel rule | `styles/shell.css`, `styles/panels.css`, `styles/hud.css` |
+
+## H.4 Integration issues found and fixed in 5.1
+
+| # | Issue | Fix |
+| --- | --- | --- |
+| 1 | `onCarConfigChange` replaced the whole config; a paint-only call would wipe every 5.1 field | Merge partial config into the stored config, then rebuild preview + set exhaust style |
+| 2 | Stats reset literal was missing the new 5.1 records (TypeScript error) | Added `timetrialBest: null`, `checkpointBest: 0` |
+| 3 | Drift panel was CSS-hidden outside Drift Challenge even though scoring now runs in all modes | `.hud-drift.live` rule + `driftLive` class logic in `updateHud` |
+| 4 | Four mode cards became six and overflowed the 4-column grid | 3-column, 2-row grid with tighter card padding |
+| 5 | Old saved car configs have no 5.1 fields | `loadCarConfigs` runs `sanitizeCustomization` over stored entries; defaults fill missing fields |
+| 6 | `WheelBuild` did not expose the brake disc material | `WheelBuild.discMat` returned and collected in `CarVisual.discMats` for brake glow |
+| 7 | Garage right panel had no way to show the new option grid comfortably | Scrollable body retained; option groups in a compact 2-column grid; scroll checked in screenshots |
+
+## H.5 Tests added in 5.1
+
+- `tests/customization.test.ts` (9 tests): sanitisation of missing / invalid / valid input, catalogue
+  profiles (exhaust, headlights, tint, plates, swatches), save / load round-trip, legacy config
+  migration, `configStats` preview, Time Trial record rules (clean finish only, fastest kept),
+  Checkpoint record rules (max gates kept), six mode definitions and checkpoint count, legacy stats
+  migration.
+- `e2e/smoke.mjs`: original 41 checks kept intact and extended with: 5.1 garage build (rally kit,
+  quad exhaust, underglow lights, custom paint swatch, plate) on the live 3D model; paint-only
+  config merge; six-mode menu listing; Checkpoint Challenge drive (gates >= 2, timer > 0, HUD
+  `GATES 2 / 8`, results + saved gate record); Time Trial clean lap (finish, `LAP COMPLETE`,
+  saved lap record).
+- `e2e/visual-51.mjs`: compact 5.1 screenshot capture (custom showroom car, scrolled option grid,
+  six-mode menu, checkpoint HUD).
+
+## H.6 Checks run on this change set
+
+| Check | Command | Result |
+| --- | --- | --- |
+| TypeScript | `npx tsc --noEmit` | Pass, 0 errors (run again after all edits). |
+| Lint | `npx eslint src tests` | Pass, 0 errors, 0 warnings. |
+| Unit tests | `npx vitest run` | **Pass: 13 test files, 101 tests** (was 12 / 92 after 5.0). |
+| Production build | `npm run build` | Pass: `dist/assets/index-D6M94PCS.js` (5,406 kB, gzip 1,968 kB), `index-CAngM0OK.css` (47.6 kB); only the pre-existing chunk-size warning. |
+| Browser E2E smoke | `node e2e/smoke.mjs` (final `dist`, preview build, software GL, desktop + mobile) | **Pass: 47/47 checks, 0 failures, 0 page errors, 0 console warnings.** |
+| Visual capture 5.1 | `node e2e/visual-51.mjs` | **Pass, exit 0, 0 console / page errors**: 4 screenshots (`shots/51-garage-custom.png`, `51-garage-options.png`, `51-modes.png`, `51-checkpoint-hud.png`). Logged state: garage meshes 85, underglow lights 2, showroom visible with 4 children; checkpoint gates 2, clock 14.3 s left, dirt level 0.24 after 518 m. |
+| Corridor audit / 20 km long drive | `npm run test:corridor`, `npm run test:long` | **Not run locally** (time); they run in the GitHub Actions `deploy.yml` pipeline on push to `main`; the result is stated in the final report. |
+
+## H.7 Screenshots inspected in 5.1
+
+- `shots/51-garage-custom.png`: blue custom-paint Vargen R-7 in the lit showroom with rally wing
+  (orange end plates), front splitter, side skirts, diffuser, quad tips, dark glass, showroom orbit
+  buttons and custom paint row. Car and UI render correctly; the new option grid is below the fold
+  and reached by scrolling the right panel.
+- `shots/51-garage-options.png`: right panel scrolled: spoiler, front splitter, side skirts, rear
+  diffuser, exhaust, window tint, headlights, underglow and licence plate groups all show the
+  selected values; tuning preview and “TAKE IT TO THE PASS” button stay visible.
+- `shots/51-modes.png`: six mode cards (Sprint, Time Trial, Checkpoint Challenge, Distance
+  Challenge, Drift Challenge, Free Drive) in two rows, each with tag, description, location,
+  personal best and a working start button.
+- `shots/51-checkpoint-hud.png`: Checkpoint Challenge chase view after two gates: `GATES 2 / 8`,
+  `CHECKPOINT CLOCK 13.9S`, progress bar, surface, slip angle, speedometer / gear / boost / nitro
+  cluster, drift score panel hidden while not sliding, `BEST 0 / 8 GATES`. Roadside lamp head and
+  markers are visible outside the lane.
+
+## H.8 Performance observations
+
+- **No new frame-time benchmark was run in 5.1**, and no 60 FPS claim is made. The 5.0 table in
+  G.9 (software GL: High 0.14-0.27 fps, Low 0.44-0.73 fps at 1280x720) remains the last measured
+  reference and is not a GPU prediction.
+- Expected 5.1 cost, by construction: one extra merged mesh (aero kit) per car plus one underglow
+  plane with two short-range point lights only when underglow is equipped; one scratch ribbon
+  (one draw call, hidden opacity 0 until damaged); three instanced meshes per road chunk
+  (markers, lamp poles, lamp heads — 3 draw calls per chunk, same instanced pattern as snow
+  poles); audio adds a handful of short one-shot nodes per event and one continuous noise source
+  for precipitation.
+- Software-GL frame rate is still below 1 fps on this VM (see smoke run duration); real-GPU
+  performance was not measured here.
+
+## H.9 Known limits and items not implemented in 5.1
+
+- **Race position** (e.g. “3rd / 6”) is **not implemented**: all six modes are solo runs (clock,
+  gates, distance or score); there are no AI opponents or other cars, so there is no position to
+  show.
+- **Rain** is not a weather preset: the game keeps its eight winter/clear presets; precipitation
+  hiss is driven by `weather.snowRate` (snow / sleet) rather than a separate rain system.
+- **Damage is visual only**: no physics deformation, no performance loss, no destruction. Body
+  “deformation” is a temporary impact roll / yaw kick plus scratch decal, not geometry bending.
+  Snow and mud share the single dirt overlay texture; there is no separate mud-splash particle or
+  snow-layer colour pass.
+- **Tuning preview is an estimate**: aero parts change the displayed grip / stability / downforce
+  numbers and the 3D shape, not the physics spec. Engine power stays stock.
+- **Engine sound profiles** use each car's existing engine spec (cylinders, idle / max rpm, tone,
+  turbo, exhaustPop) plus the exhaust-layout profile; they are synthesised, not per-car recorded
+  samples.
+- **Weather transitions** remain immediate switches with a short sky blend where already present;
+  there is no multi-second scripted weather cycle.
+- **Roadside markers and lamp posts are decorative**, placed outside the drivable lane and
+  colliders-free like the snow poles.
+- **Corridor / 20 km long drive** are not run locally; they run in the deploy pipeline.
 
 ---
 

@@ -142,6 +142,23 @@ try {
   check('garage finish, wheel style and wheel colour update the 3D car', custom1.rootOk && custom1.wheels === 4 && custom1.mats > 10 &&
     custom1.cfg.finish !== custom0.finish && custom1.cfg.wheelStyle !== custom0.wheelStyle && custom1.cfg.wheelColor !== custom0.wheelColor,
     JSON.stringify({ before: custom0, after: custom1.cfg, mats: custom1.mats }));
+  // 5.1 deep customisation: 3D body kit, quad exhaust, underglow, plate and custom paint swatches.
+  const customMesh0 = await page.evaluate(() => { let n = 0; window.__nivorun.session.car.root.traverse((o) => { if (o.isMesh) n++; }); return n; });
+  await page.click('#screen-garage [data-action="custom-option"][data-key="spoiler"][data-id="rally"]');
+  await page.click('#screen-garage [data-action="custom-option"][data-key="exhaust"][data-id="quad"]');
+  await page.click('#screen-garage [data-action="custom-option"][data-key="underglow"][data-id="ice"]');
+  await page.click('#screen-garage [data-action="custom-option"][data-key="plate"][data-id="rally"]');
+  await page.click('#screen-garage [data-action="custom-paint"][data-id="#1b69c9"]');
+  await page.waitForTimeout(700);
+  const custom2 = await page.evaluate(() => {
+    const e = window.__nivorun; const car = e.session.car; let meshes = 0;
+    car.root.traverse((o) => { if (o.isMesh) meshes++; });
+    return { meshes, cfg: { ...e.carConfigs['fjelldal-240'] }, glow: car.underglowLights.length, glowMesh: !!car.underglowMesh, hex: car.materials[0].color.getHexString() };
+  });
+  check('5.1 garage: 3D aero kit, quad exhaust, underglow, custom paint and plate change the live car',
+    custom2.meshes > customMesh0 && custom2.glow === 2 && custom2.glowMesh && custom2.cfg.spoiler === 'rally' && custom2.cfg.exhaust === 'quad' &&
+    custom2.cfg.underglow === 'ice' && custom2.cfg.plate === 'rally' && custom2.cfg.customColor === '#1b69c9' && custom2.hex === '1b69c9',
+    JSON.stringify({ customMesh0, meshes: custom2.meshes, glow: custom2.glow, cfg: custom2.cfg }));
   // 3.1 materials: select the "pearl" finish in the garage, then read the live body paint
   // (iridescent physical clearcoat) and the windscreen glass (physical PBR, not a flat overlay).
   await page.click('#screen-garage [data-action="finish"][data-id="pearl"]');
@@ -179,10 +196,18 @@ try {
   await page.evaluate(() => { const e = window.__nivorun; e.onGarageCarSelected('vargen-r7'); e.onCarConfigChange('vargen-r7', { color: 'glacier', finish: 'metallic', wheelStyle: 'aero', wheelColor: 'satin' }); });
   await page.waitForFunction(() => window.__nivorun.session && window.__nivorun.session.spec.id === 'vargen-r7', null, { timeout: 30000 });
   await page.waitForTimeout(400);
+  const merged = await page.evaluate(() => ({ ...window.__nivorun.carConfigs['vargen-r7'] }));
+  check('5.1 paint-only config call keeps stored 5.1 customisation fields', merged.color === 'glacier' && merged.wheelStyle === 'aero' &&
+    merged.spoiler === 'none' && merged.exhaust === 'single' && merged.customColor === null, JSON.stringify(merged));
 
   // ---- SPRINT: start from the modes UI, finish, results + statistics
   await page.click('#screen-garage [data-action="screen"][data-screen="modes"]');
   await page.waitForTimeout(300);
+  const modeCards = await page.evaluate(() => ({
+    cards: [...document.querySelectorAll('#screen-modes .mode-card')].map((c) => c.dataset.mode),
+    starts: document.querySelectorAll('#screen-modes [data-action="start"]').length,
+  }));
+  check('5.1 modes menu lists six working modes', modeCards.cards.join(',') === 'sprint,timetrial,checkpoint,endless,drift,free' && modeCards.starts === 6, JSON.stringify(modeCards));
   // Every weather button switches the live preview weather (including Polar Night).
   const weatherIds = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
   const weatherSeen = [];
@@ -250,6 +275,41 @@ try {
   await waitState(page, ['results']);
   const ended = await page.evaluate(() => document.querySelector('#results-layer')?.innerText.slice(0, 70).replace(/\n/g, ' | '));
   check('end run early is flagged as DNF', /RUN ENDED EARLY/.test(ended || ''), ended);
+  await page.click('#results-layer [data-action="quit-menu"]');
+  await waitState(page, ['menu']);
+
+  // ---- 5.1 CHECKPOINT CHALLENGE: gates add time, results record the gate count
+  await page.click('#screen-menu [data-action="screen"][data-screen="modes"]');
+  await page.waitForTimeout(300);
+  await page.click('#screen-modes [data-action="start"][data-mode="checkpoint"]');
+  await page.waitForFunction(() => window.__nivorun.state === 'playing', null, { timeout: 60000 });
+  const cp = await page.evaluate(() => {
+    const s = window.__nivorun.session;
+    const run = window.__autopilot(s, 75, 480);
+    return { ...run, gates: s.checkpointGates, left: +s.checkpointTimeLeft.toFixed(1) };
+  });
+  // The HUD is written by the render loop (slow on software GL), so wait for one frame to publish it.
+  await page.waitForFunction(() => document.querySelector('#hud')?.dataset.mode === 'checkpoint' && document.querySelector('#hud-timer-label')?.textContent === 'GATES', null, { timeout: 90000 });
+  const hudCp = await page.evaluate(() => ({ mode: document.querySelector('#hud')?.dataset.mode, timerLabel: document.querySelector('#hud-timer-label')?.textContent, timer: document.querySelector('#hud-timer')?.textContent }));
+  check('5.1 checkpoint challenge clears gates, adds time and updates the HUD', cp.gates >= 2 && cp.left > 0 && hudCp.mode === 'checkpoint' && hudCp.timerLabel === 'GATES' && /^2 \/ \d+$/.test(hudCp.timer || ''), JSON.stringify({ cp, hudCp }));
+  await page.keyboard.press('Escape');
+  await waitState(page, ['paused']);
+  await page.click('#pause-layer [data-action="end-run"]');
+  await waitState(page, ['results']);
+  const cpRes = await page.evaluate(() => ({ text: document.querySelector('#results-layer')?.innerText.slice(0, 90).replace(/\n/g, ' | '), best: window.__nivorun.stats.checkpointBest }));
+  check('5.1 checkpoint results show gates cleared and save the record', cpRes.best >= 2 && /GATES CLEARED/.test(cpRes.text || ''), JSON.stringify(cpRes));
+  await page.click('#results-layer [data-action="quit-menu"]');
+  await waitState(page, ['menu']);
+
+  // ---- 5.1 TIME TRIAL: a clean lap records the fastest time
+  await page.click('#screen-menu [data-action="screen"][data-screen="modes"]');
+  await page.waitForTimeout(300);
+  await page.click('#screen-modes [data-action="start"][data-mode="timetrial"]');
+  await page.waitForFunction(() => window.__nivorun.state === 'playing', null, { timeout: 60000 });
+  const tt = await page.evaluate(() => window.__autopilot(window.__nivorun.session, 175, 0));
+  await page.waitForFunction(() => window.__nivorun.state === 'results', null, { timeout: 60000 });
+  const ttRes = await page.evaluate(() => ({ text: document.querySelector('#results-layer')?.innerText.slice(0, 90).replace(/\n/g, ' | '), best: window.__nivorun.stats.timetrialBest, saved: JSON.parse(localStorage.getItem('nivorun.stats.v1') || 'null')?.timetrialBest }));
+  check('5.1 time trial finishes a clean lap, shows the lap time and saves the record', tt.state === 'finished' && tt.reason === 'finish' && ttRes.best > 70 && ttRes.best < 175 && Math.abs(ttRes.saved - ttRes.best) < 0.01 && /LAP COMPLETE/.test(ttRes.text || ''), JSON.stringify({ tt, ttRes }));
   await page.click('#results-layer [data-action="quit-menu"]');
   await waitState(page, ['menu']);
 

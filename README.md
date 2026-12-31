@@ -14,9 +14,11 @@ over the frozen **Kaldvik Pass** across eight weather conditions and seven surfa
 | Mode | Description |
 | --- | --- |
 | **Kaldvik Sprint** | One timed 1.80 km stage up the pass: packed snow, loose snow, ice, wet and dry asphalt, a frozen gravel bridge and six split checkpoints before the flying finish. |
-| **Endless Rally** | A procedurally streamed road with no distance limit (verified past 20 km). Complete 160 m chunks stream with a 1.5 km generated path ahead; points bank automatically over distance; chase your longest run. |
-| **Drift Challenge** | 90 seconds on the frozen lake pad. Hold slides to build a combo multiplier and bank it before the link timer expires. Floodlights, bonfires, ice banks. |
-| **Free Drive** | The full pass with no clock. Change weather on the fly from the pause menu. |
+| **Time Trial** | One clean lap of Kaldvik Pass against the clock. Only a flying finish counts; the fastest lap is saved as the lap record. |
+| **Checkpoint Challenge** | Start with a 26 s clock; every gate adds 11 s (cap 46 s). Clear as many of the 8 gates as possible before time runs out or reach the finish. Best gate count is saved. |
+| **Distance Challenge** | A procedurally streamed road with no distance limit (verified past 20 km). Complete 160 m chunks stream with a 1.5 km generated path ahead; chase your longest run. |
+| **Drift Challenge** | 90 seconds on the frozen lake pad. Controlled slides build a chain and a combo multiplier up to ×8; spin out and the slide banks at a reduced rate. Floodlights, bonfires, ice banks. |
+| **Free Drive** | The full pass with no clock. Change weather on the fly from the pause menu. Drift scoring is live here too. |
 
 ### The pass — Kaldvik Pass, Nordland
 - Winding mountain road generated from a hand-tuned spline with elevation, banking, hairpins, a
@@ -71,6 +73,35 @@ All three cars remain original fictional designs.
   click in the synthesized audio, a small camera FOV kick, slight chase pull-back and controlled
   shake, and the exhaust light. When nitro is requested on an empty or still-refilling tank the
   HUD bar pulses amber-red (`.cbar.nitro.denied`).
+
+### NIVORUN 5.1 — advanced features, customisation and gameplay
+- **Deep customisation (saved per car):** factory paints, 12 extra custom swatches plus a native
+  colour picker, metallic / gloss / pearl / matte finishes, five wheel designs and wheel colours,
+  three spoilers (lip, wing, rally), front splitters, side skirts, rear diffusers, four exhaust
+  layouts (single, twin, quad, centre), four window tints, four headlight profiles (halogen, LED,
+  xenon, amber), six underglow colours and four licence plates. Every part is real 3D geometry or
+  a live material change, shown in the garage and while driving (`src/config/customization.ts`,
+  `CarModel.ts`, `CarMaterials.ts`). `onCarConfigChange` merges partial updates, so old callers
+  keep stored options.
+- **Engine, exhaust and audio:** exhaust layouts change engine tone, volume and pop intensity;
+  gear changes are detected from the real gearbox and trigger the shift pop; throttle lifts under
+  load give overrun exhaust pops and turbo blow-off hiss; a starter crank ramps into idle on run
+  start and the engine fades out on quit; snowfall adds a speed-dependent precipitation hiss;
+  menu clicks use short synthesised UI blips.
+- **Wheels, brakes and condition:** tyre squash and side bulge follow real suspension compression,
+  brake discs glow under sustained hard braking, engine vibration shakes the body shell, impacts
+  kick the body and add a scratch decal, dirt builds up off-road and washes off on packed snow,
+  headlight damage dims and flickers the affected lamp. All effects are visual only — physics is
+  never reduced by damage.
+- **Drift 5.1:** angle-window scoring (controlled 14–60° slides score best), chain counter, drift
+  distance, spin penalty and multiplier up to ×8. The HUD drift panel opens in every mode while
+  sliding or when a score exists, with chain, slide distance and pending points.
+- **Showroom and modes:** the garage gains a lit showroom pad with ring light, key/fill lights
+  and smooth camera-angle presets (`‹ ANGLE` / `ANGLE ›`), plus a tuning preview for grip,
+  stability and downforce (estimated; engine power stays stock). Six working modes: Sprint,
+  Time Trial, Checkpoint Challenge, Distance Challenge, Drift Challenge and Free Drive.
+- **World:** instanced reflective road markers and roadside lamp posts are added to every road
+  chunk, always outside the drivable lane (`ROAD_HALF_WIDTH + 0.5 m` and further).
 
 ### NIVORUN 5.0 realism pass
 - **Cars:** LED daytime running light strips (Vargen R-7, Nordkapp S), denser grilles with vertical
