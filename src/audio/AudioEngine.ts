@@ -2,6 +2,7 @@ import type { AudioSettings } from '../core/Settings';
 import type { WeatherPreset } from '../config/weather';
 import type { VehiclePhysics } from '../physics/VehiclePhysics';
 import { SURFACES } from '../config/physics';
+import { EXHAUST_PROFILE, type ExhaustStyle } from '../config/customization';
 import { clamp } from '../core/math';
 
 /**
@@ -39,6 +40,15 @@ export class AudioEngine {
   private shiftNoiseTimer = 0;
   private nitroWasActive = false;
   private nitroWasEmpty = false;
+  // 5.1 lifecycle, gearbox, exhaust style and precipitation state.
+  private engineOn = false;
+  private engineStartT = 0;
+  private lastGear = '';
+  private prevThrottle = 0;
+  private prevBoost = 0;
+  private exhaustStyle: ExhaustStyle = 'single';
+  private precipGain: GainNode | null = null;
+  private popTimer = 0;
 
   constructor(settings: AudioSettings) {
     this.settings = { ...settings };
@@ -241,6 +251,15 @@ export class AudioEngine {
     if (ambSrc) { ambSrc.connect(ambFilter); ambFilter.connect(ambGain); ambGain.connect(master); }
     this.ambGain = ambGain;
 
+    // 5.1 precipitation hiss (snow / sleet on glass and road; driven by weather.snowRate).
+    const precipGain = ctx.createGain();
+    precipGain.gain.value = 0;
+    const precipFilter = ctx.createBiquadFilter();
+    precipFilter.type = 'highpass'; precipFilter.frequency.value = 2400; precipFilter.Q.value = 0.4;
+    const precipSrc = this.loopNoise();
+    if (precipSrc) { precipSrc.connect(precipFilter); precipFilter.connect(precipGain); precipGain.connect(master); }
+    this.precipGain = precipGain;
+
     this.started = true;
     this.applyVolumes();
   }
@@ -256,6 +275,105 @@ export class AudioEngine {
   shift(): void {
     if (!this.ctx || !this.isRunning) return;
     this.shiftNoiseTimer = 0.08;
+  }
+
+  /** 5.1: start the drivetrain soundscape (starter crank + idle ramp). */
+  startEngine(): void {
+    this.engineOn = true;
+    this.engineStartT = 0;
+    this.lastGear = '';
+    this.prevThrottle = 0;
+    this.prevBoost = 0;
+    this.popTimer = 0;
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.engine * 0.45;
+    const t = ctx.currentTime;
+    // Starter motor whine then a short combustion catch.
+    const o = ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(64, t);
+    o.frequency.exponentialRampToValueAtTime(118, t + 0.42);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 420;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.52);
+    o.connect(f); f.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.56);
+  }
+
+  /** 5.1: fade the engine out (quit to menu / shutdown). */
+  stopEngine(): void {
+    this.engineOn = false;
+    this.lastGear = '';
+  }
+
+  setExhaustStyle(style: ExhaustStyle): void {
+    this.exhaustStyle = style;
+  }
+
+  /** Short synthesised UI blip; used for menu clicks, toggles and backs. */
+  ui(kind: 'click' | 'back' | 'toggle' | 'deny' = 'click'): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.sfx * 0.22;
+    const t = ctx.currentTime;
+    const f0 = kind === 'back' ? 520 : kind === 'toggle' ? 740 : kind === 'deny' ? 210 : 640;
+    const f1 = kind === 'back' ? 360 : kind === 'toggle' ? 920 : kind === 'deny' ? 170 : 820;
+    const o = ctx.createOscillator();
+    o.type = kind === 'deny' ? 'square' : 'triangle';
+    o.frequency.setValueAtTime(f0, t);
+    o.frequency.exponentialRampToValueAtTime(f1, t + 0.055);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.085);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.1);
+  }
+
+  /** Exhaust crackle / overrun pop (style pop factor scales the burst and count). */
+  private exhaustPop(intensity: number): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master || !this.noiseBuf) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.engine * clamp(intensity, 0.2, 1.6) * 0.5;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 150 + Math.random() * 190;
+    f.Q.value = 1.4;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.006);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.07 + Math.random() * 0.05);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t, Math.random() * 2, 0.16);
+  }
+
+  /** Turbo blow-off hiss when the throttle lifts under boost. */
+  private blowOff(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.isRunning || !this.master || !this.noiseBuf) return;
+    const s = this.settings;
+    const vol = s.muted ? 0 : s.master * s.engine * 0.3;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const f = ctx.createBiquadFilter();
+    f.type = 'highpass'; f.frequency.setValueAtTime(2400, t); f.frequency.exponentialRampToValueAtTime(5200, t + 0.3); f.Q.value = 0.7;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + 0.025);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.36);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t, Math.random() * 1.5, 0.4);
   }
 
   collision(intensity: number): void {
@@ -394,9 +512,13 @@ export class AudioEngine {
     const masterVol = s.muted ? 0 : s.master * this.volume;
     this.master.gain.setTargetAtTime(masterVol, now, 0.05);
     const smooth = (p: AudioParam, value: number, tc = 0.04): void => { p.setTargetAtTime(value, now, tc); };
-    if (!vehicle) {
+    if (!vehicle || !this.engineOn) {
       this.nitroWasActive = false;
       this.nitroWasEmpty = false;
+      this.prevThrottle = 0;
+      this.prevBoost = 0;
+      this.lastGear = '';
+      if (this.precipGain) smooth(this.precipGain.gain, 0, 0.2);
       smooth(this.engineGain!.gain, 0, 0.08);
       smooth(this.intakeGain!.gain, 0, 0.08);
       smooth(this.turboGain!.gain, 0, 0.08);
@@ -413,8 +535,16 @@ export class AudioEngine {
     const load = vehicle.engineLoad;
     const throttle = vehicle.throttle;
     const speed = Math.abs(vehicle.forwardSpeed);
-    // Firing frequency for a four-stroke engine.
-    const fire = (rpm / 60) * (eng.cylinders / 2) * eng.tone;
+    const style = EXHAUST_PROFILE[this.exhaustStyle] ?? EXHAUST_PROFILE.single;
+    // Realistic startup: the engine catches and ramps from crank speed to idle.
+    this.engineStartT += dt;
+    const startFactor = clamp(this.engineStartT / 0.7, 0, 1);
+    // Gear-change edge detection (calls the existing shift pop only on real shifts).
+    const gear = String(vehicle.gearLabel ?? '');
+    if (this.lastGear !== '' && gear !== this.lastGear && gear !== 'N' && vehicle.rpm > eng.idleRpm * 0.9) this.shift();
+    this.lastGear = gear;
+    // Firing frequency for a four-stroke engine (exhaust layout shifts the note).
+    const fire = (rpm / 60) * (eng.cylinders / 2) * eng.tone * style.tone;
     smooth(this.oscA!.frequency, fire, 0.025);
     smooth(this.oscB!.frequency, fire * 2.01, 0.025);
     smooth(this.oscSub!.frequency, fire * 0.5, 0.03);
@@ -422,7 +552,7 @@ export class AudioEngine {
     const cutoff = 280 + throttle * 1500 + rpmN * 1500 + load * 500;
     smooth(this.engineFilter!.frequency, cutoff, 0.04);
     smooth(this.engineFilter!.Q, 1.1 + throttle * 1.6 + rpmN * 0.8, 0.05);
-    const engVol = (0.055 + 0.11 * throttle + 0.07 * load + 0.05 * rpmN) * s.engine * (vehicle.shiftTimer > 0 ? 0.55 : 1);
+    const engVol = (0.055 + 0.11 * throttle + 0.07 * load + 0.05 * rpmN) * s.engine * style.volume * startFactor * (vehicle.shiftTimer > 0 ? 0.55 : 1);
     smooth(this.engineGain!.gain, engVol * 0.55, 0.035);
     smooth(this.intakeGain!.gain, (0.006 + throttle * 0.075 * (0.4 + rpmN)) * s.engine, 0.04);
     smooth(this.intakeFilter!.frequency, 260 + rpmN * 1500 + throttle * 300, 0.05);
@@ -441,6 +571,20 @@ export class AudioEngine {
     if (vehicle.nitroEmpty && !this.nitroWasEmpty) this.nitroDenied();
     this.nitroWasActive = vehicle.nitroActive;
     this.nitroWasEmpty = vehicle.nitroEmpty;
+
+    // 5.1 overrun pops on throttle lift and turbo blow-off under boost.
+    if (this.prevThrottle > 0.55 && throttle < 0.15 && rpm > eng.idleRpm + 1400 && startFactor > 0.9) {
+      const popChance = (eng.exhaustPop ? 1 : 0.55) * style.pop;
+      this.exhaustPop(popChance);
+      if (popChance > 1.05) this.popTimer = 0.11;
+    }
+    if (this.popTimer > 0) {
+      this.popTimer -= dt;
+      if (this.popTimer <= 0 && throttle < 0.25) { this.exhaustPop(style.pop * 0.8); this.popTimer = 0; }
+    }
+    if (eng.turbo && this.prevBoost > 0.35 && vehicle.boost < this.prevBoost - 0.18 && throttle < 0.25) this.blowOff();
+    this.prevThrottle = throttle;
+    this.prevBoost = vehicle.boost;
 
     // Nitro roar + hiss: a hard-edged bandpass swell that tracks the boost level
     if (this.nitroGain && this.nitroFilter) {
@@ -467,6 +611,11 @@ export class AudioEngine {
     smooth(this.windGain!.gain, windVol, 0.12);
     smooth(this.windFilter!.frequency, 380 + weather.windStrength * 500 + speed * 9, 0.2);
     smooth(this.ambGain!.gain, (0.05 + weather.windStrength * 0.05 + weather.snowRate * 0.02) * s.ambience, 0.3);
+    // Precipitation hiss rises with snowfall and speed, and stays faint in calm weather.
+    if (this.precipGain) {
+      const hiss = clamp(weather.snowRate * 1.3 + speed * 0.008 * weather.snowRate, 0, 1.4) * 0.075 * s.ambience * startFactor;
+      smooth(this.precipGain.gain, hiss, 0.25);
+    }
   }
 
   dispose(): void {

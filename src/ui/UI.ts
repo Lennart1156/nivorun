@@ -2,7 +2,7 @@ import type { Engine, MenuScreen } from '../core/Engine';
 import type { GameMode, RunResult } from '../game/GameSession';
 import { type WeatherId } from '../config/weather';
 import { type PaintFinish } from '../config/vehicles';
-import { applyPreset, type ActionName, type GameStats, type QualityPreset } from '../core/Settings';
+import { applyPreset, type ActionName, type CarConfig, type GameStats, type QualityPreset } from '../core/Settings';
 import { formatNumber } from '../core/math';
 import type { SessionState } from '../game/GameSession';
 import { installUiFlow } from './UiFlow';
@@ -51,6 +51,9 @@ export interface HudData {
   combo: number;
   multiplier: number;
   driftCount: number;
+  driftDistance: number;
+  bestChain: number;
+  chain: number;
   timeLeft: number;
   timeTotal: number;
   camLabel: string;
@@ -60,6 +63,8 @@ export interface HudData {
   touch: boolean;
   gamepad: boolean;
   bestSprint: number | null;
+  bestTimetrial: number | null;
+  bestCheckpoint: number;
   bestEndless: number;
   bestDrift: number;
   transmission: 'auto' | 'manual';
@@ -122,7 +127,7 @@ export const WEATHER_GLYPHS: Record<WeatherId, string> = {
   after_dark: '✧', winter_day: '☀', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
 };
 
-export const MODE_ORDER: GameMode[] = ['sprint', 'endless', 'drift', 'free'];
+export const MODE_ORDER: GameMode[] = ['sprint', 'timetrial', 'checkpoint', 'endless', 'drift', 'free'];
 
 export class UI {
   readonly engine: Engine;
@@ -317,6 +322,9 @@ export class UI {
     const action = target.dataset.action;
     const engine = this.engine;
     engine.onUnlockAudio();
+    // 5.1 UI sound layer: short synthesised blips for menu navigation and customisation.
+    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'pause-settings'].includes(action)) engine.audio.ui(action === 'start' ? 'toggle' : 'click');
+    else if (action && ['quit-menu', 'modes-results', 'back'].includes(action)) engine.audio.ui('back');
     switch (action) {
       case 'screen': {
         const name = target.dataset.screen as MenuScreen;
@@ -373,6 +381,27 @@ export class UI {
         if (id) { engine.onGarageCarSelected(id); this.renderGarage(); }
         break;
       }
+      case 'garage-cam': {
+        engine.onGarageCam(Number(target.dataset.dir ?? '1') || 1);
+        break;
+      }
+      case 'custom-paint': {
+        const id = target.dataset.id;
+        if (!id) break;
+        const carId = engine.activeCarId;
+        engine.onCarConfigChange(carId, { customColor: id === 'default' ? null : id });
+        this.renderGarage();
+        break;
+      }
+      case 'custom-option': {
+        const key = target.dataset.key;
+        const id = target.dataset.id;
+        if (!key || id === undefined) break;
+        const carId = engine.activeCarId;
+        engine.onCarConfigChange(carId, { [key]: id } as Partial<CarConfig>);
+        this.renderGarage();
+        break;
+      }
       case 'paint': case 'finish': case 'wheel-style': case 'wheel-color': {
         const id = target.dataset.id;
         if (!id) break;
@@ -426,6 +455,13 @@ export class UI {
   };
   onChange = (e: Event): void => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.action === 'custom-color-input') {
+      const carId = this.engine.activeCarId;
+      this.engine.onCarConfigChange(carId, { customColor: (el as HTMLInputElement).value });
+      this.engine.audio.ui('toggle');
+      this.renderGarage();
+      return;
+    }
     if (!el.dataset.kind || el.dataset.kind === 'range' || el.dataset.kind === 'text') return;
     const path = el.dataset.path;
     if (!path) return;

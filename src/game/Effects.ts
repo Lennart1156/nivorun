@@ -462,6 +462,21 @@ export class Effects {
         if (w.surface === 'ice') strength *= 0.55 + slide * 0.5;
         if (w.surface === 'deep_snow') strength *= 1.0;
         tr.lay(lx, ly, lz, rx, ry, rz, surf.trackColor, strength, time);
+        // 5.1 tyre smoke from real slip angle / wheelspin (rear axle, every surface).
+        if (i >= 2 && this.effectsQuality > 0.01 && speed > 4) {
+          const smoke = clamp((Math.abs(w.slipAngle) - 0.1) * 2.0 + w.wheelspin * 0.45, 0, 1.2) * this.effectsQuality;
+          if (smoke > 0.05) {
+            this.emitAcc[i] += smoke * dt * 46;
+            const n = Math.min(5, Math.floor(this.emitAcc[i]));
+            this.emitAcc[i] -= n;
+            for (let k = 0; k < n; k++) {
+              const lat = (this.rng.next() - 0.5) * 1.6;
+              this.emitSpray(cx + px * lat, cy + 0.15 + this.rng.next() * 0.25, cz + pz * lat,
+                -vx * 0.08 + (this.rng.next() - 0.5) * 1.4, 0.5 + this.rng.next() * 1.1, -vz * 0.08 + (this.rng.next() - 0.5) * 1.4,
+                1.4 + this.rng.next() * 1.6, 0.9 + this.rng.next() * 0.8);
+            }
+          }
+        }
         // Spray emission
         const sprayFactor = this.effectsQuality <= 0.01 ? 0 : surf.spray * clamp(slide * 1.4 + speed / 45, 0, 1.2);
         const dustFactor = surf.dust * clamp(slide + speed / 55, 0, 1) * this.effectsQuality;

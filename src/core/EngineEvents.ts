@@ -30,14 +30,21 @@ export const dispatchSessionEvent = (host: EventHost, effects: Effects, ev: Sess
       host.audio.chime(false);
       if (s.mode === 'sprint') {
         host.ui.banner(`SPLIT ${(ev.index ?? 0) + 1}`, formatTime(ev.time ?? 0), 'checkpoint');
+      } else if (s.mode === 'checkpoint') {
+        host.ui.banner(`+${s.checkpointTimeLeft.toFixed(1)}S`, `GATE ${(ev.index ?? 0) + 1} CLEARED`, 'checkpoint');
       } else {
         host.ui.banner(`${formatNumber(ev.amount ?? 0)} M`, 'GATE CLEARED', 'checkpoint');
       }
       break;
     }
     case 'driftBank': {
-      host.ui.showBank(ev.amount ?? 0);
-      if ((ev.amount ?? 0) > 250) host.audio.chime(false);
+      const amt = ev.amount ?? 0;
+      if (s.mode === 'drift') {
+        host.ui.showBank(amt);
+        if (amt > 250) host.audio.chime(false);
+      } else if (amt >= 60) {
+        host.ui.toast(`DRIFT +${formatNumber(amt)}`);
+      }
       break;
     }
     case 'reset': {
@@ -77,6 +84,7 @@ export const applyRunResult = (st: GameStats, result: RunResult): { record: bool
   let record = false;
   let prev: number | null = null;
   const sprintValid = result.mode === 'sprint' && result.finished && result.reason === 'finish';
+  const trialValid = result.mode === 'timetrial' && result.finished && result.reason === 'finish';
   st.runs += 1;
   st.totalDistanceKm += result.distanceM / 1000;
   st.topSpeedKmh = Math.max(st.topSpeedKmh, result.topSpeedKmh);
@@ -86,6 +94,18 @@ export const applyRunResult = (st: GameStats, result: RunResult): { record: bool
     if (st.sprintBest === null || result.time < st.sprintBest) {
       st.sprintBest = result.time;
       st.sprintBestWeather = result.weather;
+      record = true;
+    }
+  } else if (trialValid) {
+    prev = st.timetrialBest;
+    if (st.timetrialBest === null || result.time < st.timetrialBest) {
+      st.timetrialBest = result.time;
+      record = true;
+    }
+  } else if (result.mode === 'checkpoint') {
+    prev = st.checkpointBest > 0 ? st.checkpointBest : null;
+    if (result.gates > st.checkpointBest) {
+      st.checkpointBest = result.gates;
       record = true;
     }
   } else if (result.mode === 'endless') {

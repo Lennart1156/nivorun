@@ -177,9 +177,9 @@ kbd {
 /* ============================================================ modes */
 
 .modes-layout { display: flex; flex-direction: column; gap: 18px; flex: 1; min-height: 0; }
-.modes-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; flex: 1; }
+.modes-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; flex: 1; }
 .mode-card {
-  position: relative; display: flex; flex-direction: column; gap: 9px; padding: 20px 20px 18px; min-height: 290px;
+  position: relative; display: flex; flex-direction: column; gap: 7px; padding: 16px 16px 14px; min-height: 228px;
   background: linear-gradient(160deg, rgba(16, 24, 34, 0.92), rgba(8, 13, 19, 0.86));
   border: 1px solid var(--line); border-top: 3px solid var(--accent, var(--orange));
   clip-path: polygon(0 0, 100% 0, 100% calc(100% - 20px), calc(100% - 20px) 100%, 0 100%);

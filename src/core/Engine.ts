@@ -72,6 +72,10 @@ export class Engine {
   private elapsed = 0;
   private running = false;
   private orbitAngle = 0.55;
+  private orbitTarget: number | null = null;
+  private orbitHold = 0;
+  private garageView = 0;
+  private showroom: THREE.Group | null = null;
   private previewCarAngle = 0;
   private previewPose: { x: number; y: number; z: number } | null = null;
 
@@ -228,7 +232,9 @@ export class Engine {
       transmission: 'auto', countdown: false,
     });
     this.session.settleForPreview();
-    this.orbitAngle = screen === 'garage' ? 2.2 : 0.62;
+    this.orbitAngle = screen === 'garage' ? 2.35 : 0.62;
+    this.orbitTarget = null;
+    this.orbitHold = 0;
     this.previewCarAngle = 0;
     this.previewPose = { x: this.session.vehicle.position.x, y: this.session.vehicle.position.y, z: this.session.vehicle.position.z };
     this.rig.camera.fov = screen === 'garage' ? 34 : 40;
@@ -265,13 +271,46 @@ export class Engine {
     this.pendingMatsQuality = null;
   }
 
+  private syncShowroom(centre: THREE.Vector3, garage: boolean): void {
+    if (!this.showroom) {
+      const g = new THREE.Group();
+      g.name = 'garage-showroom';
+      const padMat = new THREE.MeshStandardMaterial({ color: 0x151a21, roughness: 0.32, metalness: 0.75, envMapIntensity: 1.2 });
+      const pad = new THREE.Mesh(new THREE.CylinderGeometry(3.7, 3.85, 0.12, 64), padMat);
+      pad.position.y = -0.055;
+      g.add(pad);
+      const ringMat = new THREE.MeshStandardMaterial({ color: 0x0e1218, emissive: 0x6fb6ff, emissiveIntensity: 2.2, roughness: 0.4, metalness: 0.6 });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(3.55, 0.035, 10, 96), ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.012;
+      g.add(ring);
+      const key = new THREE.PointLight(0xdfe9ff, 22, 16, 2);
+      key.position.set(3.8, 4.2, 3.2);
+      g.add(key);
+      const fill = new THREE.PointLight(0xffe2c4, 14, 14, 2);
+      fill.position.set(-4.2, 3.0, -3.4);
+      g.add(fill);
+      this.showroom = g;
+      this.scene.add(g);
+    }
+    this.showroom.visible = garage && this.menuScreen === 'garage';
+    this.showroom.position.set(centre.x, centre.y, centre.z);
+  }
+
   private updatePreviewCamera(dt: number): void {
     const s = this.session;
     if (!s) return;
     const cam = this.rig.camera;
     const garage = this.currentOrbitFor === 'garage';
     const centre = s.vehicle.position;
-    this.orbitAngle += dt * (garage ? 0.22 : 0.085);
+    this.syncShowroom(centre, garage);
+    if (this.orbitTarget !== null && this.orbitHold > 0) {
+      this.orbitHold -= dt;
+      this.orbitAngle += (this.orbitTarget - this.orbitAngle) * Math.min(1, dt * 3.5);
+      if (this.orbitHold <= 0) this.orbitTarget = null;
+    } else {
+      this.orbitAngle += dt * (garage ? 0.16 : 0.085);
+    }
     const radius = garage ? 7.4 : 8.8;
     // A raised three-quarter showroom angle: the roof, glasshouse and wheel arches read clearly.
     const height = garage ? 2.75 : 2.95;
@@ -412,10 +451,31 @@ export class Engine {
     }
   }
 
-  onCarConfigChange(id: string, config: CarConfig): void {
-    this.carConfigs[id] = { ...config };
+  onCarConfigChange(id: string, config: Partial<CarConfig>): void {
+    // 5.1: merge partial updates so existing paint-only callers keep every stored option.
+    this.carConfigs[id] = { ...this.carConfigs[id], ...config };
     saveCarConfigs(this.carConfigs);
-    if (id === this.activeCarId) this.refreshPreviewCar();
+    if (id === this.activeCarId) {
+      this.refreshPreviewCar();
+      this.audio.setExhaustStyle(this.carConfigs[id].exhaust);
+    }
+  }
+
+  /** 5.1 garage: snap the showroom camera to a preset angle (smooth blend, holds for a moment). */
+  setGarageView(index: number): void {
+    const views = [2.35, 3.65, 5.05, 0.95, 1.45];
+    const i = ((index % views.length) + views.length) % views.length;
+    this.garageView = i;
+    const target = views[i];
+    const two = Math.PI * 2;
+    let delta = ((target - this.orbitAngle) % two + two) % two;
+    if (delta > Math.PI) delta -= two;
+    this.orbitTarget = this.orbitAngle + delta;
+    this.orbitHold = 8;
+  }
+
+  onGarageCam(dir: number): void {
+    this.setGarageView(this.garageView + dir);
   }
 
   onWeatherSelect(id: WeatherId, ctx: 'menu' | 'game'): void {
@@ -481,6 +541,9 @@ export class Engine {
       this.session = session;
       this.registerMaterials();
       this.mode = mode;
+      this.audio.startEngine();
+      this.audio.setExhaustStyle(this.carConfigs[car].exhaust);
+      if (this.showroom) this.showroom.visible = false;
       this.onScreenChangeInternal(mode);
       // Every driving session starts in the cockpit; all five cameras stay available with C.
       this.rig.setMode('cockpit');
@@ -552,6 +615,7 @@ export class Engine {
     this.ui.setHudVisible(false);
     this.ui.showScreen('none');
     this.audio.setMenuMix(true);
+    this.audio.stopEngine();
     await this.ensureMaterials().catch(() => undefined);
     if (token !== this.loadToken) return;
     await this.buildPreview('menu');
@@ -600,8 +664,8 @@ export class Engine {
 
   onResetStats(): void {
     this.stats = {
-      sprintBest: null, sprintBestWeather: null, endlessBest: 0, driftBest: 0, totalDistanceKm: 0, topSpeedKmh: 0,
-      totalDrifts: 0, runs: 0, lastUpdated: Date.now(),
+      sprintBest: null, sprintBestWeather: null, timetrialBest: null, checkpointBest: 0, endlessBest: 0, driftBest: 0,
+      totalDistanceKm: 0, topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: Date.now(),
     };
     saveStats(this.stats);
     this.ui.refreshPanel();

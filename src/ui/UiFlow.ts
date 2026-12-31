@@ -1,5 +1,5 @@
 import type { RunResult } from '../game/GameSession';
-import { MODE_INFO } from '../game/GameSession';
+import { CHECKPOINT_COUNT, MODE_INFO } from '../game/GameSession';
 import { WEATHER_PRESETS, type WeatherId } from '../config/weather';
 import { getVehicle } from '../config/vehicles';
 import { type ActionName, type GameStats } from '../core/Settings';
@@ -47,7 +47,7 @@ export const installUiFlow = (): void => {
             <div class="hud-progress-labels"><span id="hud-progress-left">START</span><span id="hud-progress-right">SPLIT 0/6</span></div>
           </div>
           <div class="hud-drift-timer hidden" id="hud-drift-timer">
-            <div class="hud-progress-labels"><span>DRIFT CHALLENGE</span><span id="hud-drift-time">90.0</span></div>
+            <div class="hud-progress-labels"><span id="hud-drift-timer-label">DRIFT CHALLENGE</span><span id="hud-drift-time">90.0</span></div>
             <div class="hud-progress-track"><div class="hud-progress-fill gold" id="hud-drift-time-fill"></div></div>
           </div>
         </div>
@@ -67,7 +67,7 @@ export const installUiFlow = (): void => {
         <div class="hud-bottom-right">
           <div class="hud-drift" id="hud-drift-panel">
             <div class="drift-score"><small>DRIFT SCORE</small><b id="hud-score">0</b></div>
-            <div class="drift-meta"><span>BEST COMBO <b id="hud-combo">0</b></span><span class="drift-mult" id="hud-mult">×1</span></div>
+            <div class="drift-meta"><span>BEST COMBO <b id="hud-combo">0</b></span><span>CHAIN <b id="hud-chain">0</b></span><span>SLIDE <b id="hud-drift-dist">0 M</b></span><span class="drift-mult" id="hud-mult">×1</span></div>
             <div class="drift-pending" id="hud-pending"></div>
           </div>
           <div class="cluster">
@@ -144,24 +144,25 @@ export const installUiFlow = (): void => {
     if (h.mode === 'free') {
       this.setText('hud-timer-label', 'DISTANCE');
       this.setText('hud-timer', `${(h.distanceM / 1000).toFixed(2)} KM`);
-    } else if (h.mode === 'endless') {
-      this.setText('hud-timer-label', 'TIME');
-      this.setText('hud-timer', formatTime(h.timer));
+    } else if (h.mode === 'checkpoint') {
+      this.setText('hud-timer-label', 'GATES');
+      this.setText('hud-timer', `${h.splitIndex} / ${h.splitCount}`);
     } else {
       this.setText('hud-timer-label', 'TIME');
       this.setText('hud-timer', formatTime(h.timer));
     }
 
-    // Top-centre progress / timer
+    // Top-centre progress / timer barrier bar (drift + checkpoint share the countdown bar).
     const progWrap = this.$('hud-progress-wrap');
     const driftWrap = this.$('hud-drift-timer');
-    if (h.mode === 'drift') {
+    if (h.mode === 'drift' || h.mode === 'checkpoint') {
       progWrap.classList.add('hidden');
       driftWrap.classList.remove('hidden');
       const frac = Math.max(0, h.timeLeft / h.timeTotal);
       const w = Math.round(frac * 1000) / 10;
       if (w !== this.driftTimeWidth) { this.$('hud-drift-time-fill').style.width = `${w}%`; this.driftTimeWidth = w; }
       this.setText('hud-drift-time', `${h.timeLeft.toFixed(1)}S`);
+      this.setText('hud-drift-timer-label', h.mode === 'checkpoint' ? 'CHECKPOINT CLOCK' : 'DRIFT CHALLENGE');
     } else {
       driftWrap.classList.add('hidden');
       progWrap.classList.remove('hidden');
@@ -236,19 +237,32 @@ export const installUiFlow = (): void => {
     const marker = Math.round(50 + Math.max(-1, Math.min(1, h.driftAngleDeg / 55)) * 50);
     if (marker !== this.driftMarker) { this.$('hud-drift-marker').style.left = `${marker}%`; this.driftMarker = marker; }
 
-    // Drift scoring
-    if (h.mode === 'drift') {
+    // 5.1 drift scoring + live feedback in every mode (panel opens while sliding or when a score exists).
+    const driftLive = h.mode === 'drift' || h.drifting || h.pending > 0 || h.score > 0;
+    const driftPanel = this.$('hud-drift-panel');
+    driftPanel.classList.toggle('live', driftLive);
+    driftPanel.classList.toggle('hot', h.multiplier >= 2 || h.pending > 0);
+    if (driftLive) {
       this.setText('hud-score', formatNumber(h.score));
       this.setText('hud-mult', `×${h.multiplier}`);
       this.setText('hud-combo', formatNumber(Math.max(h.combo, h.pending)));
+      this.setText('hud-chain', String(h.chain));
+      this.setText('hud-drift-dist', `${Math.round(h.driftDistance)} M`);
       const ptext = h.pending >= 1 ? `+${formatNumber(h.pending)} IN THE SLIDE` : '';
       this.setText('hud-pending', ptext);
-      this.$('hud-drift-panel').classList.toggle('hot', h.multiplier >= 2 || h.pending > 0);
+    }
+    if (h.mode === 'drift') {
       this.setText('hud-best', `BEST ${formatNumber(h.bestDrift)}`);
     } else if (h.mode === 'sprint') {
       this.setText('hud-best', h.bestSprint !== null ? `BEST ${formatTime(h.bestSprint)}` : 'NO TIME SET');
+    } else if (h.mode === 'timetrial') {
+      this.setText('hud-best', h.bestTimetrial !== null ? `LAP RECORD ${formatTime(h.bestTimetrial)}` : 'NO LAP RECORD');
+    } else if (h.mode === 'checkpoint') {
+      this.setText('hud-best', `BEST ${h.bestCheckpoint} / ${CHECKPOINT_COUNT} GATES`);
     } else if (h.mode === 'endless') {
       this.setText('hud-best', `LONGEST RUN ${formatNumber(h.bestEndless)} M`);
+    } else if (h.drifting || h.score > 0) {
+      this.setText('hud-best', `DRIFT ${formatNumber(h.score)} PTS`);
     } else {
       this.setText('hud-best', `${h.carLabel.toUpperCase()} · ${h.transmission.toUpperCase()}`);
     }
@@ -314,7 +328,8 @@ export const installUiFlow = (): void => {
     const info = MODE_INFO[s.mode];
     const time = formatTime(s.timer);
     const meta = s.mode === 'drift' ? `${Math.max(0, s.driftTimeLeft).toFixed(1)}s left · ${formatNumber(Math.round(s.score + s.pending))} pts`
-      : s.mode === 'sprint' ? `Time ${time} · ${Math.round(s.progress * 100)}% of the stage`
+      : s.mode === 'sprint' || s.mode === 'timetrial' ? `Time ${time} · ${Math.round(s.progress * 100)}% of the stage`
+      : s.mode === 'checkpoint' ? `Gate ${s.checkpointGates} · ${Math.max(0, s.checkpointTimeLeft).toFixed(1)}s left`
       : s.mode === 'endless' ? `${formatNumber(s.distanceM)} m driven`
       : `${(s.distanceM / 1000).toFixed(2)} km driven`;
     const endLabel = s.mode === 'endless' ? 'FINISH RUN' : s.mode === 'free' ? '' : 'END RUN';
@@ -399,8 +414,31 @@ export const installUiFlow = (): void => {
         ${[280, 520, 760, 1000, 1240, 1500].map((_, i) => `<div class="split-row"><span>SPLIT ${i + 1}</span><span>${r.splits[i] !== undefined ? formatTime(r.splits[i]) : '—'}</span><span class="${r.splits[i] !== undefined ? 'ok' : 'miss'}">${r.splits[i] !== undefined ? 'CLEARED' : 'MISSED'}</span></div>`).join('')}
         <div class="split-row finish"><span>FINISH</span><span>${r.finished && r.reason === 'finish' ? formatTime(r.time) : '—'}</span><span class="${r.finished && r.reason === 'finish' ? 'ok' : 'miss'}">${r.finished && r.reason === 'finish' ? 'FINISHED' : 'DNF'}</span></div>
       </div>`;
+    } else if (r.mode === 'timetrial') {
+      const done = r.finished && r.reason === 'finish';
+      kicker = 'KALDVIK PASS · TIME ATTACK';
+      title = done ? 'LAP COMPLETE' : 'LAP ENDED EARLY';
+      mainLabel = done ? 'LAP TIME' : 'TIME DRIVEN';
+      mainVal = formatTime(r.time);
+      secondary = [
+        { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
+        { label: 'DISTANCE', value: `${formatNumber(r.distanceM)} M` },
+        { label: 'AVG SPEED', value: `${Math.round((r.distanceM / Math.max(1, r.time)) * 3.6)} KM/H` },
+      ];
+    } else if (r.mode === 'checkpoint') {
+      const done = r.finished && r.reason === 'finish';
+      kicker = 'KALDVIK PASS · CHECKPOINT CHALLENGE';
+      title = done ? 'RUN COMPLETE' : 'TIME UP';
+      mainLabel = 'GATES CLEARED';
+      mainVal = String(r.gates);
+      mainUnit = ` / ${CHECKPOINT_COUNT}`;
+      secondary = [
+        { label: 'TIME DRIVEN', value: formatTime(r.time) },
+        { label: 'DRIFT SCORE', value: `${formatNumber(r.score)} PTS` },
+        { label: 'DISTANCE', value: `${formatNumber(r.distanceM)} M` },
+      ];
     } else if (r.mode === 'endless') {
-      kicker = 'ENDLESS RALLY'; title = 'RUN COMPLETE'; mainLabel = 'DISTANCE'; mainVal = formatNumber(r.distanceM); mainUnit = 'M';
+      kicker = 'DISTANCE CHALLENGE'; title = 'RUN COMPLETE'; mainLabel = 'DISTANCE'; mainVal = formatNumber(r.distanceM); mainUnit = 'M';
       secondary = [
         { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
         { label: 'TIME DRIVEN', value: formatTime(r.time) },
@@ -410,7 +448,8 @@ export const installUiFlow = (): void => {
       kicker = 'KALDVIK LAKE · SECTOR 04'; title = 'TIME UP'; mainLabel = 'DRIFT SCORE'; mainVal = formatNumber(r.score); mainUnit = 'PTS';
       secondary = [
         { label: 'BEST COMBO', value: `${formatNumber(r.bestCombo)} PTS` },
-        { label: 'DRIFTS BANKED', value: String(r.driftCount) },
+        { label: 'DRIFT DISTANCE', value: `${formatNumber(r.driftDistance)} M` },
+        { label: 'LONGEST CHAIN', value: String(r.bestChain) },
         { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
       ];
     } else {
@@ -422,10 +461,12 @@ export const installUiFlow = (): void => {
       ];
     }
     let prevLine = '';
-    const fmtPrev = (v: number): string => (r.mode === 'sprint' ? formatTime(v) : r.mode === 'endless' ? `${formatNumber(v)} M` : `${formatNumber(v)} PTS`);
+    const fmtPrev = (v: number): string => (r.mode === 'sprint' || r.mode === 'timetrial' ? formatTime(v) : r.mode === 'checkpoint' ? `${v} GATES` : r.mode === 'endless' ? `${formatNumber(v)} M` : `${formatNumber(v)} PTS`);
+    const timedMode = r.mode === 'sprint' || r.mode === 'timetrial';
+    const validRun = !timedMode || (r.finished && r.reason === 'finish');
     if (record && prev !== null) prevLine = `PREVIOUS BEST ${fmtPrev(prev)}`;
     else if (record) prevLine = 'FIRST RESULT RECORDED';
-    else if (prev !== null && (r.mode !== 'sprint' || (r.finished && r.reason === 'finish'))) prevLine = `PERSONAL BEST ${fmtPrev(prev)}`;
+    else if (prev !== null && r.mode !== 'free' && validRun) prevLine = `PERSONAL BEST ${fmtPrev(prev)}`;
 
     const car = getVehicle(r.vehicleId);
     this.$('results-layer').innerHTML = `

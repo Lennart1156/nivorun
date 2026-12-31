@@ -16,7 +16,7 @@ import {
 import { ARENA_RADIUS, DriftArena } from './DriftArena';
 import { createRoadFrame, type RoadPath } from './RoadPath';
 
-export type GameMode = 'sprint' | 'endless' | 'drift' | 'free';
+export type GameMode = 'sprint' | 'timetrial' | 'checkpoint' | 'endless' | 'drift' | 'free';
 
 export interface ModeInfo {
   id: GameMode;
@@ -33,9 +33,19 @@ export const MODE_INFO: Record<GameMode, ModeInfo> = {
     description: 'One timed run up Kaldvik Pass. Ice, gravel, a frozen bridge and six splits stand between you and the flying finish.',
     location: 'Kaldvik Pass, Nordland', accent: '#f05a1c',
   },
+  timetrial: {
+    id: 'timetrial', name: 'Time Trial', tag: 'KALDVIK PASS · TIME ATTACK',
+    description: 'One clean lap of the pass against the clock. No splits to chase, just a fast line, a tidy exit and a new personal best.',
+    location: 'Kaldvik Pass, Nordland', accent: '#7bb7ff',
+  },
+  checkpoint: {
+    id: 'checkpoint', name: 'Checkpoint Challenge', tag: 'GATES ADD TIME · BEAT THE CLOCK',
+    description: 'A shrinking clock and a road full of gates. Every gate adds seconds; miss the finish line before time runs out and the run ends.',
+    location: 'Kaldvik Pass, Nordland', accent: '#ffb347',
+  },
   endless: {
-    id: 'endless', name: 'Endless Rally', tag: 'NO FINISH · OPEN ROAD',
-    description: 'A procedurally winding road that never ends. Read the surface, survive the switchbacks and chase your longest run.',
+    id: 'endless', name: 'Distance Challenge', tag: 'OPEN ROAD · NO FINISH',
+    description: 'A procedurally winding road that never ends. Read the surface, survive the switchbacks and chase your longest distance.',
     location: 'Nordland backroads', accent: '#59b7e8',
   },
   drift: {
@@ -52,6 +62,11 @@ export const MODE_INFO: Record<GameMode, ModeInfo> = {
 
 export const DRIFT_DURATION = 90;
 export const ENDLESS_SEED = 20261228;
+export const CHECKPOINT_START_TIME = 26;
+export const CHECKPOINT_BONUS = 11;
+export const CHECKPOINT_CAP = 46;
+export const CHECKPOINT_SPACING = 200;
+export const CHECKPOINT_COUNT = Math.floor((KALDVIK_FINISH_S - KALDVIK_START_S) / CHECKPOINT_SPACING);
 
 export interface RunResult {
   mode: GameMode;
@@ -66,6 +81,13 @@ export interface RunResult {
   score: number;
   bestCombo: number;
   driftCount: number;
+  /** 5.1 drift telemetry: metres slid and the longest chain of linked slides. */
+  driftDistance: number;
+  bestChain: number;
+  /** Checkpoint Challenge gates cleared; other modes 0. */
+  gates: number;
+  /** Timer remaining at the finish (drift / checkpoint). */
+  timeLeft: number;
   finished: boolean;
   reason: 'finish' | 'time' | 'ended' | 'fell' | 'none';
 }
@@ -156,6 +178,16 @@ export class GameSession {
   grace = 0;
   driftTimeLeft = DRIFT_DURATION;
   driftTimeTotal = 0;
+  driftDistance = 0;
+  bestChain = 0;
+  chain = 0;
+  slideActive = false;
+  spinTime = 0;
+
+  // Checkpoint Challenge
+  checkpointTimeLeft = CHECKPOINT_START_TIME;
+  checkpointGates = 0;
+  nextCheckpointGate = 1;
 
   // Endless
   nextEndlessGate = 0;
@@ -220,8 +252,9 @@ export class GameSession {
     opts.scene.add(this.car.root);
     this.contact = new CarContactShadow(opts.scene);
     this.syncContactShadow();
-    this.vehicle.onCollision = (intensity) => {
+    this.vehicle.onCollision = (intensity, x, y, z) => {
       this.events.push({ type: 'collision', amount: intensity });
+      this.car.registerImpact(intensity, x, y, z);
     };
 
     const countdownEnabled = opts.countdown ?? true;
@@ -279,7 +312,7 @@ export class GameSession {
     this.s = pr.s;
     this.lateral = pr.lateral;
     const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
-    if (this.mode === 'sprint') {
+    if (this.mode === 'sprint' || this.mode === 'timetrial' || this.mode === 'checkpoint') {
       this.progress = clamp((this.s - startS) / (KALDVIK_FINISH_S - startS), 0, 1);
       this.distanceM = Math.max(0, this.s - startS);
     } else if (this.mode === 'endless') {
@@ -367,34 +400,55 @@ export class GameSession {
   }
 
   private afterRunningStep(h: number): void {
-    // Drift scoring runs on the physics clock for consistent points.
-    if (this.mode === 'drift') {
-      const v = this.vehicle;
-      if (v.drifting && v.speedKmh > 14 && !v.airborne) {
-        const angle = Math.abs(wrapAngle(v.driftAngle));
-        const angleFactor = clamp((angle - 0.14) / 0.5, 0.08, 1.25);
-        const speedFactor = clamp(v.speedKmh / 75, 0.42, 1.85);
-        this.chainTime += h;
-        this.grace = 0.85;
-        this.multiplier = Math.min(5, 1 + Math.floor(this.chainTime / 1.6));
-        this.pending += 62 * angleFactor * speedFactor * this.multiplier * h;
-        this.driftTimeTotal += h;
-      } else if (this.grace > 0) {
+    // 5.1 drift scoring runs in every driving mode on the physics clock.
+    const v = this.vehicle;
+    const sliding = v.drifting && v.speedKmh > 14 && !v.airborne;
+    const angle = Math.abs(wrapAngle(v.driftAngle));
+    if (sliding) {
+      if (!this.slideActive) { this.slideActive = true; this.chain++; this.spinTime = 0; }
+      // Controlled angles score best (about 14-60 deg); a spin or a straight line earns little.
+      const inWindow = angle >= 0.24 && angle <= 1.05;
+      const angleFactor = inWindow ? 1 + 0.25 * Math.sin(((angle - 0.24) / 0.81) * Math.PI) : clamp((angle - 0.12) / 0.45, 0.06, 0.55);
+      const speedFactor = clamp(v.speedKmh / 75, 0.42, 1.85);
+      const spin = angle > 1.25;
+      if (spin) this.spinTime += h; else this.spinTime = Math.max(0, this.spinTime - h * 2);
+      const spinPenalty = spin ? 0.2 : 1;
+      this.chainTime += h;
+      this.grace = 0.85;
+      this.multiplier = Math.min(8, 1 + Math.floor(this.chainTime / 1.25) + Math.min(2, Math.max(0, this.chain - 1)));
+      this.pending += 62 * angleFactor * speedFactor * this.multiplier * spinPenalty * h;
+      this.driftDistance += Math.abs(v.forwardSpeed) * h;
+      this.driftTimeTotal += h;
+      this.bestChain = Math.max(this.bestChain, this.chain);
+      if (this.spinTime > 1.4) { this.slideActive = false; this.bankDrift(); }
+    } else {
+      this.slideActive = false;
+      if (this.grace > 0) {
         this.grace -= h;
         if (this.grace <= 0) this.bankDrift();
       }
-      if (this.grace <= 0 && this.pending === 0) {
-        this.chainTime = 0;
-        this.multiplier = 1;
-      }
+    }
+    if (this.grace <= 0 && this.pending === 0) {
+      this.chainTime = 0;
+      this.multiplier = 1;
+      if (!sliding) this.chain = 0;
+    }
+    if (this.mode === 'drift') {
       // Out-of-bounds safety inside the arena (should not trigger with barriers).
       const r = Math.hypot(this.vehicle.position.x, this.vehicle.position.z);
       if (r > ARENA_RADIUS + 14) this.reset('offroadReset');
+    } else if (this.mode === 'checkpoint') {
+      this.checkpointTimeLeft -= h;
+      if (this.checkpointTimeLeft <= 0) {
+        this.checkpointTimeLeft = 0;
+        this.bankDrift();
+        this.finish('time');
+      }
     }
   }
 
   private bankDrift(): void {
-    if (this.pending < 1) { this.pending = 0; this.grace = 0; return; }
+    if (this.pending < 1) { this.pending = 0; this.grace = 0; this.chain = 0; this.slideActive = false; return; }
     const banked = Math.round(this.pending);
     this.score += banked;
     this.combo = Math.max(this.combo, banked);
@@ -404,6 +458,9 @@ export class GameSession {
     this.grace = 0;
     this.chainTime = 0;
     this.multiplier = 1;
+    this.chain = 0;
+    this.slideActive = false;
+    this.spinTime = 0;
   }
 
   private updateDriftFrame(dt: number): void {
@@ -445,7 +502,10 @@ export class GameSession {
     return {
       mode: this.mode, vehicleId: this.spec.id, weather: this.weather.id, time: this.timer, splits: [...this.splits],
       distanceM: distance, topSpeedKmh: this.topSpeedKmh, score: Math.round(this.score + this.pending),
-      bestCombo: Math.round(Math.max(this.combo, this.pending)), driftCount: this.driftCount, finished, reason,
+      bestCombo: Math.round(Math.max(this.combo, this.pending)), driftCount: this.driftCount,
+      driftDistance: this.driftDistance, bestChain: this.bestChain,
+      gates: this.checkpointGates, timeLeft: this.mode === 'checkpoint' ? this.checkpointTimeLeft : this.driftTimeLeft,
+      finished, reason,
     };
   }
 
@@ -472,12 +532,22 @@ export class GameSession {
     const ground = this.roadWorld!.heightAtSD(clamp(this.s, 0, path.length - 0.01), clamp(this.lateral, -40, 40));
     if (isBelowGroundRecovery(v.position.y, ground)) { this.reset('offroadReset'); return; }
 
-    // Sprint checkpoints and finish
-    if (this.mode === 'sprint') {
-      while (this.nextSplit < KALDVIK_SPLITS.length && this.s >= KALDVIK_SPLITS[this.nextSplit]) {
-        this.splits.push(this.timer);
-        this.events.push({ type: 'checkpoint', index: this.nextSplit, time: this.timer });
-        this.nextSplit++;
+    // Timed modes: sprint splits, checkpoint gates and the flying finish.
+    if (this.mode === 'sprint' || this.mode === 'timetrial' || this.mode === 'checkpoint') {
+      if (this.mode === 'sprint') {
+        while (this.nextSplit < KALDVIK_SPLITS.length && this.s >= KALDVIK_SPLITS[this.nextSplit]) {
+          this.splits.push(this.timer);
+          this.events.push({ type: 'checkpoint', index: this.nextSplit, time: this.timer });
+          this.nextSplit++;
+        }
+      } else if (this.mode === 'checkpoint') {
+        while (this.nextCheckpointGate <= CHECKPOINT_COUNT && this.s >= KALDVIK_START_S + this.nextCheckpointGate * CHECKPOINT_SPACING) {
+          const gate = this.nextCheckpointGate;
+          this.checkpointGates++;
+          this.checkpointTimeLeft = Math.min(CHECKPOINT_CAP, this.checkpointTimeLeft + CHECKPOINT_BONUS);
+          this.events.push({ type: 'checkpoint', index: gate - 1, time: this.timer, amount: gate * CHECKPOINT_SPACING });
+          this.nextCheckpointGate++;
+        }
       }
       if (this.s >= KALDVIK_FINISH_S) this.finish('finish');
     } else if (this.mode === 'endless') {

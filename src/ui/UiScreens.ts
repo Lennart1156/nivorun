@@ -3,6 +3,10 @@ import { MODE_INFO } from '../game/GameSession';
 import { WEATHER_ORDER, WEATHER_PRESETS, type WeatherId } from '../config/weather';
 import { VEHICLES, getVehicle, vehiclePeakTorque, vehiclePowerHp } from '../config/vehicles';
 import { type ActionName } from '../core/Settings';
+import {
+  CUSTOM_PAINTS, SPOILER_OPTIONS, SPLITTER_OPTIONS, SKIRT_OPTIONS, DIFFUSER_OPTIONS, EXHAUST_OPTIONS,
+  TINT_OPTIONS, HEADLIGHT_OPTIONS, UNDERGLOW_OPTIONS, PLATE_OPTIONS, configStats, type CustomizationState,
+} from '../config/customization';
 import { formatNumber, formatTime } from '../core/math';
 import { UI, ACTION_LABELS, keyLabel, esc, fmtPct, fmtNum2, QUALITY_LABELS, FINISH_LABELS, WEATHER_GLYPHS, MODE_ORDER } from './UI';
 
@@ -56,7 +60,7 @@ export const installUiScreens = (): void => {
           <h1 class="menu-title">OWN THE<br><em>FROZEN</em> LINE.</h1>
           <p class="menu-sub">Three original machines. One ice-bound mountain pass. A browser rally simulator with raycast suspension, snow tyres and a road that fights back.</p>
           <nav class="menu-nav">
-            <button class="nav-btn primary" data-action="screen" data-screen="modes"><span>01</span><b>RALLY</b><i>SPRINT · ENDLESS · DRIFT · FREE</i></button>
+            <button class="nav-btn primary" data-action="screen" data-screen="modes"><span>01</span><b>RALLY</b><i>SPRINT · TIME TRIAL · CHECKPOINT · DRIFT · FREE</i></button>
             <button class="nav-btn" data-action="screen" data-screen="garage"><span>02</span><b>GARAGE</b><i>${esc(car.brand)} ${esc(car.name)} · CUSTOMISE</i></button>
             <button class="nav-btn" data-action="screen" data-screen="settings"><span>03</span><b>SETTINGS</b><i>GRAPHICS · AUDIO · CONTROLS</i></button>
             <button class="nav-btn" data-action="screen" data-screen="stats"><span>04</span><b>STATISTICS</b><i>${best.sprintBest !== null ? `SPRINT BEST ${formatTime(best.sprintBest)}` : 'NO RUNS RECORDED YET'}</i></button>
@@ -89,6 +93,8 @@ export const installUiScreens = (): void => {
     const car = getVehicle(e.activeCarId);
     const bestFor = (m: GameMode): string => {
       if (m === 'sprint') return st.sprintBest !== null ? formatTime(st.sprintBest) : '— — —';
+      if (m === 'timetrial') return st.timetrialBest !== null ? formatTime(st.timetrialBest) : '— — —';
+      if (m === 'checkpoint') return st.checkpointBest > 0 ? `${st.checkpointBest} GATES` : '— — —';
       if (m === 'endless') return st.endlessBest > 0 ? `${formatNumber(st.endlessBest)} M` : '— — —';
       if (m === 'drift') return st.driftBest > 0 ? `${formatNumber(st.driftBest)} PTS` : '— — —';
       return 'NO CLOCK';
@@ -101,7 +107,7 @@ export const installUiScreens = (): void => {
         <p>${esc(info.description)}</p>
         <div class="mode-loc"><small>LOCATION</small><span>${esc(info.location)}</span></div>
         <div class="mode-best"><small>PERSONAL BEST</small><b>${bestFor(m)}</b></div>
-        <button class="btn-primary mode-start" data-action="start" data-mode="${m}">START ${m === 'free' ? 'DRIVING' : 'RUN'} <span>›</span></button>
+        <button class="btn-primary mode-start" data-action="start" data-mode="${m}">START ${m === 'free' ? 'DRIVING' : m === 'timetrial' ? 'TIME ATTACK' : 'RUN'} <span>›</span></button>
       </article>`;
     }).join('');
     this.$('screen-modes').innerHTML = `
@@ -130,6 +136,12 @@ export const installUiScreens = (): void => {
     const cfg = e.carConfigs[car.id];
     const paint = car.paints.find((p) => p.id === cfg.color) ?? car.paints[0];
     const wheelColor = car.wheelColors.find((c) => c.id === cfg.wheelColor) ?? car.wheelColors[0];
+    const cs = configStats(car, cfg);
+    const customHex = cfg.customColor ? cfg.customColor.toLowerCase() : null;
+    const optGroup = (label: string, key: keyof CustomizationState, options: { id: string; name: string }[], current: string): string => {
+      const cur = options.find((o) => o.id === current)?.name ?? current;
+      return `<div class="custom-group"><div class="custom-label"><span>${label}</span><b>${esc(cur)}</b></div><div class="chips-row">${options.map((o) => `<button class="chip-btn ${o.id === current ? 'active' : ''}" data-action="custom-option" data-key="${key}" data-id="${o.id}">${esc(o.name.toUpperCase())}</button>`).join('')}</div></div>`;
+    };
     const statRow = (label: string, v: number): string => `<div class="stat-row"><span>${label}</span><div class="stat-bar"><i style="width:${Math.round(v * 100)}%"></i></div></div>`;
     const list = VEHICLES.map((v) => {
       const active = v.id === car.id;
@@ -142,7 +154,7 @@ export const installUiScreens = (): void => {
       </button>`;
     }).join('');
     this.$('screen-garage').innerHTML = `
-      ${this.screenHead('GARAGE', 'MACHINE BAY', `<div class="head-car"><small>LIVE PREVIEW</small><b>PAINT · FINISH · WHEELS</b><span>Changes apply instantly</span></div>`)}
+      ${this.screenHead('GARAGE', 'SHOWROOM', `<div class="head-car"><small>LIVE 3D PREVIEW</small><b>CUSTOMISE · ENGINEER · DRIVE</b><span>Changes apply instantly</span></div>`)}
       <div class="garage-layout">
         <aside class="garage-panel garage-left">
           <h3 class="panel-title">MACHINES</h3>
@@ -162,14 +174,23 @@ export const installUiScreens = (): void => {
           </div>
         </aside>
         <div class="garage-space">
-          <div class="garage-floor-tag">${esc(car.brand)} ${esc(car.name)} <span>·</span> ${esc(paint.name.toUpperCase())} <span>·</span> ${esc(FINISH_LABELS[cfg.finish].toUpperCase())}</div>
+          <div class="garage-cam-bar">
+            <button data-action="garage-cam" data-dir="-1" aria-label="Previous camera angle">‹ ANGLE</button>
+            <span>SHOWROOM ORBIT</span>
+            <button data-action="garage-cam" data-dir="1" aria-label="Next camera angle">ANGLE ›</button>
+          </div>
+          <div class="garage-floor-tag">${esc(car.brand)} ${esc(car.name)} <span>·</span> ${esc(customHex ? 'CUSTOM PAINT' : paint.name.toUpperCase())} <span>·</span> ${esc(FINISH_LABELS[cfg.finish].toUpperCase())}</div>
         </div>
         <aside class="garage-panel garage-right">
           <div class="garage-panel-body">
           <div class="car-headline"><small>${esc(car.brand)} · ${esc(car.year)}</small><h2>${esc(car.name)}</h2><p>${esc(car.description)}</p></div>
           <div class="custom-group">
             <div class="custom-label"><span>PAINT</span><b>${esc(paint.name)}</b></div>
-            <div class="swatches">${car.paints.map((p) => `<button class="swatch ${p.id === cfg.color ? 'active' : ''}" style="--c:#${p.hex.toString(16).padStart(6, '0')}" data-action="paint" data-id="${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}"></button>`).join('')}</div>
+            <div class="swatches">${car.paints.map((p) => `<button class="swatch ${!customHex && p.id === cfg.color ? 'active' : ''}" style="--c:#${p.hex.toString(16).padStart(6, '0')}" data-action="paint" data-id="${p.id}" title="${esc(p.name)}" aria-label="${esc(p.name)}"></button>`).join('')}</div>
+            <div class="swatches custom-paints">${CUSTOM_PAINTS.map((p) => `<button class="swatch ${customHex === p.hex ? 'active' : ''}" style="--c:${p.hex}" data-action="custom-paint" data-id="${p.hex}" title="${esc(p.name)}" aria-label="${esc(p.name)}"></button>`).join('')}
+              <label class="swatch swatch-picker" style="--c:${customHex ?? '#c8b18a'}" title="Custom colour picker"><input type="color" data-action="custom-color-input" value="${customHex ?? '#c8b18a'}" aria-label="Custom paint colour"></label>
+              ${customHex ? `<button class="chip-btn" data-action="custom-paint" data-id="default">FACTORY</button>` : ''}
+            </div>
           </div>
           <div class="custom-group">
             <div class="custom-label"><span>FINISH</span><b>${esc(FINISH_LABELS[cfg.finish])}</b></div>
@@ -183,11 +204,23 @@ export const installUiScreens = (): void => {
             <div class="custom-label"><span>WHEEL FINISH</span><b>${esc(wheelColor.name)}</b></div>
             <div class="swatches">${car.wheelColors.map((w) => `<button class="swatch ${w.id === cfg.wheelColor ? 'active' : ''}" style="--c:#${w.hex.toString(16).padStart(6, '0')}" data-action="wheel-color" data-id="${w.id}" title="${esc(w.name)}" aria-label="${esc(w.name)}"></button>`).join('')}</div>
           </div>
+          <div class="custom-grid">
+            ${optGroup('SPOILER', 'spoiler', SPOILER_OPTIONS, cfg.spoiler)}
+            ${optGroup('FRONT SPLITTER', 'splitter', SPLITTER_OPTIONS, cfg.splitter)}
+            ${optGroup('SIDE SKIRTS', 'skirts', SKIRT_OPTIONS, cfg.skirts)}
+            ${optGroup('REAR DIFFUSER', 'diffuser', DIFFUSER_OPTIONS, cfg.diffuser)}
+            ${optGroup('EXHAUST', 'exhaust', EXHAUST_OPTIONS, cfg.exhaust)}
+            ${optGroup('WINDOW TINT', 'tint', TINT_OPTIONS, cfg.tint)}
+            ${optGroup('HEADLIGHTS', 'headlights', HEADLIGHT_OPTIONS, cfg.headlights)}
+            ${optGroup('UNDERGLOW', 'underglow', UNDERGLOW_OPTIONS, cfg.underglow)}
+            ${optGroup('LICENCE PLATE', 'plate', PLATE_OPTIONS, cfg.plate)}
+          </div>
           <div class="custom-group">
-            <div class="custom-label"><span>PERFORMANCE</span><b>${car.drivetrain}</b></div>
+            <div class="custom-label"><span>TUNING PREVIEW · EST.</span><b>${car.drivetrain} · +${cs.downforcePct}% AERO</b></div>
             <div class="stat-bars">
-              ${statRow('POWER', car.stats.power)}${statRow('GRIP', car.stats.grip)}${statRow('DRIFT', car.stats.drift)}${statRow('STABILITY', car.stats.stability)}
+              ${statRow('POWER', cs.power)}${statRow('GRIP', cs.grip)}${statRow('DRIFT', cs.drift)}${statRow('STABILITY', cs.stability)}
             </div>
+            <p class="tune-note">Aero parts change the look and the estimated downforce / grip figures. Engine output stays stock.</p>
           </div>
           </div>
           <div class="garage-actions">
@@ -367,8 +400,10 @@ export const installUiScreens = (): void => {
       <div class="stats-layout">
         <div class="stats-hero">
           <div class="stat-card big"><small>KALDVIK SPRINT · PERSONAL BEST</small><b>${fmtSprint}</b><span>${st.sprintBest !== null ? `${esc(WEATHER_PRESETS[st.sprintBestWeather as WeatherId]?.name ?? st.sprintBestWeather ?? '')} · 1.70 km stage` : 'Complete a clean sprint to set a time'}</span></div>
-          <div class="stat-card big"><small>ENDLESS RALLY · LONGEST RUN</small><b>${st.endlessBest > 0 ? `${formatNumber(st.endlessBest)} <em>M</em>` : '— — —'}</b><span>${st.endlessBest > 0 ? `${(st.endlessBest / 1000).toFixed(2)} km of procedurally built road` : 'No run recorded yet'}</span></div>
+          <div class="stat-card big"><small>DISTANCE CHALLENGE · LONGEST RUN</small><b>${st.endlessBest > 0 ? `${formatNumber(st.endlessBest)} <em>M</em>` : '— — —'}</b><span>${st.endlessBest > 0 ? `${(st.endlessBest / 1000).toFixed(2)} km of procedurally built road` : 'No run recorded yet'}</span></div>
           <div class="stat-card big"><small>DRIFT CHALLENGE · HIGH SCORE</small><b>${st.driftBest > 0 ? `${formatNumber(st.driftBest)} <em>PTS</em>` : '— — —'}</b><span>${st.driftBest > 0 ? '90 seconds on the frozen lake' : 'Bank a combo on the lake pad'}</span></div>
+          <div class="stat-card big"><small>TIME TRIAL · LAP RECORD</small><b>${st.timetrialBest !== null ? formatTime(st.timetrialBest) : '— — —'}</b><span>${st.timetrialBest !== null ? 'Fastest clean lap of Kaldvik Pass' : 'Finish a clean lap against the clock'}</span></div>
+          <div class="stat-card big"><small>CHECKPOINT CHALLENGE · BEST GATES</small><b>${st.checkpointBest > 0 ? `${st.checkpointBest} <em>GATES</em>` : '— — —'}</b><span>${st.checkpointBest > 0 ? 'Most gates cleared before the clock expired' : 'Clear gates to buy more time'}</span></div>
         </div>
         <div class="stats-grid">
           <div class="stat-card"><small>TOTAL DISTANCE</small><b>${(st.totalDistanceKm).toFixed(2)} <em>KM</em></b></div>

@@ -81,6 +81,12 @@ export class RoadWorld implements GroundProvider {
   private readonly bushGeo: THREE.BufferGeometry;
   private readonly rockGeo: THREE.BufferGeometry;
   private readonly poleGeo: THREE.BufferGeometry;
+  private readonly markerGeo: THREE.BoxGeometry;
+  private readonly lampPoleGeo: THREE.CylinderGeometry;
+  private readonly lampHeadGeo: THREE.BoxGeometry;
+  private readonly markerMat: THREE.MeshStandardMaterial;
+  private readonly lampPoleMat: THREE.MeshStandardMaterial;
+  private readonly lampHeadMat: THREE.MeshStandardMaterial;
   private readonly treeMat: THREE.MeshStandardMaterial;
   private readonly farTreeMat: THREE.MeshStandardMaterial;
   private readonly bushMat: THREE.MeshStandardMaterial;
@@ -123,6 +129,13 @@ export class RoadWorld implements GroundProvider {
     this.bushGeo = buildBushGeometry();
     this.rockGeo = buildRockGeometry(7);
     this.poleGeo = buildSnowPoleGeometry();
+    // 5.1 roadside furniture: reflective markers and lamp heads (positions always outside ROAD_HALF_WIDTH).
+    this.markerGeo = new THREE.BoxGeometry(0.07, 0.8, 0.07);
+    this.markerMat = new THREE.MeshStandardMaterial({ color: 0xeef5ff, emissive: 0xcfe2ff, emissiveIntensity: 0.65, roughness: 0.32, metalness: 0.2 });
+    this.lampPoleGeo = new THREE.CylinderGeometry(0.05, 0.075, 5.0, 8);
+    this.lampPoleMat = new THREE.MeshStandardMaterial({ color: 0x2b323c, roughness: 0.5, metalness: 0.6 });
+    this.lampHeadGeo = new THREE.BoxGeometry(0.36, 0.12, 0.52);
+    this.lampHeadMat = new THREE.MeshStandardMaterial({ color: 0xfff0cc, emissive: 0xffcf8a, emissiveIntensity: 1.9, roughness: 0.3, metalness: 0.1 });
     this.treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0, envMapIntensity: 0.32, side: THREE.DoubleSide });
     this.farTreeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.22, side: THREE.DoubleSide });
     this.bushMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0, envMapIntensity: 0.3, side: THREE.DoubleSide });
@@ -448,6 +461,52 @@ export class RoadWorld implements GroundProvider {
     this.buildBushes(index, s0, s1, group);
     this.buildRocks(index, s0, s1, group, colliders);
     this.buildPoles(index, s0, s1, group);
+    this.buildMarkersAndLamps(index, s0, s1, group);
+  }
+
+  /** 5.1: instanced reflective road markers and roadside lamp posts, kept clear of the drivable lane. */
+  private buildMarkersAndLamps(index: number, s0: number, s1: number, group: THREE.Group): void {
+    const frame = this.frameTmp2;
+    const up = new THREE.Vector3(0, 1, 0);
+    const markers: THREE.Matrix4[] = [];
+    const poles: THREE.Matrix4[] = [];
+    const heads: THREE.Matrix4[] = [];
+    for (let s = Math.ceil(s0 / 24) * 24; s < s1; s += 24) {
+      for (const side of [-1, 1] as (-1 | 1)[]) {
+        const d = side * (ROAD_HALF_WIDTH + 0.5);
+        this.path.frameAt(s, frame);
+        this.tempPos.set(frame.x + frame.rx * d, this.heightAtSD(s, d) + 0.3, frame.z + frame.rz * d);
+        this.tempQuat.setFromAxisAngle(up, frame.heading);
+        this.tempScale.set(1, 1, 1);
+        markers.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
+      }
+    }
+    for (let s = Math.ceil(s0 / 64) * 64; s < s1; s += 64) {
+      if (this.features && s > this.features.bridgeStart - 6 && s < this.features.bridgeEnd + 6) continue;
+      const side: -1 | 1 = (Math.round(s / 64) + index) % 2 === 0 ? 1 : -1;
+      const d = side * (ROAD_HALF_WIDTH + 0.9);
+      this.path.frameAt(s, frame);
+      const gy = this.heightAtSD(s, d);
+      this.tempQuat.setFromAxisAngle(up, frame.heading);
+      this.tempScale.set(1, 1, 1);
+      this.tempPos.set(frame.x + frame.rx * d, gy + 2.5, frame.z + frame.rz * d);
+      poles.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
+      const hd = side * (ROAD_HALF_WIDTH + 0.28);
+      this.tempPos.set(frame.x + frame.rx * hd, gy + 5.0, frame.z + frame.rz * hd);
+      heads.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
+    }
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, arr: THREE.Matrix4[], shadow: boolean): void => {
+      if (!arr.length) return;
+      const inst = new THREE.InstancedMesh(geo, mat, arr.length);
+      arr.forEach((m, i) => inst.setMatrixAt(i, m));
+      inst.instanceMatrix.needsUpdate = true;
+      if (shadow) inst.castShadow = true;
+      inst.computeBoundingSphere();
+      group.add(inst);
+    };
+    add(this.markerGeo, this.markerMat, markers, false);
+    add(this.lampPoleGeo, this.lampPoleMat, poles, true);
+    add(this.lampHeadGeo, this.lampHeadMat, heads, false);
   }
 
   private buildRails(index: number, s0: number, s1: number, group: THREE.Group, colliders: RAPIER.Collider[]): void {
@@ -748,7 +807,7 @@ export class RoadWorld implements GroundProvider {
     }
     chunk.colliders.length = 0;
     this.root.remove(chunk.group);
-    const shared: THREE.BufferGeometry[] = [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo];
+    const shared: THREE.BufferGeometry[] = [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo, this.markerGeo, this.lampPoleGeo, this.lampHeadGeo];
     chunk.group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.geometry && !shared.includes(mesh.geometry)) mesh.geometry.dispose();
@@ -803,8 +862,9 @@ export class RoadWorld implements GroundProvider {
     this.scene.remove(this.mountains);
     this.mountains.geometry.dispose();
     (this.mountains.material as THREE.Material).dispose();
-    for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo]) g.dispose();
+    for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo, this.markerGeo, this.lampPoleGeo, this.lampHeadGeo]) g.dispose();
     this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose(); this.railSnowMat.dispose();
+    this.markerMat.dispose(); this.lampPoleMat.dispose(); this.lampHeadMat.dispose();
     this.shadeMat.map?.dispose();
     this.shadeMat.dispose();
   }

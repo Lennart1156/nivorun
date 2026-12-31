@@ -1,5 +1,5 @@
 import { CAMERA_LABELS, type CameraMode } from '../cameras/CameraRig';
-import { DRIFT_DURATION, MODE_INFO, type GameSession } from '../game/GameSession';
+import { CHECKPOINT_CAP, CHECKPOINT_COUNT, DRIFT_DURATION, MODE_INFO, type GameSession } from '../game/GameSession';
 import type { HudData, DiagData } from '../ui/UI';
 import type { InputFrame } from './Input';
 import type { GameStats } from './Settings';
@@ -31,12 +31,17 @@ export const buildHudData = (ctx: HudContext, s: GameSession, f: InputFrame): Hu
     nitro: v.nitroFuel / NITRO.capacity, nitroActive: v.nitroActive, nitroEmpty: v.nitroEmpty,
     surfaceName: s.hudSurfaceName(), surfaceId: v.surface, drifting: v.drifting, driftAngleDeg: (v.driftAngle * 180) / Math.PI,
     slip, onRoad: v.onRoad, airborne: v.airborne, offroad: s.mode !== 'drift' && Math.abs(s.lateral) > 6.2,
-    progress: s.progress, distanceM: s.distanceM, splitIndex: splitIdx, splitCount: 6, splits: s.splits,
+    progress: s.progress, distanceM: s.distanceM,
+    splitIndex: s.mode === 'checkpoint' ? s.checkpointGates : splitIdx, splitCount: s.mode === 'checkpoint' ? CHECKPOINT_COUNT : 6, splits: s.splits,
     score: Math.round(s.score + s.pending), bankedScore: Math.round(s.score), pending: Math.round(s.pending), combo: s.combo,
-    multiplier: s.multiplier, driftCount: s.driftCount, timeLeft: s.driftTimeLeft, timeTotal: DRIFT_DURATION,
+    multiplier: s.multiplier, driftCount: s.driftCount,
+    driftDistance: s.driftDistance, bestChain: s.bestChain, chain: s.chain,
+    timeLeft: s.mode === 'checkpoint' ? s.checkpointTimeLeft : s.driftTimeLeft,
+    timeTotal: s.mode === 'checkpoint' ? CHECKPOINT_CAP : DRIFT_DURATION,
     camLabel: CAMERA_LABELS[ctx.cameraMode], weatherName: ctx.weatherName, driver: ctx.driver || 'DRIVER',
     carLabel: `${s.spec.brand} ${s.spec.name}`, touch: ctx.touch, gamepad: f.gamepadConnected,
-    bestSprint: best.sprintBest, bestEndless: best.endlessBest, bestDrift: best.driftBest, transmission: ctx.transmission,
+    bestSprint: best.sprintBest, bestTimetrial: best.timetrialBest, bestCheckpoint: best.checkpointBest,
+    bestEndless: best.endlessBest, bestDrift: best.driftBest, transmission: ctx.transmission,
     topSpeedKmh: s.topSpeedKmh,
   };
 };
