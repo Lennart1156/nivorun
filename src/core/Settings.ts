@@ -1,5 +1,6 @@
 import { WEATHER_ORDER, type WeatherId } from '../config/weather';
 import { VEHICLES, type PaintFinish } from '../config/vehicles';
+import { DEFAULT_CUSTOMIZATION, sanitizeCustomization, type CustomizationState } from '../config/customization';
 import { clamp } from './math';
 
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
@@ -94,7 +95,7 @@ export interface Settings {
   game: GameSettings;
 }
 
-export interface CarConfig {
+export interface CarConfig extends CustomizationState {
   color: string;
   finish: PaintFinish;
   wheelStyle: string;
@@ -106,6 +107,10 @@ export type CarConfigs = Record<string, CarConfig>;
 export interface GameStats {
   sprintBest: number | null;
   sprintBestWeather: string | null;
+  /** Time Trial: fastest clean lap of Kaldvik Pass. */
+  timetrialBest: number | null;
+  /** Checkpoint Challenge: most gates cleared before the clock expired or the finish line. */
+  checkpointBest: number;
   endlessBest: number;
   driftBest: number;
   totalDistanceKm: number;
@@ -174,14 +179,15 @@ export const defaultCarConfigs = (): CarConfigs => {
       finish: v.finishes[0],
       wheelStyle: v.wheelStyles[0].id,
       wheelColor: v.wheelColors[0].id,
+      ...DEFAULT_CUSTOMIZATION,
     };
   }
   return out;
 };
 
 export const defaultStats = (): GameStats => ({
-  sprintBest: null, sprintBestWeather: null, endlessBest: 0, driftBest: 0, totalDistanceKm: 0,
-  topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: 0,
+  sprintBest: null, sprintBestWeather: null, timetrialBest: null, checkpointBest: 0,
+  endlessBest: 0, driftBest: 0, totalDistanceKm: 0, topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: 0,
 });
 
 const SETTINGS_KEY = 'nivorun.settings.v1';
@@ -275,6 +281,8 @@ export const loadCarConfigs = (): CarConfigs => {
     if (typeof stored.finish === 'string' && v.finishes.includes(stored.finish as PaintFinish)) c.finish = stored.finish as PaintFinish;
     if (typeof stored.wheelStyle === 'string' && v.wheelStyles.some((w) => w.id === stored.wheelStyle)) c.wheelStyle = stored.wheelStyle;
     if (typeof stored.wheelColor === 'string' && v.wheelColors.some((w) => w.id === stored.wheelColor)) c.wheelColor = stored.wheelColor;
+    // 5.1 customisation fields: validate each option, keep defaults for anything unknown.
+    Object.assign(c, sanitizeCustomization(stored));
   }
   return def;
 };
@@ -299,7 +307,9 @@ export const loadStats = (): GameStats => {
   else if (typeof raw.sprintBest === 'number' && Number.isFinite(raw.sprintBest) && raw.sprintBest > 0) def.sprintBest = raw.sprintBest;
   if (raw.sprintBestWeather === null) def.sprintBestWeather = null;
   else if (typeof raw.sprintBestWeather === 'string' && raw.sprintBestWeather.length <= 40) def.sprintBestWeather = raw.sprintBestWeather;
-  for (const k of ['endlessBest', 'driftBest', 'totalDistanceKm', 'topSpeedKmh', 'totalDrifts', 'runs', 'lastUpdated'] as const) {
+  if (raw.timetrialBest === null) def.timetrialBest = null;
+  else if (typeof raw.timetrialBest === 'number' && Number.isFinite(raw.timetrialBest) && raw.timetrialBest > 0) def.timetrialBest = raw.timetrialBest;
+  for (const k of ['checkpointBest', 'endlessBest', 'driftBest', 'totalDistanceKm', 'topSpeedKmh', 'totalDrifts', 'runs', 'lastUpdated'] as const) {
     const v = raw[k];
     if (typeof v === 'number' && Number.isFinite(v) && v >= 0) def[k] = v;
   }

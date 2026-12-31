@@ -19,6 +19,7 @@ declare module './CarModel' {
     drawDash(speedKmh: number, rpm: number, boost: number, gear: string, throttle: number, redline: number, lamps?: DashLamps): void;
     updateFromPhysics(v: VehiclePhysics, dt: number, wipers?: boolean): void;
     updateIdle(dt: number): void;
+    registerImpact(intensity: number, worldX: number, worldY: number, worldZ: number): void;
     setWipers(on: boolean): void;
     setAtmosphere(a: number): void;
     dispose(): void;
@@ -195,12 +196,23 @@ export const installCarVisualParts = (): void => {
   CarVisual.prototype.updateFromPhysics = function (this: CarVisual, v: VehiclePhysics, dt: number, wipers = false): void {
     this.root.position.copy(v.position);
     this.root.quaternion.copy(v.quaternion);
+    // 5.1 wheels: suspension travel, tyre squash/bulge under load, steering and brake glow.
+    this.wheelTime += dt;
     for (let i = 0; i < 4; i++) {
       const w = v.wheels[i];
       const rig = this.wheels[i];
-      rig.pivot.position.set(rig.side * this.visualWheelX, PHYSICS.mountY - w.suspensionLength, w.localZ);
+      const squash = clamp((w.compression - 0.1) * 0.6, 0, 0.09);
+      rig.pivot.position.set(rig.side * (this.visualWheelX + squash * 0.06), PHYSICS.mountY - w.suspensionLength - squash * this.spec.wheelRadius, w.localZ);
       rig.pivot.rotation.y = w.steerAngle;
       rig.spin.rotation.x = -w.spinAngle;
+      rig.pivot.scale.set(1 + squash * 0.9, 1 - squash, 1 + squash * 0.5);
+    }
+    const hardBrake = v.brake > 0.55 && v.speedKmh > 10 ? v.brake : v.handbrake > 0.55 && v.speedKmh > 8 ? 0.4 : 0;
+    const targetHeat = clamp((hardBrake - 0.45) * 2.2, 0, 1);
+    this.brakeHeat = clamp(this.brakeHeat + (targetHeat > this.brakeHeat ? dt * 0.34 : -dt * 0.16), 0, 1);
+    for (const dm of this.discMats) {
+      dm.emissive.setHex(0xff3a12);
+      dm.emissiveIntensity = this.brakeHeat * 2.6;
     }
     // steering wheel follows the actual front-wheel steering angle ( geared 3:1 )
     const spin = this.steeringSpin as THREE.Group | null;
@@ -213,18 +225,21 @@ export const installCarVisualParts = (): void => {
     const beam = headlightBeam(mode, fog);
     this.tailMat.emissiveIntensity = braking ? beam.tailBrake : beam.tailIdle;
     this.reverseMat.emissiveIntensity = v.gear === -1 ? beam.reverseOn : 0.04;
-    this.headMat.emissiveIntensity = beam.lensEmissive;
+    const hp = this.headProfile;
     // LED daytime running lights stay faintly lit with the car off and brighten with the lamps.
     this.drlMat.emissiveIntensity = beam.on ? 1.45 : 0.42;
+    this.headMat.emissiveIntensity = beam.lensEmissive * this.headProfile.power * (1 - Math.max(this.headDamage[0], this.headDamage[1]) * 0.45);
     const frontTip = -this.spec.model.length / 2;
     for (let i = 0; i < this.spots.length; i++) {
       const sp = this.spots[i];
       const sx = i === 0 ? -1 : 1;
-      sp.intensity = beam.intensity;
+      const dmg = this.headDamage[i] ?? 0;
+      const flicker = dmg > 0.5 ? (Math.sin(this.vibrationTime * 43 + i * 2.3) > -0.35 ? 1 : 0.35) : 1;
+      sp.intensity = beam.intensity * this.headProfile.power * (1 - dmg * 0.55) * flicker;
       sp.distance = beam.distance;
       sp.angle = beam.angle;
       sp.penumbra = beam.penumbra;
-      sp.color.setHex(beam.colorHex);
+      sp.color.setHex(hp.beam);
       sp.target.position.set(sx * 0.55, beam.targetY, frontTip - beam.targetZ);
       sp.target.updateMatrixWorld();
     }
@@ -259,6 +274,26 @@ export const installCarVisualParts = (): void => {
         left: v.steerInput > 0.55, right: v.steerInput < -0.55,
       });
     }
+    // 5.1 engine vibration, impact kick and vehicle condition layer (dirt, scratches, underglow pulse).
+    this.vibrationTime += dt;
+    const rpmN = clamp(v.rpm / this.spec.engine.redlineRpm, 0, 1.2);
+    const vib = dt > 0 ? 0.0004 + rpmN * 0.0015 + v.throttle * 0.0009 : 0;
+    this.body.position.y = -PHYSICS.comHeight + Math.sin(this.vibrationTime * (36 + v.rpm * 0.022)) * vib;
+    this.body.position.x = Math.cos(this.vibrationTime * 23 + v.rpm * 0.015) * vib * 0.6;
+    this.impactKick = Math.max(0, this.impactKick - dt * 2.4);
+    this.body.rotation.z = Math.sin(this.vibrationTime * 39) * this.impactKick * 0.045;
+    this.body.rotation.y = Math.cos(this.vibrationTime * 29) * this.impactKick * 0.022;
+    if (dt > 0) {
+      const speedN = clamp(Math.abs(v.forwardSpeed) / 24, 0, 1);
+      const wear = v.onRoad ? speedN * 0.012 : 0.05 + speedN * 0.05;
+      const clean = v.onRoad && v.surface === 'packed_snow' ? 0.0035 : 0.001;
+      this.dirtLevel = clamp(this.dirtLevel + (wear - clean) * dt, 0.06, 1);
+      if (this.dirtMat) this.dirtMat.opacity = this.dirtLevel;
+      if (this.scratchMat) this.scratchMat.opacity = clamp((this.damageLevel - 0.03) * 1.15, 0, 0.95);
+      if (this.underglowMesh) {
+        (this.underglowMesh.material as THREE.MeshBasicMaterial).opacity = 0.24 + 0.06 * Math.sin(this.vibrationTime * 3.1);
+      }
+    }
     // nitro flames, boost light and world-space embers (after the root pose is current)
     this.nitroFx.update(dt, v.nitroLevel, v.nitroActive, v.quaternion, v.velocity);
   };
@@ -270,6 +305,17 @@ export const installCarVisualParts = (): void => {
       this.wiperSweeps[0].rotation.y = (this.wiperSweeps[0].userData.baseRot as number) - 1.05 * (0.5 + 0.5 * s);
       this.wiperSweeps[1].rotation.y = (this.wiperSweeps[1].userData.baseRot as number) - 0.95 * (0.5 + 0.5 * Math.sin(this.wiperTime.t - 0.25));
     }
+  };
+
+  CarVisual.prototype.registerImpact = function (this: CarVisual, intensity: number, worldX: number, worldY: number, worldZ: number): void {
+    const dmg = clamp(intensity, 0.05, 1.4);
+    this.damageLevel = clamp(this.damageLevel + dmg * 0.22, 0, 1);
+    this.impactKick = Math.min(1, Math.max(this.impactKick, dmg * 0.9));
+    if (this.scratchMat) this.scratchMat.opacity = clamp((this.damageLevel - 0.03) * 1.15, 0, 0.95);
+    const local = new THREE.Vector3(worldX, worldY, worldZ);
+    this.body.worldToLocal(local);
+    const idx = local.x < 0 ? 0 : 1;
+    this.headDamage[idx] = clamp(this.headDamage[idx] + dmg * 0.3, 0, 1);
   };
 
   CarVisual.prototype.setWipers = function (this: CarVisual, on: boolean): void {

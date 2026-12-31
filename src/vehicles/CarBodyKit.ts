@@ -354,6 +354,8 @@ export interface WheelBuild {
   spin: THREE.Group;
   geometries: THREE.BufferGeometry[];
   materials: THREE.Material[];
+  /** Brake disc material (NIVORUN 5.1: emissive glow under sustained hard braking). */
+  discMat: THREE.MeshStandardMaterial;
 }
 
 export const SIGNATURE_TEXT: Record<string, string> = { 'vargen-r7': 'VARGEN', 'fjelldal-240': 'FJELLDAL', 'nordkapp-s': 'NORDKAPP' };
@@ -545,5 +547,5 @@ export const buildWheel = (
   pivot.add(caliper);
   geometries.push(caliperGeo);
 
-  return { pivot, spin, geometries, materials };
+  return { pivot, spin, geometries, materials, discMat };
 };

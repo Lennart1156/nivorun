@@ -3,6 +3,9 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type { VehicleSpec } from '../config/vehicles';
 import type { CarConfig } from '../core/Settings';
+import {
+  HEADLIGHT_PROFILE, PLATE_TEXTS, UNDERGLOW_HEX, sanitizeCustomization, type CustomizationState,
+} from '../config/customization';
 import { PHYSICS } from '../config/physics';
 
 import { lerp, smoothstep } from '../core/math';
@@ -11,6 +14,7 @@ import { buildStyleExterior } from './CarStyleExterior';
 import { installCarVisualParts } from './CarVisualParts';
 import { createCarMaterials } from './CarMaterials';
 import { createCarDirt, sideSurfaceX } from './CarDirt';
+import { buildScratchGeometry, getScratchDecalTexture } from './CarCondition';
 import { NitroFX } from './NitroFX';
 
 export interface CarVisualOptions {
@@ -34,6 +38,22 @@ export class CarVisual {
   readonly headMat: THREE.MeshStandardMaterial;
   /** Cool white LED daytime running light strips (NIVORUN 5.0). */
   readonly drlMat: THREE.MeshStandardMaterial;
+  /** 5.1 customisation snapshot used by the live visual layer (glow, headlights, condition). */
+  readonly customization: CustomizationState;
+  readonly headProfile: { name: string; lens: number; beam: number; power: number };
+  readonly discMats: THREE.MeshStandardMaterial[] = [];
+  readonly underglowLights: THREE.PointLight[] = [];
+  underglowMesh: THREE.Mesh | null = null;
+  dirtMat: THREE.MeshStandardMaterial | null = null;
+  scratchMat: THREE.MeshStandardMaterial | null = null;
+  dirtLevel = 0.08;
+  damageLevel = 0;
+  /** Front-left / front-right headlight damage, 0..1. */
+  headDamage: [number, number] = [0, 0];
+  impactKick = 0;
+  vibrationTime = 0;
+  brakeHeat = 0;
+  wheelTime = 0;
   /** Physical glass material (windscreen, side and rear glass) exposed for QA checks. */
   readonly glassMat: THREE.MeshPhysicalMaterial;
   readonly spots: THREE.SpotLight[] = [];
@@ -68,6 +88,9 @@ export class CarVisual {
   constructor(spec: VehicleSpec, config: CarConfig, opts: CarVisualOptions = {}) {
     this.spec = spec;
     this.config = config;
+    const cust = sanitizeCustomization(config);
+    this.customization = cust;
+    this.headProfile = HEADLIGHT_PROFILE[cust.headlights] ?? HEADLIGHT_PROFILE.stock;
     const style = styleOf(spec);
     const halfW = spec.model.width / 2;
     const Lh = spec.model.length / 2;
@@ -387,9 +410,69 @@ export class CarVisual {
 
     // -------------------------------------------------------------- style-specific exterior
     const frontTip = -Lh, rearTip = Lh;
-    const frontPlateText = spec.id === 'vargen-r7' ? 'NVR 07' : spec.id === 'fjelldal-240' ? 'FJ 240' : 'NK 25';
-    const rearPlateText = spec.id === 'vargen-r7' ? 'NVR 07' : spec.id === 'fjelldal-240' ? 'FJ 240' : 'NK 25';
+    const plateText = PLATE_TEXTS[cust.plate] ?? 'NVR 50';
+    const frontPlateText = plateText;
+    const rearPlateText = plateText;
     buildStyleExterior({ spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust, drl, accent });
+
+    // -------------------------------------------------------------- 5.1 custom body kit geometry
+    {
+      const rearK = kAt(Lh - 0.16);
+      const deckY = rearK.yt;
+      const sw = halfW * 1.28;
+      // Rear spoilers: bolt-on lip, track wing or tall rally wing with end plates.
+      if (cust.spoiler === 'lip') {
+        rb(paint, sw * 0.82, 0.035, 0.14, 0, deckY + 0.035, Lh - 0.12, 0.02, -0.18, 0, 0, 2);
+      } else if (cust.spoiler === 'wing') {
+        for (const sx of [-1, 1]) bx(black, 0.045, 0.22, 0.09, sx * sw * 0.32, deckY + 0.11, Lh - 0.14);
+        rb(paint, sw, 0.045, 0.20, 0, deckY + 0.24, Lh - 0.08, 0.02, -0.10, 0, 0, 2);
+        rb(black, sw * 1.02, 0.016, 0.05, 0, deckY + 0.205, Lh + 0.015, 0.01);
+      } else if (cust.spoiler === 'rally') {
+        for (const sx of [-1, 1]) bx(black, 0.05, 0.34, 0.10, sx * sw * 0.34, deckY + 0.17, Lh - 0.14);
+        rb(paint, sw * 1.04, 0.05, 0.24, 0, deckY + 0.38, Lh - 0.06, 0.025, -0.12, 0, 0, 2);
+        for (const sx of [-1, 1]) rb(accent, 0.025, 0.20, 0.28, sx * sw * 0.53, deckY + 0.36, Lh - 0.06, 0.012);
+        rb(black, sw * 1.04, 0.016, 0.055, 0, deckY + 0.41, Lh + 0.045, 0.01, 0.2, 0, 0, 2);
+      }
+      // Front splitter: street lip or deeper rally blade with accent edge + support rods.
+      if (cust.splitter !== 'stock') {
+        const depth = cust.splitter === 'rally' ? 0.26 : 0.16;
+        const lipW = halfW * (cust.splitter === 'rally' ? 1.72 : 1.55);
+        rb(black, lipW, 0.035, depth, 0, 0.172, -Lh - depth * 0.32, 0.014);
+        if (cust.splitter === 'rally') {
+          rb(accent, lipW * 0.96, 0.012, 0.035, 0, 0.168, -Lh - depth * 0.78, 0.008);
+          for (const sx of [-1, 1]) bx(trim, 0.026, 0.17, 0.026, sx * halfW * 0.58, 0.255, -Lh - 0.015);
+        }
+      }
+      // Side skirts: aero blades or rally sills with an accent top strip.
+      if (cust.skirts !== 'stock') {
+        const len = spec.wheelbase * (cust.skirts === 'rally' ? 0.8 : 0.72);
+        const h = cust.skirts === 'rally' ? 0.105 : 0.065;
+        for (const sx of [-1, 1]) {
+          rb(black, 0.075, h, len, sx * (halfW + 0.006), 0.18, 0, 0.014);
+          if (cust.skirts === 'rally') rb(accent, 0.02, 0.02, len * 0.9, sx * (halfW + 0.045), 0.232, 0, 0.008);
+        }
+      }
+      // Rear diffuser: slatted undertray between the rear wheels.
+      if (cust.diffuser !== 'stock') {
+        const dw = halfW * (cust.diffuser === 'rally' ? 1.32 : 1.14);
+        const depth = cust.diffuser === 'rally' ? 0.24 : 0.15;
+        rb(black, dw, 0.06, depth, 0, 0.168, Lh + depth * 0.22, 0.014);
+        const fins = cust.diffuser === 'rally' ? 6 : 4;
+        for (let i = 0; i < fins; i++) {
+          const fx = (-(fins - 1) / 2 + i) * (dw * 0.82 / Math.max(1, fins - 1));
+          rb(cust.diffuser === 'rally' ? accent : black, 0.022, cust.diffuser === 'rally' ? 0.13 : 0.09, depth * 0.9, fx, 0.152, Lh + depth * 0.27, 0.008);
+        }
+      }
+      // Exhaust layouts (single, twin, quad, centre exit) rendered as real tips.
+      const tipXs = cust.exhaust === 'quad' ? [-halfW * 0.58, -halfW * 0.38, halfW * 0.38, halfW * 0.58]
+        : cust.exhaust === 'twin' ? [-halfW * 0.48, halfW * 0.48]
+        : cust.exhaust === 'center' ? [-0.095, 0.095]
+        : [-halfW * 0.46];
+      for (const tx of tipXs) {
+        cyl(exhaust, 0.052, 0.06, 0.19, 16, tx, 0.255, Lh + 0.035, Math.PI / 2, 0, 0, true);
+        cyl(black, 0.062, 0.062, 0.02, 16, tx, 0.255, Lh + 0.03, Math.PI / 2, 0, 0, false);
+      }
+    }
 
     // Common plate, badging, interior handles etc.
     const plateMatF = new THREE.MeshBasicMaterial({ map: makePlate(frontPlateText), toneMapped: true });
@@ -714,12 +797,28 @@ export class CarVisual {
       }
     }
 
-    // -------------------------------------------------------------- rally dirt and snow decals (stage 5)
+    // -------------------------------------------------------------- rally dirt, snow and damage decals
     {
       const dirt = createCarDirt(spec);
+      this.dirtMat = dirt.material as THREE.MeshStandardMaterial;
+      // 5.1 condition system: start clean-ish and accumulate dirt / snow / mud while driving.
+      this.dirtMat.opacity = this.dirtLevel;
       this.body.add(dirt);
       this.geometries.push(dirt.geometry);
       this.materials.push(dirt.material as THREE.Material);
+      // Scratch overlay follows the door surfaces between the wheel arches.
+      const sg = buildScratchGeometry(spec);
+      const sm = new THREE.MeshStandardMaterial({
+        map: getScratchDecalTexture(), transparent: true, opacity: 0, depthWrite: false, roughness: 0.55, metalness: 0.25,
+        envMapIntensity: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+      });
+      const scratch = new THREE.Mesh(sg, sm);
+      scratch.name = `scratches-${spec.id}`;
+      scratch.renderOrder = 2;
+      this.body.add(scratch);
+      this.scratchMat = sm;
+      this.geometries.push(sg);
+      this.materials.push(sm);
     }
 
     // -------------------------------------------------------------- merge buckets into meshes
@@ -756,6 +855,31 @@ export class CarVisual {
       void matNames;
       this.root.add(wb.pivot);
       this.wheels.push({ pivot: wb.pivot, spin: wb.spin, side });
+      this.discMats.push(wb.discMat);
+    }
+
+    // -------------------------------------------------------------- 5.1 underglow kit
+    const glowHex = UNDERGLOW_HEX[cust.underglow] ?? 0;
+    if (glowHex && cust.underglow !== 'off') {
+      const glowGeo = new THREE.PlaneGeometry(spec.model.width * 1.55, spec.model.length * 1.06);
+      glowGeo.rotateX(-Math.PI / 2);
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: glowHex, transparent: true, opacity: 0.3, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false,
+      });
+      const glow = new THREE.Mesh(glowGeo, glowMat);
+      glow.position.set(0, -PHYSICS.comHeight + 0.045, this.bodyOffsetZ);
+      glow.renderOrder = 2;
+      this.root.add(glow);
+      this.underglowMesh = glow;
+      this.geometries.push(glowGeo);
+      this.materials.push(glowMat);
+      for (const z of [-spec.wheelbase * 0.3, spec.wheelbase * 0.3]) {
+        const l = new THREE.PointLight(glowHex, 2.6, 6.5, 2);
+        l.position.set(0, -PHYSICS.comHeight + 0.2, z);
+        l.castShadow = false;
+        this.root.add(l);
+        this.underglowLights.push(l);
+      }
     }
 
     // -------------------------------------------------------------- nitro exhaust FX

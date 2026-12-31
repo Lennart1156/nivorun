@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { VehicleSpec, PaintFinish } from '../config/vehicles';
 import type { CarConfig } from '../core/Settings';
 import { getTireBump } from './CarBodyKit';
+import { HEADLIGHT_PROFILE, TINT_PROFILE, isValidHexColor } from '../config/customization';
 import { clampSurfaceGlare, PAINT_HIGHLIGHT_LIMIT } from '../game/Textures';
 
 /** Small tileable normal map that fakes metallic paint flakes under clearcoat. */
@@ -202,7 +203,8 @@ export interface CarMaterials {
 export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentHex: number): CarMaterials => {
   const colorEntry = spec.paints.find((p) => p.id === config.color) ?? spec.paints[0];
   const fp = FINISH_DEFS[config.finish] ?? FINISH_DEFS.metallic;
-  const paintColor = new THREE.Color(colorEntry.hex);
+  // 5.1 custom paint: a saved #rrggbb overrides the factory colour, finish still applies on top.
+  const paintColor = new THREE.Color(isValidHexColor(config.customColor) ? config.customColor : colorEntry.hex);
   if (fp.pearlTint > 0) {
     // Pearl paints get a cool violet-blue flip in the base colour; iridescence adds the angle shift.
     paintColor.lerp(new THREE.Color(0x8fa6d8), fp.pearlTint);
@@ -229,14 +231,16 @@ export const createCarMaterials = (spec: VehicleSpec, config: CarConfig, accentH
   const gloss = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.09, metalness: 0.25, envMapIntensity: 1.35 });
   const trim = new THREE.MeshStandardMaterial({ color: 0x2b3037, roughness: 0.34, metalness: 0.78, envMapIntensity: 0.95 });
   const chrome = new THREE.MeshStandardMaterial({ color: 0xdfe5ea, roughness: 0.06, metalness: 1.0, envMapIntensity: 1.8 });
+  const tint = TINT_PROFILE[config.tint] ?? TINT_PROFILE.clear;
+  const headProfile = HEADLIGHT_PROFILE[config.headlights] ?? HEADLIGHT_PROFILE.stock;
   const glass = new THREE.MeshPhysicalMaterial({
-    color: GLASS_PBR.color, roughness: GLASS_PBR.roughness, metalness: 0.0, transparent: true, opacity: GLASS_PBR.opacity,
+    color: GLASS_PBR.color, roughness: GLASS_PBR.roughness, metalness: 0.0, transparent: true, opacity: tint.opacity,
     clearcoat: GLASS_PBR.clearcoat, clearcoatRoughness: GLASS_PBR.clearcoatRoughness, envMapIntensity: GLASS_PBR.envMapIntensity,
     ior: GLASS_PBR.ior, reflectivity: GLASS_PBR.reflectivity, specularIntensity: GLASS_PBR.specularIntensity,
     specularColor: new THREE.Color(0xffffff), side: THREE.DoubleSide, depthWrite: false,
   });
   const housing = new THREE.MeshStandardMaterial({ color: 0x0b0e12, roughness: 0.28, metalness: 0.6, envMapIntensity: 0.85 });
-  const head = new THREE.MeshStandardMaterial({ color: 0xe8f1ff, emissive: 0xd6e6ff, emissiveIntensity: 3.4, roughness: 0.1, metalness: 0.1, toneMapped: true });
+  const head = new THREE.MeshStandardMaterial({ color: headProfile.lens, emissive: headProfile.beam, emissiveIntensity: 3.4, roughness: 0.1, metalness: 0.1, toneMapped: true });
   const tail = new THREE.MeshStandardMaterial({ color: 0x420607, emissive: 0xff1a14, emissiveIntensity: 3.2, roughness: 0.18, metalness: 0.1 });
   const reverse = new THREE.MeshStandardMaterial({ color: 0x2a2c2b, emissive: 0xfff4dc, emissiveIntensity: 0.05, roughness: 0.25 });
   const amber = new THREE.MeshStandardMaterial({ color: 0x3a2403, emissive: 0xff8a1a, emissiveIntensity: 2.6, roughness: 0.25 });
