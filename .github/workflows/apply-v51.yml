@@ -19,7 +19,8 @@ jobs:
       - name: Apply and push
         run: |
           cd repo
-          cat ../tmp/patch/c*.b64 | tr -d '[:space:]' | base64 -d | xz -d > /tmp/v51.patch
+          cat ../tmp/patch/c*.b64 > /tmp/v51.xz
+          xz -d -c /tmp/v51.xz > /tmp/v51.patch
           test "$(sha256sum /tmp/v51.patch | cut -d' ' -f1)" = "e07560bbcc46d3c63af775d125dd1923ba68f4683ea2e8469f91eef4e47a66a2"
           git config user.name "Freebuff"
           git config user.email "cloud@freebuff.local"
