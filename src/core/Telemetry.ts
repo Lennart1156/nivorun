@@ -43,6 +43,13 @@ export const buildHudData = (ctx: HudContext, s: GameSession, f: InputFrame): Hu
     bestSprint: best.sprintBest, bestTimetrial: best.timetrialBest, bestCheckpoint: best.checkpointBest,
     bestEndless: best.endlessBest, bestDrift: best.driftBest, transmission: ctx.transmission,
     topSpeedKmh: s.topSpeedKmh,
+    raceActive: s.raceEnabled, racePosition: s.racePosition, totalRacers: s.totalRacers,
+    raceName: s.eventName ?? 'AI RACE',
+    checkpointIndex: s.raceEnabled ? s.raceCheckpointCleared() : 0,
+    checkpointCount: s.raceEnabled ? s.raceCheckpointTotal() : 0,
+    remainingM: s.raceEnabled ? Math.max(0, s.raceFinishS - s.s) : 0,
+    recordTime: s.bestRecord,
+    ghostActive: s.ghostActive, ghostEnabled: s.ghostEnabled, ghostDelta: s.ghostDelta,
   };
 };
 
@@ -101,6 +108,22 @@ export const buildDebugState = (ctx: DebugContext, s: GameSession | null): Recor
     nitroEmpty: s.vehicle.nitroEmpty, nitroRecharging: s.vehicle.nitroRecharging,
     onRoad: s.vehicle.onRoad, score: Math.round(s.score + s.pending), multiplier: s.multiplier, cam: ctx.cameraMode,
   } : null,
+  race: s?.raceEnabled ? {
+    active: true, eventId: s.raceEventId, name: s.eventName, position: s.racePosition, total: s.totalRacers,
+    finishS: s.raceFinishS, playerFinished: s.playerHasFinished, playerS: s.s,
+    checkpointsCleared: s.raceCheckpointCleared(), checkpointsTotal: s.raceCheckpointTotal(),
+    remainingM: Math.max(0, s.raceFinishS - s.s), record: s.bestRecord,
+    opponents: s.opponents.map((o) => ({
+      id: o.id, name: o.name, personality: o.personalityId, vehicleId: o.vehicleId,
+      x: o.vehicle.position.x, y: o.vehicle.position.y, z: o.vehicle.position.z,
+      s: o.s, lateral: o.lateral, speedKmh: o.vehicle.speedKmh, gear: o.vehicle.gearLabel,
+      steer: o.vehicle.steerInput, throttle: o.vehicle.throttle, brake: o.vehicle.brake,
+      finished: o.finished, finishTime: o.finishTime, recoveries: o.recoveryCount,
+      carVisible: o.car.root.visible, headMode: o.car.headMode,
+    })),
+    classification: s.getRaceClassification(),
+  } : null,
+  ghost: s && s.mode === 'timetrial' ? s.getGhostDebug() : null,
   fps: Math.round(ctx.fps), resolution: [ctx.screenW, ctx.screenH], pixelRatio: ctx.pixelRatioEff,
   render: { calls: ctx.drawCalls ?? 0, triangles: ctx.triangles ?? 0, autoEffectsReduced: !!ctx.autoFxReduced },
   ...(ctx.ground !== undefined ? { ground: ctx.ground } : {}),

@@ -772,6 +772,16 @@ export class RoadWorld implements GroundProvider {
 
   // ------------------------------------------------------------------ lifecycle per frame
 
+  /**
+   * Extend the endless path (not the visual chunks) until it reaches `lookahead` metres past the
+   * car. Used by race sessions during fast-forward simulation when render frames are skipped.
+   */
+  ensurePathAhead(carStation: number, lookahead = ENDLESS_PATH_LOOKAHEAD): void {
+    if (this.mode !== 'endless') return;
+    let n = 0;
+    while (this.path.length - carStation < lookahead && n++ < 1000) this.path.extendEndless(ENDLESS_EXTEND_STEP);
+  }
+
   update(cameraPos: THREE.Vector3, carS: number, viewDistance = 1): void {
     if (this.disposed) return;
     this.mountains.position.set(cameraPos.x, 0, cameraPos.z);

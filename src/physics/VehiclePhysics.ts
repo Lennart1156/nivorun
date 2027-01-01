@@ -49,6 +49,8 @@ export class VehiclePhysics {
   readonly body: RAPIER.RigidBody;
   readonly collider: RAPIER.Collider;
   readonly colliderHandle: number;
+  /** Main and cabin collider handles (used to map shared-world contact events to this car). */
+  readonly colliderHandles: number[] = [];
   readonly wheels: WheelState[] = [];
 
   readonly position = new Vector3();
@@ -125,6 +127,8 @@ export class VehiclePhysics {
   private impactCooldown = 0;
   private prevSpeedForAccel = 0;
   private disposed = false;
+  private lastStepDt = 0;
+  private lastAnyGrounded = false;
 
   constructor(world: RAPIER.World, spec: VehicleSpec, ground: GroundProvider, spawn: SpawnPose) {
     this.world = world;
@@ -150,12 +154,14 @@ export class VehiclePhysics {
       .setContactForceEventThreshold(1800);
     this.collider = world.createCollider(mainDesc, this.body);
     this.colliderHandle = this.collider.handle;
+    this.colliderHandles.push(this.colliderHandle);
     const cabinDesc = RAPIER.ColliderDesc.cuboid(0.68, 0.23, 0.86)
       .setTranslation(0, 0.49, 0.2)
       .setMass(m * 0.16)
       .setFriction(0.3)
       .setRestitution(0.1);
-    world.createCollider(cabinDesc, this.body);
+    const cabinCol = world.createCollider(cabinDesc, this.body);
+    this.colliderHandles.push(cabinCol.handle);
 
     // Suspension rates derived from static corner loads so every car sits at ~0.10 m compression.
     const frontCorner = (m * 9.81 * spec.frontWeightBias) / 2;
@@ -331,8 +337,18 @@ export class VehiclePhysics {
     return curve[curve.length - 1][1];
   }
 
-  step(dt: number, input: VehicleInput): void {
+  /**
+   * NIVORUN 6.0 multi-car stepping.
+   *
+   * `prepareStep()` computes and applies all suspension / tyre / drivetrain forces for one fixed
+   * tick without stepping the Rapier world. A session with several cars calls prepareStep() for
+   * every vehicle, steps the shared world once, then calls `finishSharedStep()` on each car. The
+   * original single-car `step()` below keeps its exact previous behaviour for solo tests and
+   * single-car callers.
+   */
+  prepareStep(dt: number, input: VehicleInput): void {
     if (this.disposed) return;
+    this.lastStepDt = dt;
     this.body.resetForces(true);
     this.body.resetTorques(true);
     this.readBodyState();
@@ -778,6 +794,7 @@ export class VehiclePhysics {
     }
     this.groundedWheels = groundedCount;
     this.airborne = !anyGrounded;
+    this.lastAnyGrounded = anyGrounded;
 
     // ---------------------------------------------------------------- chassis forces
     // Aerodynamic drag.
@@ -808,9 +825,14 @@ export class VehiclePhysics {
       }
     }
 
-    // ---------------------------------------------------------------- simulate
-    this.world.step(this.eventQueue);
+    // Forces are now queued on the rigid body; the world is stepped by step() or the session.
+  }
 
+  /** Single-car fixed step: prepare forces, step Rapier, handle collisions, read telemetry. */
+  step(dt: number, input: VehicleInput): void {
+    if (this.disposed) return;
+    this.prepareStep(dt, input);
+    this.world.step(this.eventQueue);
     let maxImpact = 0;
     let impactX = 0, impactY = 0, impactZ = 0;
     this.eventQueue.drainContactForceEvents((ev) => {
@@ -825,13 +847,26 @@ export class VehiclePhysics {
         }
       }
     });
-    if (this.impactCooldown > 0) this.impactCooldown -= dt;
-    if (maxImpact > 0 && this.impactCooldown <= 0) {
-      this.impactCooldown = 0.25;
-      this.onCollision?.(clamp(maxImpact / 24000, 0.08, 1.6), impactX, impactY, impactZ);
-    }
+    this.applyCollision(dt, maxImpact, impactX, impactY, impactZ);
+    this.finishSharedStep();
+  }
 
-    // ---------------------------------------------------------------- post-step telemetry
+  /**
+   * Shared-world collision notification: called by the session after it drained the shared contact
+   * force queue. Uses the same cooldown and intensity mapping as the single-car path.
+   */
+  applyCollision(dt: number, totalForce: number, x: number, y: number, z: number): void {
+    if (this.impactCooldown > 0) this.impactCooldown -= dt;
+    if (totalForce > 0 && this.impactCooldown <= 0) {
+      this.impactCooldown = 0.25;
+      this.onCollision?.(clamp(totalForce / 24000, 0.08, 1.6), x, y, z);
+    }
+  }
+
+  /** Post-step telemetry after the shared Rapier world has advanced. */
+  finishSharedStep(): void {
+    if (this.disposed) return;
+    const dt = this.lastStepDt;
     this.readBodyState();
     _v1.set(this.forward.x, 0, this.forward.z).normalize();
     const hSpeed = Math.hypot(this.velocity.x, this.velocity.z);
@@ -842,16 +877,16 @@ export class VehiclePhysics {
     if (hSpeed > 2.2) {
       const vLat = this.velocity.x * this.right.x + this.velocity.z * this.right.z;
       this.driftAngle = Math.atan2(vLat, Math.max(0.5, this.forwardSpeed));
-      this.drifting = Math.abs(this.driftAngle) > 0.16 && anyGrounded;
+      this.drifting = Math.abs(this.driftAngle) > 0.16 && this.lastAnyGrounded;
     } else {
       this.driftAngle = 0;
       this.drifting = false;
     }
-    this.odometer += Math.abs(this.forwardSpeed) * dt * (anyGrounded ? 1 : 0);
+    this.odometer += Math.abs(this.forwardSpeed) * dt * (this.lastAnyGrounded ? 1 : 0);
     const accel = (this.forwardSpeed - this.prevSpeedForAccel) / Math.max(dt, 1e-4);
     this.prevSpeedForAccel = this.forwardSpeed;
     this.accelLong += (clamp(accel / 16, -1.2, 1.2) - this.accelLong) * clamp(dt * 6, 0, 1);
-    this.rpm = this.computeRpm(this.gear, throttlePedal);
+    this.rpm = this.computeRpm(this.gear, this.throttle);
   }
 
   // Manual shift edge signals are written by InputManager each frame.

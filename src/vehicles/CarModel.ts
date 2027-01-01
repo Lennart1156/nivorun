@@ -20,6 +20,8 @@ import { NitroFX } from './NitroFX';
 export interface CarVisualOptions {
   shadows?: boolean;
   spotlights?: boolean;
+  /** Build the additive headlight cones without real SpotLights (used by AI traffic). */
+  beamsOnly?: boolean;
 }
 
 export class CarVisual {
@@ -887,15 +889,17 @@ export class CarVisual {
     this.body.add(this.nitroFx.group);
 
     // -------------------------------------------------------------- headlights + additive light cones
-    if (opts.spotlights) {
-      for (const sx of [-1, 1]) {
-        const spot = new THREE.SpotLight(0xfff0d2, 150, 85, 0.5, 0.58, 1.5);
-        spot.position.set(sx * 0.55, 0.78, frontTip - 0.06);
-        spot.target.position.set(sx * 0.62, -0.38, frontTip - 28);
-        spot.castShadow = false;
-        this.body.add(spot);
-        this.body.add(spot.target);
-        this.spots.push(spot);
+    if (opts.spotlights || opts.beamsOnly) {
+      if (opts.spotlights) {
+        for (const sx of [-1, 1]) {
+          const spot = new THREE.SpotLight(0xfff0d2, 150, 85, 0.5, 0.58, 1.5);
+          spot.position.set(sx * 0.55, 0.78, frontTip - 0.06);
+          spot.target.position.set(sx * 0.62, -0.38, frontTip - 28);
+          spot.castShadow = false;
+          this.body.add(spot);
+          this.body.add(spot.target);
+          this.spots.push(spot);
+        }
       }
       // Soft additive cones: light scattered by falling snow and fog. Hidden in clear air.
       // The fragment shader fades the cone towards its silhouette (view-angle facing term) so the

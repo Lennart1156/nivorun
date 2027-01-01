@@ -3,11 +3,12 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { PHYSICS, SURFACES, WEATHER_GRIP } from '../config/physics';
 import type { WeatherPreset } from '../config/weather';
 import { getVehicle, type VehicleSpec } from '../config/vehicles';
-import type { CarConfig } from '../core/Settings';
+import { defaultCarConfigs, type CarConfig } from '../core/Settings';
 import { clamp, wrapAngle } from '../core/math';
 import { VehiclePhysics, type SpawnPose, type VehicleInput } from '../physics/VehiclePhysics';
 import { isBelowGroundRecovery } from '../physics/GroundRecovery';
 import { CarVisual } from '../vehicles/CarModel';
+import { GhostVisual } from '../vehicles/GhostVisual';
 import { CarContactShadow } from './CarContactShadow';
 import type { WorldMaterials } from './Textures';
 import {
@@ -15,6 +16,10 @@ import {
 } from './RoadWorld';
 import { ARENA_RADIUS, DriftArena } from './DriftArena';
 import { createRoadFrame, type RoadPath } from './RoadPath';
+import type { DifficultyId } from './Difficulty';
+import { AIDriver, type AIDriverPose, type AIPersonalityId, type RacerObservation } from './AIDriver';
+import { PLAYER_GRID_SLOT, buildGridLayout, rankRacers, type RaceProgressState } from './Race';
+import { GhostRecorder, ghostDeltaAt, ghostPoseAt, type GhostPose, type GhostRun } from './Ghost';
 
 export type GameMode = 'sprint' | 'timetrial' | 'checkpoint' | 'endless' | 'drift' | 'free';
 
@@ -67,6 +72,33 @@ export const CHECKPOINT_BONUS = 11;
 export const CHECKPOINT_CAP = 46;
 export const CHECKPOINT_SPACING = 200;
 export const CHECKPOINT_COUNT = Math.floor((KALDVIK_FINISH_S - KALDVIK_START_S) / CHECKPOINT_SPACING);
+/** Race sessions use the same 48 m start line as the sprint stage for every mode (incl. endless races). */
+export const RACE_START_S = KALDVIK_START_S;
+
+export interface RaceOptions {
+  /** Event definition id (career tracking). */
+  eventId?: string;
+  /** AI behaviour difficulty; never changes car physics. */
+  difficulty: DifficultyId;
+  /** Number of AI opponents on the grid. */
+  opponents: number;
+  /** Endless-road race distance in metres (0 = stage finish line). */
+  distanceM?: number;
+}
+
+export interface RaceResultEntry {
+  id: string;
+  name: string;
+  vehicleId: string;
+  isPlayer: boolean;
+  personality?: AIPersonalityId;
+  position: number;
+  /** Finishing time (s) when this racer crossed the line, else null. */
+  time: number | null;
+  finished: boolean;
+  /** Metres left to the finish line for cars still on the road. */
+  gapM: number;
+}
 
 export interface RunResult {
   mode: GameMode;
@@ -90,6 +122,15 @@ export interface RunResult {
   timeLeft: number;
   finished: boolean;
   reason: 'finish' | 'time' | 'ended' | 'fell' | 'none';
+  /** 6.0: no reset / recovery during the run (a clean lap can be saved as a ghost). */
+  clean?: boolean;
+  resets?: number;
+  /** 6.0 competitive race fields (only set when AI opponents are on the grid). */
+  race?: boolean;
+  position?: number;
+  totalRacers?: number;
+  raceEntries?: RaceResultEntry[];
+  eventId?: string;
 }
 
 export interface SessionEvent {
@@ -137,7 +178,59 @@ export interface SessionOptions {
   transmission: 'auto' | 'manual';
   countdown?: boolean;
   seed?: number;
+  /** 6.0: competitive race with AI opponents. */
+  race?: RaceOptions | null;
+  /** 6.0: saved time-trial ghost to replay (visual only). */
+  ghost?: GhostRun | null;
+  /** Visual config used for the ghost model. */
+  ghostConfig?: CarConfig | null;
+  ghostsEnabled?: boolean;
+  /** Personal best for the HUD (event record or lap record). */
+  bestRecord?: number | null;
+  eventName?: string | null;
 }
+
+interface Opponent {
+  id: string;
+  name: string;
+  personalityId: AIPersonalityId;
+  vehicleId: string;
+  vehicle: VehiclePhysics;
+  car: CarVisual;
+  driver: AIDriver;
+  s: number;
+  lateral: number;
+  finished: boolean;
+  finishTime: number | null;
+  recoveryCount: number;
+}
+
+interface RosterEntry {
+  name: string;
+  personality: AIPersonalityId;
+  vehicleId: string;
+}
+
+/** Five-driver AI roster: every personality type is represented. */
+const AI_ROSTER: RosterEntry[] = [
+  { name: 'A. HOLM', personality: 'balanced', vehicleId: 'vargen-r7' },
+  { name: 'M. VINTER', personality: 'aggressive', vehicleId: 'nordkapp-s' },
+  { name: 'S. DAHL', personality: 'technical', vehicleId: 'fjelldal-240' },
+  { name: 'E. LUND', personality: 'beginner', vehicleId: 'nordkapp-s' },
+  { name: 'K. SOREN', personality: 'balanced', vehicleId: 'vargen-r7' },
+];
+
+const opponentConfig = (spec: VehicleSpec, index: number): CarConfig => {
+  const base = defaultCarConfigs()[spec.id];
+  return {
+    ...base,
+    color: spec.paints[(index + 1) % spec.paints.length].id,
+    finish: spec.finishes[index % spec.finishes.length],
+    wheelStyle: spec.wheelStyles[(index + 1) % spec.wheelStyles.length]?.id ?? base.wheelStyle,
+    wheelColor: spec.wheelColors[(index + 1) % spec.wheelColors.length]?.id ?? base.wheelColor,
+    customColor: null,
+  };
+};
 
 const _up = new THREE.Vector3();
 const _f = createRoadFrame();
@@ -152,6 +245,33 @@ export class GameSession {
   readonly roadWorld: RoadWorld | null = null;
   readonly arena: DriftArena | null = null;
   readonly path: RoadPath | null = null;
+
+  // 6.0 competitive race
+  readonly raceEnabled: boolean;
+  readonly raceEventId: string | null;
+  readonly raceFinishS: number;
+  readonly bestRecord: number | null;
+  readonly eventName: string | null;
+  readonly opponents: Opponent[] = [];
+  racePosition = 1;
+  private readonly raceOptions: RaceOptions | null;
+  private readonly raceCheckpointS: number[] = [];
+  private raceNextCp = 0;
+  private playerFinished = false;
+  private playerFinishTime: number | null = null;
+  private readonly sharedEvents: RAPIER.EventQueue;
+  private readonly colliderIndex = new Map<number, number>();
+  private readonly stepForces: { f: number; x: number; y: number; z: number }[] = [];
+
+  // 6.0 ghost system (time trial only; visual playback + clean-run recording)
+  readonly ghostRecorder: GhostRecorder | null = null;
+  ghostEnabled = true;
+  ghostActive = false;
+  ghostDelta: number | null = null;
+  private readonly ghostRun: GhostRun | null;
+  private readonly ghostConfig: CarConfig | null;
+  private ghostVisual: GhostVisual | null = null;
+  private readonly ghostPose: GhostPose = { x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, speed: 0, s: 0, done: false };
 
   state: SessionState = 'countdown';
   countdown = 2.4;
@@ -233,6 +353,19 @@ export class GameSession {
     this.visualOpts = { shadows: opts.shadows, spotlights: opts.spotlights };
     this.world = new RAPIER.World({ x: 0, y: PHYSICS.gravity, z: 0 });
     this.world.timestep = PHYSICS.fixedDt;
+    this.sharedEvents = new RAPIER.EventQueue(true);
+    this.raceOptions = opts.race ?? null;
+    this.raceEnabled = !!this.raceOptions && this.raceOptions.opponents > 0;
+    this.raceEventId = this.raceOptions?.eventId ?? null;
+    this.bestRecord = opts.bestRecord ?? null;
+    this.eventName = opts.eventName ?? null;
+    this.raceFinishS = this.raceEnabled
+      ? (opts.mode === 'endless' ? RACE_START_S + Math.max(200, this.raceOptions?.distanceM || 3000) : KALDVIK_FINISH_S)
+      : 0;
+    this.ghostRun = opts.ghost ?? null;
+    this.ghostConfig = opts.ghostConfig ?? null;
+    this.ghostEnabled = opts.ghostsEnabled ?? true;
+    this.ghostRecorder = opts.mode === 'timetrial' ? new GhostRecorder() : null;
 
     const isDrift = opts.mode === 'drift';
     if (isDrift) {
@@ -242,6 +375,11 @@ export class GameSession {
       const endless = opts.mode === 'endless';
       this.path = endless ? buildEndlessPath(opts.seed ?? ENDLESS_SEED) : buildKaldvikPath();
       this.roadWorld = new RoadWorld(opts.scene, this.path, opts.mats, this.world, endless ? 'endless' : 'kaldvik', opts.seed ?? ENDLESS_SEED);
+      // Fast-forwarded endless races need the path ahead even when no render frames run.
+      if (endless && this.raceEnabled) this.roadWorld.ensurePathAhead(RACE_START_S, 1600);
+    }
+    if (this.raceEnabled && this.mode === 'endless') {
+      for (let d = 500; RACE_START_S + d < this.raceFinishS - 50; d += 500) this.raceCheckpointS.push(RACE_START_S + d);
     }
 
     const spawn = this.spawnPoseAtStart();
@@ -256,8 +394,12 @@ export class GameSession {
       this.events.push({ type: 'collision', amount: intensity });
       this.car.registerImpact(intensity, x, y, z);
     };
+    for (const h of this.vehicle.colliderHandles) this.colliderIndex.set(h, 0);
+    if (this.raceEnabled) this.createOpponents(opts);
+    if (this.ghostRun && this.ghostEnabled) this.ensureGhostVisual();
 
     const countdownEnabled = opts.countdown ?? true;
+    if (this.raceEnabled) this.countdown = 3.2;
     if (!countdownEnabled) {
       this.state = 'running';
       this.countdown = 0;
@@ -268,9 +410,51 @@ export class GameSession {
     this.events.push({ type: 'countdown', text: '3' });
   }
 
+  private createOpponents(opts: SessionOptions): void {
+    const ro = this.raceOptions!;
+    const path = this.path!;
+    const rw = this.roadWorld!;
+    const count = Math.max(1, Math.min(9, ro.opponents));
+    const grid = buildGridLayout(RACE_START_S, 1 + count, PLAYER_GRID_SLOT);
+    this.stepForces.length = 1 + count;
+    for (let i = 0; i < this.stepForces.length; i++) this.stepForces[i] = { f: 0, x: 0, y: 0, z: 0 };
+    const dark = this.weather.sunIntensity < 1.25;
+    for (let i = 0; i < count; i++) {
+      const slot = grid.opponents[i];
+      const meta = AI_ROSTER[i % AI_ROSTER.length];
+      const spec = getVehicle(meta.vehicleId);
+      const pose = this.spawnAtS(slot.s, slot.lateral);
+      const vehicle = new VehiclePhysics(this.world, spec, rw, pose);
+      vehicle.autoTransmission = true;
+      vehicle.gripMultiplier = this.weatherGrip;
+      const cfg = opponentConfig(spec, i);
+      const car = new CarVisual(spec, cfg, { shadows: false, spotlights: false, beamsOnly: true });
+      car.headMode = dark ? 2 : 1;
+      opts.scene.add(car.root);
+      car.updateFromPhysics(vehicle, 0, false);
+      const driver = new AIDriver(
+        path, meta.personality, ro.difficulty, (opts.seed ?? 6000) + 137 + i * 911, slot.s,
+        { maxSteerAngle: spec.maxSteerAngle, wheelbase: spec.wheelbase, trackHalfWidth: spec.trackWidth / 2 }, i * 1.73,
+      );
+      const id = `ai-${i}`;
+      const opp: Opponent = {
+        id, name: i < AI_ROSTER.length ? meta.name : `${meta.name} ${i + 1}`,
+        personalityId: meta.personality, vehicleId: meta.vehicleId, vehicle, car, driver,
+        s: slot.s, lateral: slot.lateral, finished: false, finishTime: null, recoveryCount: 0,
+      };
+      vehicle.onCollision = (intensity, x, y, z) => { car.registerImpact(intensity, x, y, z); };
+      for (const h of vehicle.colliderHandles) this.colliderIndex.set(h, i + 1);
+      this.opponents.push(opp);
+    }
+  }
+
   private spawnPoseAtStart(): SpawnPose {
     if (this.mode === 'drift') {
       return { x: 0, y: PHYSICS.comHeight + 0.12, z: 36, yaw: 0 };
+    }
+    if (this.raceEnabled) {
+      const grid = buildGridLayout(RACE_START_S, 1 + this.raceOptions!.opponents, PLAYER_GRID_SLOT);
+      return this.spawnAtS(grid.player.s, grid.player.lateral);
     }
     const path = this.path!;
     const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
@@ -311,17 +495,26 @@ export class GameSession {
     const pr = path.project(p.x, p.z, force ? -1 : this.s);
     this.s = pr.s;
     this.lateral = pr.lateral;
-    const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
+    const startS = this.startStation();
     if (this.mode === 'sprint' || this.mode === 'timetrial' || this.mode === 'checkpoint') {
       this.progress = clamp((this.s - startS) / (KALDVIK_FINISH_S - startS), 0, 1);
       this.distanceM = Math.max(0, this.s - startS);
     } else if (this.mode === 'endless') {
       this.distanceM = Math.max(0, this.s - startS);
-      this.progress = (this.distanceM % 500) / 500;
+      this.progress = this.raceEnabled
+        ? clamp(this.distanceM / Math.max(1, this.raceFinishS - startS), 0, 1)
+        : (this.distanceM % 500) / 500;
     } else {
       this.distanceM = this.vehicle.odometer;
       this.progress = clamp(this.s / path.length, 0, 1);
     }
+    if (this.raceEnabled) this.refreshRacePosition();
+  }
+
+  /** Start station used for progress / distance (race sessions always start at 48 m). */
+  private startStation(): number {
+    if (this.raceEnabled) return RACE_START_S;
+    return this.mode === 'endless' ? 8 : KALDVIK_START_S;
   }
 
   setTransmission(mode: 'auto' | 'manual'): void {
@@ -342,28 +535,40 @@ export class GameSession {
   update(dt: number, input: VehicleInput): void {
     if (this.disposed) return;
     const clamped = clamp(dt, 0, 0.1);
+    if (this.raceEnabled && this.mode === 'endless') this.roadWorld?.ensurePathAhead(this.s, 900);
     this.accumulator += clamped;
     let steps = 0;
-    const active = this.state === 'countdown' || this.state === 'running';
     const zero: VehicleInput = { throttle: 0, brake: 0, steer: input.steer, handbrake: 1 };
     while (this.accumulator >= PHYSICS.fixedDt && steps < PHYSICS.maxSubSteps + 2) {
       const h = PHYSICS.fixedDt;
       this.accumulator -= h;
-      if (this.state === 'countdown') {
+      const inCountdown = this.state === 'countdown';
+      if (inCountdown) {
         this.countdown -= h;
         if (this.countdown <= 0) {
           this.countdown = 0;
           this.state = 'running';
           this.events.push({ type: 'go' });
+          if (this.mode === 'timetrial') { this.refreshProjection(); this.beginGhostRecording(); }
         }
-        // Hold the car on the line with the handbrake while the driver revs on the throttle
-        // (both gearboxes: the clutch slips on launch once the countdown reaches GO).
+        // Hold every car on the grid with the handbrake while the drivers rev on the throttle.
         const revInput: VehicleInput = { ...zero, throttle: input.throttle };
-        this.vehicle.step(h, revInput);
+        if (this.raceEnabled) this.stepRaceFixed(h, revInput, true);
+        else this.vehicle.step(h, revInput);
       } else if (this.state === 'running') {
-        this.vehicle.step(h, input);
-        this.timer += h;
-        this.afterRunningStep(h);
+        if (this.raceEnabled) {
+          this.stepRaceFixed(h, input, false);
+          this.timer += h;
+          this.refreshProjection();
+          this.checkOpponentFinish();
+          this.refreshRacePosition();
+          this.afterRunningStep(h);
+        } else {
+          this.vehicle.step(h, input);
+          this.timer += h;
+          if (this.mode === 'timetrial') { this.refreshProjection(); this.recordGhostStep(); }
+          this.afterRunningStep(h);
+        }
       } else {
         // Finished: coast with brakes applied by the game.
         const brakeInput: VehicleInput = { throttle: 0, brake: 0.65, steer: input.steer * 0.4, handbrake: 0 };
@@ -385,18 +590,22 @@ export class GameSession {
       this.checkRecovery(clamped);
     }
 
-    // Visual model follows physics once per rendered frame.
+    // Visual models follow physics once per rendered frame.
     this.car.updateFromPhysics(this.vehicle, clamped, this.wipersActive());
+    for (const opp of this.opponents) {
+      opp.car.updateFromPhysics(opp.vehicle, clamped, this.wipersActive());
+      opp.car.setAtmosphere(this.car.beamAtmo);
+    }
     this.syncContactShadow();
     this.refreshProjection();
     this.updateDriftFrame(clamped);
+    this.updateGhostFrame(clamped);
 
     // Gear/surface change events for UI flashes / audio
     const gear = this.vehicle.gearLabel;
     if (gear !== this.lastGear) this.lastGear = gear;
     const surf = this.vehicle.surface;
     if (surf !== this.lastSurface) this.lastSurface = surf;
-    void active;
   }
 
   private afterRunningStep(h: number): void {
@@ -481,6 +690,16 @@ export class GameSession {
     if (this.state === 'finished') return;
     this.state = 'finished';
     this.finishReason = reason;
+    if (this.raceEnabled) {
+      if (reason === 'finish') {
+        this.playerFinished = true;
+        this.playerFinishTime = this.timer;
+      }
+      this.refreshRacePosition();
+    }
+    if (this.mode === 'timetrial' && this.ghostRecorder) {
+      this.ghostRecorder.finish(this.timer, this.vehicle.position, this.vehicle.quaternion, this.vehicle.forwardSpeed, this.s);
+    }
     const result = this.buildResult(true, reason);
     this.events.push({ type: 'finish', result });
   }
@@ -497,16 +716,27 @@ export class GameSession {
   }
 
   private buildResult(finished: boolean, reason: RunResult['reason']): RunResult {
-    const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
+    const startS = this.startStation();
     const distance = this.mode === 'drift' ? this.vehicle.odometer : Math.max(0, this.s - startS);
-    return {
+    const clean = finished && reason === 'finish' && this.resetCount === 0;
+    const base: RunResult = {
       mode: this.mode, vehicleId: this.spec.id, weather: this.weather.id, time: this.timer, splits: [...this.splits],
       distanceM: distance, topSpeedKmh: this.topSpeedKmh, score: Math.round(this.score + this.pending),
       bestCombo: Math.round(Math.max(this.combo, this.pending)), driftCount: this.driftCount,
       driftDistance: this.driftDistance, bestChain: this.bestChain,
       gates: this.checkpointGates, timeLeft: this.mode === 'checkpoint' ? this.checkpointTimeLeft : this.driftTimeLeft,
-      finished, reason,
+      finished, reason, clean, resets: this.resetCount,
     };
+    if (this.raceEnabled) {
+      const entries = this.buildRaceClassification();
+      const me = entries.find((e) => e.isPlayer);
+      base.race = true;
+      base.position = me ? me.position : this.racePosition;
+      base.totalRacers = entries.length;
+      base.raceEntries = entries;
+      if (this.raceEventId) base.eventId = this.raceEventId;
+    }
+    return base;
   }
 
   private checkRecovery(dt: number): void {
@@ -551,11 +781,21 @@ export class GameSession {
       }
       if (this.s >= KALDVIK_FINISH_S) this.finish('finish');
     } else if (this.mode === 'endless') {
-      // Gate every 500 m of progress (first gate at 250 m).
-      const gate = Math.floor((this.distanceM + 250) / 500);
-      if (gate > this.nextEndlessGate && this.distanceM > 40) {
-        this.nextEndlessGate = gate;
-        this.events.push({ type: 'checkpoint', index: gate, time: this.timer, amount: gate * 500 });
+      if (this.raceEnabled) {
+        // Competitive long-distance race: checkpoints every 500 m and a real finish line.
+        while (this.raceNextCp < this.raceCheckpointS.length && this.s >= this.raceCheckpointS[this.raceNextCp]) {
+          this.splits.push(this.timer);
+          this.events.push({ type: 'checkpoint', index: this.raceNextCp, time: this.timer, amount: this.raceCheckpointS[this.raceNextCp] - RACE_START_S });
+          this.raceNextCp++;
+        }
+        if (this.s >= this.raceFinishS) this.finish('finish');
+      } else {
+        // Gate every 500 m of progress (first gate at 250 m).
+        const gate = Math.floor((this.distanceM + 250) / 500);
+        if (gate > this.nextEndlessGate && this.distanceM > 40) {
+          this.nextEndlessGate = gate;
+          this.events.push({ type: 'checkpoint', index: gate, time: this.timer, amount: gate * 500 });
+        }
       }
     } else if (this.mode === 'free') {
       const len = path.length;
@@ -568,6 +808,8 @@ export class GameSession {
   /** Manual reset (R): place the car on the road at its current position. */
   reset(reason: 'manual' | 'offroadReset' = 'manual'): void {
     this.resetCount++;
+    // A reset teleport means the lap is no longer a clean ghost run.
+    if (this.mode === 'timetrial') this.ghostRecorder?.markDirty();
     let sAt = this.s;
     if (this.mode === 'drift') {
       // Same path as a road reset: clears the substep accumulator, flip timer and projection so a
@@ -647,6 +889,230 @@ export class GameSession {
     const out = this.events;
     this.events = [];
     return out;
+  }
+
+  // ------------------------------------------------------------------ 6.0 AI race layer
+
+  private opponentPose(opp: Opponent): AIDriverPose {
+    const v = opp.vehicle;
+    return {
+      x: v.position.x, z: v.position.z,
+      fx: v.forward.x, fz: v.forward.z,
+      rx: v.right.x, rz: v.right.z,
+      forwardSpeed: v.forwardSpeed,
+      yawRate: v.angularVelocity.y,
+      upY: v.up.y,
+      nitroFuel: v.nitroFuel,
+    };
+  }
+
+  private buildRacerObservations(): RacerObservation[] {
+    const obs: RacerObservation[] = [{ id: 'player', s: this.s, lateral: this.lateral, speed: this.vehicle.forwardSpeed }];
+    for (const opp of this.opponents) obs.push({ id: opp.id, s: opp.s, lateral: opp.lateral, speed: opp.vehicle.forwardSpeed });
+    return obs;
+  }
+
+  private recoverOpponent(opp: Opponent, sAt: number): void {
+    const path = this.path!;
+    const s = clamp(sAt, 6, Math.max(8, path.length - 14));
+    const pose = this.spawnAtS(s, 0);
+    opp.vehicle.resetTo(pose);
+    opp.vehicle.gripMultiplier = this.weatherGrip;
+    opp.driver.onRecovered(s);
+    opp.s = s;
+    opp.lateral = 0;
+    opp.recoveryCount++;
+  }
+
+  /** Prepare forces for every car, step the shared Rapier world once, dispatch contacts, finish. */
+  private stepRaceFixed(h: number, playerInput: VehicleInput, countdown: boolean): void {
+    const observations = this.buildRacerObservations();
+    const aiInputs: VehicleInput[] = [];
+    for (const opp of this.opponents) {
+      const others = observations.filter((o) => o.id !== opp.id);
+      const out = opp.driver.update(h, this.opponentPose(opp), others, this.weatherGrip, !countdown);
+      if (!countdown && out.wantsRecovery) this.recoverOpponent(opp, out.s);
+      aiInputs.push(out.input);
+    }
+    this.vehicle.prepareStep(h, playerInput);
+    for (let i = 0; i < this.opponents.length; i++) this.opponents[i].vehicle.prepareStep(h, aiInputs[i]);
+    this.world.step(this.sharedEvents);
+    const forces = this.stepForces;
+    for (const f of forces) f.f = 0;
+    this.sharedEvents.drainContactForceEvents((ev) => {
+      const f = ev.totalForceMagnitude();
+      const h1 = ev.collider1();
+      const h2 = ev.collider2();
+      const i1 = this.colliderIndex.get(h1);
+      const i2 = this.colliderIndex.get(h2);
+      if (i1 !== undefined && f > forces[i1].f) {
+        const c = i1 === 0 ? this.vehicle.collider.translation() : this.opponents[i1 - 1].vehicle.collider.translation();
+        forces[i1].f = f; forces[i1].x = c.x; forces[i1].y = c.y; forces[i1].z = c.z;
+      }
+      if (i2 !== undefined && f > forces[i2].f) {
+        const c = i2 === 0 ? this.vehicle.collider.translation() : this.opponents[i2 - 1].vehicle.collider.translation();
+        forces[i2].f = f; forces[i2].x = c.x; forces[i2].y = c.y; forces[i2].z = c.z;
+      }
+    });
+    this.vehicle.applyCollision(h, forces[0].f, forces[0].x, forces[0].y, forces[0].z);
+    this.vehicle.finishSharedStep();
+    for (let i = 0; i < this.opponents.length; i++) {
+      const opp = this.opponents[i];
+      const f = forces[i + 1];
+      opp.vehicle.applyCollision(h, f.f, f.x, f.y, f.z);
+      opp.vehicle.finishSharedStep();
+    }
+  }
+
+  /** Update every AI road station after the world step and record opponents crossing the line. */
+  private checkOpponentFinish(): void {
+    if (!this.raceEnabled || !this.path) return;
+    const path = this.path;
+    for (const opp of this.opponents) {
+      if (opp.finished) continue;
+      const pr = path.project(opp.vehicle.position.x, opp.vehicle.position.z, opp.driver.s);
+      opp.s = pr.s;
+      opp.lateral = pr.lateral;
+      opp.driver.s = pr.s;
+      if (pr.s >= this.raceFinishS) {
+        opp.finished = true;
+        opp.finishTime = this.timer;
+        opp.driver.markFinished(this.timer);
+      }
+    }
+  }
+
+  private raceStates(): RaceProgressState[] {
+    const states: RaceProgressState[] = [
+      { id: 'player', s: this.s, finished: this.playerFinished, finishTime: this.playerFinishTime },
+    ];
+    for (const opp of this.opponents) {
+      states.push({ id: opp.id, s: opp.s, finished: opp.finished, finishTime: opp.finishTime });
+    }
+    return states;
+  }
+
+  /** Recompute the player's live race position from real road progress / finishing times. */
+  private refreshRacePosition(): void {
+    if (!this.raceEnabled) return;
+    const ranked = rankRacers(this.raceStates());
+    const me = ranked.find((r) => r.id === 'player');
+    this.racePosition = me ? me.position : ranked.length;
+  }
+
+  /** Actual classification built from every racer's road progress and finish time. */
+  private buildRaceClassification(): RaceResultEntry[] {
+    const ranked = rankRacers(this.raceStates());
+    return ranked.map((r) => {
+      if (r.id === 'player') {
+        return {
+          id: 'player', name: 'YOU', vehicleId: this.spec.id, isPlayer: true,
+          position: r.position, time: r.finished ? r.finishTime : null, finished: r.finished,
+          gapM: r.finished ? 0 : Math.max(0, this.raceFinishS - Math.min(r.s, this.raceFinishS)),
+        };
+      }
+      const opp = this.opponents.find((o) => o.id === r.id)!;
+      return {
+        id: opp.id, name: opp.name, vehicleId: opp.vehicleId, isPlayer: false, personality: opp.personalityId,
+        position: r.position, time: r.finished ? r.finishTime : null, finished: r.finished,
+        gapM: r.finished ? 0 : Math.max(0, this.raceFinishS - Math.min(r.s, this.raceFinishS)),
+      };
+    });
+  }
+
+  get totalRacers(): number {
+    return this.opponents.length + 1;
+  }
+
+  /** True once the player crossed the finish line of a competitive race. */
+  get playerHasFinished(): boolean {
+    return this.playerFinished;
+  }
+
+  /** Lightweight ghost diagnostics for the debug overlay and automated checks. */
+  getGhostDebug(): Record<string, unknown> {
+    return {
+      active: this.ghostActive, enabled: this.ghostEnabled, delta: this.ghostDelta,
+      hasRecording: !!this.ghostRun, recording: this.mode === 'timetrial' ? (this.ghostRecorder?.sampleCount ?? 0) : 0,
+      clean: this.ghostRecorder?.isClean ?? false, time: this.ghostRun?.time ?? null,
+      visible: this.ghostVisual?.root.visible ?? false,
+      x: this.ghostVisual?.root.position.x ?? null, y: this.ghostVisual?.root.position.y ?? null, z: this.ghostVisual?.root.position.z ?? null,
+      samples: this.ghostRun?.samples.length ?? 0,
+    };
+  }
+
+  /** Public live standings snapshot (debug / results / tests). */
+  getRaceClassification(): RaceResultEntry[] {
+    return this.raceEnabled ? this.buildRaceClassification() : [];
+  }
+
+  raceCheckpointTotal(): number {
+    return this.raceEnabled && this.mode === 'endless' ? this.raceCheckpointS.length : KALDVIK_SPLITS.length;
+  }
+
+  raceCheckpointCleared(): number {
+    return this.splits.length;
+  }
+
+  // ------------------------------------------------------------------ 6.0 ghost system
+
+  private beginGhostRecording(): void {
+    if (!this.ghostRecorder) return;
+    this.ghostRecorder.reset();
+    this.ghostRecorder.record(0, this.vehicle.position, this.vehicle.quaternion, this.vehicle.forwardSpeed, this.s);
+  }
+
+  private recordGhostStep(): void {
+    this.ghostRecorder?.record(this.timer, this.vehicle.position, this.vehicle.quaternion, this.vehicle.forwardSpeed, this.s);
+  }
+
+  /** Finalise the recording of a clean finished lap (returns null for dirty / interrupted runs). */
+  finalizeGhostRun(): GhostRun | null {
+    if (!this.ghostRecorder) return null;
+    const clean = this.state === 'finished' && this.finishReason === 'finish' && this.resetCount === 0;
+    return this.ghostRecorder.finalize(this.spec.id, clean);
+  }
+
+  setGhostEnabled(enabled: boolean): void {
+    this.ghostEnabled = enabled;
+    if (!enabled) {
+      this.ghostVisual?.setVisible(false);
+      this.ghostActive = false;
+      this.ghostDelta = null;
+    } else if (this.ghostRun) {
+      this.ensureGhostVisual();
+    }
+  }
+
+  private ensureGhostVisual(): void {
+    if (this.ghostVisual || !this.ghostRun || this.mode !== 'timetrial') return;
+    const spec = getVehicle(this.ghostRun.vehicleId);
+    const cfg = this.ghostConfig ?? defaultCarConfigs()[spec.id] ?? this.spec as unknown as CarConfig;
+    this.ghostVisual = new GhostVisual(spec, cfg);
+    this.ghostVisual.setVisible(false);
+    this.scene.add(this.ghostVisual.root);
+  }
+
+  /** Move the translucent ghost along its deterministic interpolated trajectory (visual only). */
+  private updateGhostFrame(dt: number): void {
+    if (this.mode !== 'timetrial' || !this.ghostRun) {
+      this.ghostActive = false;
+      this.ghostDelta = null;
+      return;
+    }
+    if (!this.ghostEnabled || this.state === 'countdown') {
+      this.ghostVisual?.setVisible(false);
+      this.ghostActive = false;
+      this.ghostDelta = null;
+      return;
+    }
+    this.ensureGhostVisual();
+    if (!this.ghostVisual) return;
+    this.ghostActive = true;
+    this.ghostVisual.setVisible(true);
+    const pose = ghostPoseAt(this.ghostRun, this.timer, this.ghostPose);
+    this.ghostVisual.applyPose(pose, dt);
+    this.ghostDelta = ghostDeltaAt(this.ghostRun, this.s, this.timer);
   }
 
   /** Ground height used for camera collision, or undefined for the flat arena. */
@@ -730,12 +1196,24 @@ export class GameSession {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    for (const opp of this.opponents) {
+      opp.vehicle.dispose();
+      opp.car.dispose();
+      if (opp.car.root.parent) opp.car.root.parent.remove(opp.car.root);
+    }
+    this.opponents.length = 0;
     this.vehicle.dispose();
     this.car.dispose();
     this.contact.dispose();
     if (this.car.root.parent) this.car.root.parent.remove(this.car.root);
+    if (this.ghostVisual) { this.ghostVisual.dispose(); this.ghostVisual = null; }
     if (this.roadWorld) this.roadWorld.dispose();
     if (this.arena) this.arena.dispose();
+    try {
+      this.sharedEvents.free();
+    } catch {
+      // ignore
+    }
     try {
       this.world.free();
     } catch {

@@ -83,7 +83,7 @@ export const dispatchSessionEvent = (host: EventHost, effects: Effects, ev: Sess
 export const applyRunResult = (st: GameStats, result: RunResult): { record: boolean; prev: number | null } => {
   let record = false;
   let prev: number | null = null;
-  const sprintValid = result.mode === 'sprint' && result.finished && result.reason === 'finish';
+  const sprintValid = result.mode === 'sprint' && !result.race && result.finished && result.reason === 'finish';
   const trialValid = result.mode === 'timetrial' && result.finished && result.reason === 'finish';
   st.runs += 1;
   st.totalDistanceKm += result.distanceM / 1000;
@@ -108,7 +108,7 @@ export const applyRunResult = (st: GameStats, result: RunResult): { record: bool
       st.checkpointBest = result.gates;
       record = true;
     }
-  } else if (result.mode === 'endless') {
+  } else if (result.mode === 'endless' && !result.race) {
     prev = st.endlessBest;
     if (result.distanceM > st.endlessBest) {
       st.endlessBest = result.distanceM;

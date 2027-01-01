@@ -22,6 +22,10 @@ import { Sky } from '../game/Sky';
 import { Effects } from '../game/Effects';
 import { CameraRig, CAMERA_LABELS, type CameraMode } from '../cameras/CameraRig';
 import { GameSession, MODE_INFO, type GameMode, type RunResult, type SessionState } from '../game/GameSession';
+import { applyCareerResult, eventRecordFor, loadCareer, recordRaceStart, resetCareer, saveCareer, type CareerData, type CareerOutcome } from '../game/Career';
+import { EVENTS, eventUnlocked, evaluateEvent, isEventId, type EventId, type RaceEventDef } from '../game/Events';
+import { loadBestGhost, saveBestGhost } from '../game/Ghost';
+import { isDifficultyId } from '../game/Difficulty';
 import { UI, type DiagData, type HudData } from '../ui/UI';
 
 import { GRADE_SHADER } from './GradeShader';
@@ -34,7 +38,7 @@ const _mirrorLook = new THREE.Vector3();
 const _mirrorTmp = new THREE.Vector3();
 
 export type EngineState = 'boot' | 'menu' | 'loading' | 'playing' | 'paused' | 'results';
-export type MenuScreen = 'menu' | 'modes' | 'garage' | 'settings' | 'stats' | 'credits' | 'none';
+export type MenuScreen = 'menu' | 'modes' | 'events' | 'garage' | 'settings' | 'stats' | 'credits' | 'none';
 
 const _heatProj = new THREE.Vector3();
 
@@ -49,8 +53,12 @@ export class Engine {
 
   settings: Settings;
   stats: GameStats;
+  career: CareerData;
   carConfigs: CarConfigs;
   activeCarId: string;
+  currentEventId: EventId | null = null;
+  lastCareerOutcome: CareerOutcome | null = null;
+  lastEventDef: RaceEventDef | null = null;
 
   state: EngineState = 'boot';
   menuScreen: MenuScreen = 'menu';
@@ -105,6 +113,7 @@ export class Engine {
     this.settings = loadSettings();
     applyUrlOverrides(this.settings);
     this.stats = loadStats();
+    this.career = loadCareer();
     this.carConfigs = loadCarConfigs();
     this.activeCarId = loadActiveCar();
     this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.after_dark;
@@ -356,7 +365,10 @@ export class Engine {
     this.audio.setSettings(this.settings.audio);
     this.input.setEnabled(this.state === 'playing');
     this.applyGraphics();
-    if (this.session) this.session.setTransmission(this.settings.controls.transmission);
+    if (this.session) {
+      this.session.setTransmission(this.settings.controls.transmission);
+      this.session.setGhostEnabled(this.settings.game.ghosts);
+    }
     if (opts.textureChanged || this.pendingMatsQuality) {
       this.pendingMatsQuality = this.settings.graphics.textureQuality;
       if (this.state === 'menu') {
@@ -425,7 +437,7 @@ export class Engine {
           this.session.settleForPreview();
         }
       }
-    } else if (screen === 'menu' || screen === 'modes' || screen === 'credits' || screen === 'stats' || screen === 'settings') {
+    } else if (screen === 'menu' || screen === 'modes' || screen === 'events' || screen === 'credits' || screen === 'stats' || screen === 'settings') {
       if (this.currentOrbitFor === 'garage') {
         // Keep garage car if they back out; move the orbit camera back and restore the chosen weather.
         this.currentOrbitFor = screen;
@@ -510,10 +522,23 @@ export class Engine {
   // ------------------------------------------------------------------ starting modes
 
   onStartMode(mode: GameMode): void {
+    this.currentEventId = null;
     void this.startMode(mode);
   }
 
-  async startMode(mode: GameMode): Promise<void> {
+  /** Start one of the six 6.0 race events (if unlocked at the current driver level). */
+  onStartEvent(id: EventId): void {
+    if (!isEventId(id)) return;
+    const event = EVENTS[id];
+    if (!eventUnlocked(event, this.career)) {
+      this.ui.toast(`EVENT LOCKED · REACH DRIVER LEVEL ${event.unlockLevel}`);
+      return;
+    }
+    this.currentEventId = id;
+    void this.startMode(event.mode, id);
+  }
+
+  async startMode(mode: GameMode, eventId: EventId | null = null): Promise<void> {
     const token = ++this.loadToken;
     this.audio.unlock();
     this.state = 'loading';
@@ -521,8 +546,9 @@ export class Engine {
     this.ui.closeOverlays();
     this.ui.setHudVisible(false);
     this.ui.showScreen('none');
-    const info = MODE_INFO[mode];
-    this.ui.showLoading(info.name.toUpperCase(), info.location);
+    const event = eventId ? EVENTS[eventId] ?? null : null;
+    const info = event ? { name: event.name, tagline: event.tagline, location: event.tagline } : MODE_INFO[mode];
+    this.ui.showLoading(info.name.toUpperCase(), event ? event.tagline : info.location);
     await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
     if (token !== this.loadToken) return;
     try {
@@ -531,14 +557,35 @@ export class Engine {
       } else {
         this.disposeSession();
       }
+      if (token !== this.loadToken) return;
       this.ui.setLoadingProgress(0.55, 'STAGING THE STAGE');
+      // Events lock their weather; solo modes use the saved default weather.
+      const modeWeather = event ? (WEATHER_PRESETS[event.weather] ?? WEATHER_PRESETS.overcast) : (WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.overcast);
+      this.weather = modeWeather;
+      this.sky.setWeather(modeWeather.id, event ? true : false);
       const car = this.activeCarId;
+      const difficulty = isDifficultyId(this.settings.game.difficulty) ? this.settings.game.difficulty : 'medium';
+      const race = event && event.opponents > 0
+        ? { opponents: event.opponents, difficulty, distanceM: event.distanceM, eventId: event.id }
+        : null;
+      const isTrial = mode === 'timetrial';
+      let bestRecord: number | null = null;
+      if (event) bestRecord = eventRecordFor(this.career, event.id).bestTime;
+      else if (mode === 'sprint') bestRecord = this.stats.sprintBest;
+      else if (mode === 'timetrial') bestRecord = this.stats.timetrialBest;
       const session = new GameSession({
-        scene: this.scene, mats: this.mats, mode, vehicleId: car, carConfig: this.carConfigs[car], weather: this.weather,
+        scene: this.scene, mats: this.mats, mode, vehicleId: car, carConfig: this.carConfigs[car], weather: modeWeather,
         shadows: this.settings.graphics.shadows, spotlights: true, transmission: this.settings.controls.transmission,
         countdown: true,
+        race, ghost: isTrial ? loadBestGhost('timetrial') : null, ghostConfig: this.carConfigs[car],
+        ghostsEnabled: this.settings.game.ghosts, bestRecord, eventName: event?.name ?? null,
       });
       this.session = session;
+      this.currentEventId = event?.id ?? null;
+      if (event && event.opponents > 0) {
+        recordRaceStart(this.career);
+        saveCareer(this.career);
+      }
       this.registerMaterials();
       this.mode = mode;
       this.audio.startEngine();
@@ -592,7 +639,8 @@ export class Engine {
 
   onRestart(): void {
     if (!this.session) return;
-    void this.startMode(this.mode);
+    if (this.currentEventId) this.onStartEvent(this.currentEventId);
+    else void this.startMode(this.mode);
   }
 
   onEndRun(): void {
@@ -616,6 +664,9 @@ export class Engine {
     this.ui.showScreen('none');
     this.audio.setMenuMix(true);
     this.audio.stopEngine();
+    this.currentEventId = null;
+    this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.overcast;
+    this.sky.setWeather(this.weather.id, true);
     await this.ensureMaterials().catch(() => undefined);
     if (token !== this.loadToken) return;
     await this.buildPreview('menu');
@@ -627,12 +678,19 @@ export class Engine {
 
   onRetry(): void {
     if (!this.session) return;
-    void this.startMode(this.mode);
+    if (this.currentEventId) this.onStartEvent(this.currentEventId);
+    else void this.startMode(this.mode);
   }
 
   onModesFromResults(): void {
     void this.quitToMenu().then(() => {
       if (this.state === 'menu') this.ui.showScreen('modes');
+    });
+  }
+
+  onEventsFromResults(): void {
+    void this.quitToMenu().then(() => {
+      if (this.state === 'menu') this.ui.showScreen('events');
     });
   }
 
@@ -668,6 +726,8 @@ export class Engine {
       totalDistanceKm: 0, topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: Date.now(),
     };
     saveStats(this.stats);
+    this.career = resetCareer();
+    saveCareer(this.career);
     this.ui.refreshPanel();
   }
 
@@ -1032,12 +1092,27 @@ export class Engine {
   private handleFinish(result: RunResult): void {
     const outcome = applyRunResult(this.stats, result);
     saveStats(this.stats);
+    // Saving the ghost and evaluating the event must happen before the session is disposed.
+    if (result.mode === 'timetrial' && result.clean) {
+      const run = this.session?.finalizeGhostRun() ?? null;
+      if (run) saveBestGhost(run, 'timetrial');
+    }
+    let careerOutcome: CareerOutcome | null = null;
+    let eventDef: RaceEventDef | null = null;
+    if (this.currentEventId && isEventId(this.currentEventId)) {
+      eventDef = EVENTS[this.currentEventId];
+      const evaluation = evaluateEvent(eventDef, result);
+      careerOutcome = applyCareerResult(this.career, eventDef.id, result, evaluation);
+      saveCareer(this.career);
+    }
+    this.lastCareerOutcome = careerOutcome;
+    this.lastEventDef = eventDef;
     this.state = 'results';
     this.input.setEnabled(false);
     this.audio.setMenuMix(true);
     this.audio.chime(true);
     this.ui.setHudVisible(false);
-    this.ui.showResults(result, outcome.record, outcome.prev, this.stats);
+    this.ui.showResults(result, outcome.record, outcome.prev, this.stats, careerOutcome, eventDef);
   }
 
   // ------------------------------------------------------------------ global events

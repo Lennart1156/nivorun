@@ -2,6 +2,7 @@ import { WEATHER_ORDER, type WeatherId } from '../config/weather';
 import { VEHICLES, type PaintFinish } from '../config/vehicles';
 import { DEFAULT_CUSTOMIZATION, sanitizeCustomization, type CustomizationState } from '../config/customization';
 import { clamp } from './math';
+import { isDifficultyId, type DifficultyId } from '../game/Difficulty';
 
 export type QualityPreset = 'low' | 'medium' | 'high' | 'ultra' | 'custom';
 export type TextureQuality = 'low' | 'medium' | 'high';
@@ -85,6 +86,10 @@ export interface ControlSettings {
 export interface GameSettings {
   weather: WeatherId;
   driverName: string;
+  /** 6.0 AI difficulty: changes driver behaviour, never car physics. */
+  difficulty: DifficultyId;
+  /** 6.0 time-trial ghost playback toggle. */
+  ghosts: boolean;
 }
 
 export interface Settings {
@@ -167,7 +172,7 @@ export const defaultSettings = (): Settings => {
       touchControls: 'auto',
       vibration: true,
     },
-    game: { weather: 'winter_day', driverName: 'DRIVER' },
+    game: { weather: 'winter_day', driverName: 'DRIVER', difficulty: 'medium', ghosts: true },
   };
 };
 
@@ -264,6 +269,8 @@ export const loadSettings = (): Settings => {
   ctrl.steeringSensitivity = clamp(ctrl.steeringSensitivity, 0.5, 1.6);
   ctrl.steeringDeadzone = clamp(ctrl.steeringDeadzone, 0, 0.3);
   if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'winter_day';
+  if (!isDifficultyId(ctrl ? loaded.game.difficulty : null)) loaded.game.difficulty = 'medium';
+  if (typeof loaded.game.ghosts !== 'boolean') loaded.game.ghosts = true;
   return loaded;
 };
 
