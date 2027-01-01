@@ -44,6 +44,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/assets"
           cp "$ZIP" "nivorun-web-v${VERSION}.sha256" BUILD_INFO.txt "$RUNNER_TEMP/assets/"
       - name: Upload assets to existing v6.0.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -uo pipefail
