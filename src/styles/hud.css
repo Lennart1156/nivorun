@@ -225,6 +225,16 @@
 .hud:has(.touch-controls:not(.hidden)) .hud-best { display: none; }
 .hud:has(.touch-controls:not(.hidden)) .hud-bottom-left { bottom: 110px; }
 
+@media (max-height: 820px) {
+  .menu-title { font-size: clamp(42px, 6vw, 86px); margin-bottom: 10px; }
+  .menu-sub { margin-bottom: 14px; font-size: 13px; line-height: 1.5; }
+  .menu-main { padding: 1.2vh 0; }
+  .kicker { margin-bottom: 8px; }
+  .menu-nav { gap: 4px; }
+  .nav-btn { padding: 7px 30px 7px 16px; }
+  .nav-btn b { font-size: 21px; }
+}
+
 @media (max-height: 760px) {
   .overlay { padding: 10px; }
   .overlay-card { max-height: calc(100vh - 20px); padding: 16px 22px 14px; }
@@ -275,7 +285,8 @@
 
 @media (max-width: 680px) {
   .menu-title { font-size: clamp(44px, 13vw, 72px); }
-  .menu-sub { font-size: 12.5px; }
+  .menu-sub { font-size: 12.5px; margin-bottom: 14px; }
+  .menu-main { padding: 1.6vh 0; }
   .nav-btn { grid-template-columns: 28px auto; padding: 9px 26px 9px 12px; }
   .nav-btn i { display: none; }
   .nav-btn b { font-size: 21px; }
@@ -316,9 +327,13 @@
   .hud-chips { flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
   #hud-driver { display: none; }
   .hud-chips .chip { padding: 3px 5px; font-size: 8.5px; letter-spacing: 0.06em; }
-  .hud-bottom-left { left: 8px; bottom: 98px; max-width: 58vw; gap: 6px; }
+  .hud-bottom-left { left: 8px; bottom: 98px; max-width: 44vw; gap: 6px; }
   .hud:has(.touch-controls:not(.hidden)) .hud-bottom-left { bottom: 98px; }
   .hud-bottom-right { right: 6px; bottom: 94px; transform: scale(0.6); transform-origin: right bottom; }
+  .drift-meter { padding: 4px 6px; gap: 6px; }
+  .drift-meter .hud-label { font-size: 8px; letter-spacing: 0.08em; }
+  .drift-bar { width: 46px; }
+  .drift-meter b { min-width: 26px; font-size: 11px; }
   .slip-panel { max-width: 100%; }
   .hud-banner-wrap, .banner { max-width: 92vw; }
   #hud-best { display: none; }
@@ -409,8 +424,10 @@
   .hud-race-pos b { font-size: 28px; }
   .hud-race-pos b em { font-size: 11px; }
   .hud-race-pos .hud-race-name { display: none; }
-  .hud.race-mode .hud-top-center { display: flex; top: 6px; width: 38vw; gap: 3px; }
+  .hud.race-mode .hud-top-center { display: flex; top: 6px; width: 46vw; gap: 3px; }
   .hud.race-mode .hud-timer b { font-size: 14px; }
+  .hud.race-mode #hud-progress-wrap .hud-progress-labels { justify-content: flex-end; }
+  .hud.race-mode #hud-progress-wrap #hud-progress-left { display: none; }
   .hud.race-mode .hud-progress-wrap { display: none; }
   .hud.race-mode .hud-race-row { gap: 5px; padding: 2px 5px; font-size: 7.5px; letter-spacing: 0.06em; flex-wrap: wrap; justify-content: center; }
   .hud.race-mode .hud-race-row span:nth-child(3) { display: none; }

@@ -1,0 +1,75 @@
+name: Bug report
+description: Report a defect in NIVORUN (gameplay, graphics, UI, audio or saves).
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for helping to improve NIVORUN. Add one clear defect per report.
+        For a visual defect, a screenshot helps a lot.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the defect in one or two sentences.
+      placeholder: The car falls through the road after a reset on the bridge.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The exact steps, in order. Include the mode, event or screen.
+      placeholder: |
+        1. Open Race Events
+        2. Start Kaldvik Short Sprint on Easy
+        3. Press R after the first hairpin
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected result
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual result
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NIVORUN version
+      description: Shown on the main menu (for example V6.1.0) or in the Credits screen.
+      placeholder: V6.1.0
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Browser, device and graphics preset
+      placeholder: Chrome 131 on Windows 11, Low graphics, keyboard
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots, video or console errors
+      description: Drag files here, or paste messages from the browser console (F12).
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I use the latest version of NIVORUN (main branch or latest release).
+          required: true
+        - label: I searched the open issues and did not find this defect.
+          required: true
+        - label: I did not attach a backup file that contains personal data.
+          required: false

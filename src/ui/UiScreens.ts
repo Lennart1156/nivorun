@@ -11,6 +11,7 @@ import { EVENTS, EVENT_ORDER, eventUnlocked } from '../game/Events';
 import { eventRecordFor, levelForXp, xpProgress } from '../game/Career';
 import { DIFFICULTY_ORDER, DIFFICULTIES } from '../game/Difficulty';
 import { formatNumber, formatTime } from '../core/math';
+import { NIVORUN_VERSION } from '../version';
 import { UI, ACTION_LABELS, keyLabel, esc, fmtPct, fmtNum2, QUALITY_LABELS, FINISH_LABELS, WEATHER_GLYPHS, MODE_ORDER } from './UI';
 
 declare module './UI' {
@@ -28,6 +29,7 @@ declare module './UI' {
     fmtValue(path: string, v: number): string;
     renderSettings(): void;
     renderStats(): void;
+    setCareerBackupStatus(text: string): void;
     renderCredits(): void;
   }
 }
@@ -57,6 +59,7 @@ export const installUiScreens = (): void => {
           <div class="menu-top-right">
             <span class="chip">${esc(e.weather.name.toUpperCase())}</span>
             <span class="chip">${esc(e.settings.graphics.preset.toUpperCase())} GRAPHICS</span>
+            <span class="chip">V${esc(NIVORUN_VERSION)}</span>
           </div>
         </div>
         <div class="menu-main">
@@ -168,7 +171,7 @@ export const installUiScreens = (): void => {
         <p>${esc(ev.description)}</p>
         <div class="event-objective"><small>OBJECTIVE</small><b>${esc(ev.objective)}</b></div>
         <div class="event-meta">
-          <div><small>AI DIFFICULTY</small><b>${DIFFICULTIES[ev.difficulty].name.toUpperCase()}</b></div>
+          <div><small>AI DIFFICULTY</small><b>${DIFFICULTIES[curDiff].name.toUpperCase()}</b></div>
           <div><small>${recTag}</small><b>${recordText}</b></div>
           <div><small>REWARD</small><b>+${ev.xp} XP</b></div>
         </div>
@@ -483,8 +486,10 @@ export const installUiScreens = (): void => {
         <div class="ce-foot"><span>${best}</span><span>${rec.runs} RUN${rec.runs === 1 ? '' : 'S'}</span></div>
       </div>`;
     }).join('');
+    const backupStatus = document.getElementById('career-backup-status')?.textContent ?? '';
+    const lastBackup = this.lastBackupStatus ?? backupStatus;
     this.$('screen-stats').innerHTML = `
-      ${this.screenHead('CAREER', 'STATISTICS', `<button class="btn-ghost" data-action="stats-reset">RESET STATISTICS</button>`)}
+      ${this.screenHead('CAREER', 'STATISTICS', `<div class="career-actions"><button class="btn-ghost" data-action="career-export">EXPORT BACKUP</button><button class="btn-ghost" data-action="career-import">IMPORT BACKUP</button><button class="btn-ghost" data-action="stats-reset">RESET STATISTICS</button></div>`)}
       <div class="stats-layout">
         <div class="career-panel">
           <div class="career-level">
@@ -515,8 +520,15 @@ export const installUiScreens = (): void => {
           <div class="stat-card"><small>ACTIVE MACHINE</small><b class="small-b">${esc(getVehicle(this.engine.activeCarId).brand)} ${esc(getVehicle(this.engine.activeCarId).name)}</b></div>
           <div class="stat-card"><small>LAST SESSION</small><b class="small-b">${st.lastUpdated ? new Date(st.lastUpdated).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '—'}</b></div>
         </div>
-        <p class="stats-note">Statistics are stored locally in this browser (localStorage). Nothing is uploaded.</p>
+        <p class="stats-note">Progress, settings and records are stored locally in this browser (localStorage). Nothing is uploaded. <b>EXPORT BACKUP</b> downloads a JSON copy of your career, settings and records; <b>IMPORT BACKUP</b> checks a backup file first and then restores it. If a file is damaged or from a newer version, your current save stays unchanged.</p>
+        <input type="file" id="career-import-file" hidden accept="application/json,.json" data-action="career-import-file" aria-label="Import career backup file">
+        <p class="career-backup-status" id="career-backup-status" role="status" aria-live="polite">${esc(lastBackup)}</p>
       </div>`;
+  };
+  UI.prototype.setCareerBackupStatus = function (this: UI, text: string): void {
+    this.lastBackupStatus = text;
+    const el = document.getElementById('career-backup-status');
+    if (el) el.textContent = text;
   };
 
   UI.prototype.renderCredits = function (this: UI): void {
@@ -524,7 +536,7 @@ export const installUiScreens = (): void => {
       ${this.screenHead('NIVORUN', 'CREDITS & LICENCES', '')}
       <div class="credits-layout">
         <div class="credit-card wide">
-          <small>AN ORIGINAL BROWSER RALLY SIMULATOR</small>
+          <small>AN ORIGINAL BROWSER RALLY SIMULATOR · VERSION ${esc(NIVORUN_VERSION)}</small>
           <h3>NIVORUN — WINTER RALLY SIMULATOR</h3>
           <p>Every vehicle, road, texture, sound and interface element in NIVORUN was built from scratch for this project. The three cars — Vargen R-7, Fjelldal 240 RS and Nordkapp S — are fictional designs. Kaldvik Pass is a fictional mountain stage. No real-world logos, car designs, photographs, sound recordings or third-party game assets are included or imitated.</p>
         </div>

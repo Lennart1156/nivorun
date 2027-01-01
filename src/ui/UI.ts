@@ -7,6 +7,7 @@ import { formatNumber } from '../core/math';
 import type { SessionState } from '../game/GameSession';
 import type { CareerOutcome } from '../game/Career';
 import type { RaceEventDef } from '../game/Events';
+import { backupFilename } from '../game/Backup';
 import { installUiFlow } from './UiFlow';
 import { installUiScreens } from './UiScreens';
 
@@ -148,6 +149,8 @@ export class UI {
   readonly engine: Engine;
   readonly root: HTMLElement;
   currentScreen: MenuScreen = 'none';
+  /** Last career backup export / import status line (kept across screen re-renders). */
+  lastBackupStatus = '';
   hudVisible = false;
   pauseOpen = false;
   resultsOpen = false;
@@ -342,7 +345,7 @@ export class UI {
     const engine = this.engine;
     engine.onUnlockAudio();
     // 5.1 UI sound layer: short synthesised blips for menu navigation and customisation.
-    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'pause-settings', 'start-event', 'set-difficulty'].includes(action)) engine.audio.ui(action === 'start' || action === 'start-event' ? 'toggle' : 'click');
+    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'career-export', 'career-import', 'pause-settings', 'start-event', 'set-difficulty'].includes(action)) engine.audio.ui(action === 'start' || action === 'start-event' ? 'toggle' : 'click');
     else if (action && ['quit-menu', 'modes-results', 'events-results', 'back'].includes(action)) engine.audio.ui('back');
     switch (action) {
       case 'screen': {
@@ -458,7 +461,31 @@ export class UI {
       case 'modes-results': engine.onModesFromResults(); break;
       case 'events-results': engine.onEventsFromResults(); break;
       case 'pause-settings': this.openSettingsFromPause(); break;
-      case 'stats-reset': engine.onResetStats(); this.toast('STATISTICS RESET'); break;
+      case 'stats-reset': engine.onResetStats(); this.setCareerBackupStatus(''); this.toast('STATISTICS RESET'); break;
+      case 'career-export': {
+        try {
+          const text = engine.exportCareerBackup();
+          const name = backupFilename();
+          const blob = new Blob([text], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url; a.download = name; a.rel = 'noopener';
+          document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+          const kb = Math.max(1, Math.round(text.length / 1024));
+          this.setCareerBackupStatus(`BACKUP EXPORTED ✓ · ${name} · ${kb} KB`);
+          this.toast('CAREER BACKUP EXPORTED');
+        } catch {
+          this.setCareerBackupStatus('EXPORT FAILED · THE BROWSER BLOCKED THE DOWNLOAD');
+          this.toast('EXPORT FAILED');
+        }
+        break;
+      }
+      case 'career-import': {
+        const input = document.getElementById('career-import-file') as HTMLInputElement | null;
+        if (input) { input.value = ''; input.click(); }
+        break;
+      }
       case 'bind': {
         const act = target.dataset.bind as ActionName;
         if (act) this.startBinding(act);
@@ -491,6 +518,26 @@ export class UI {
   };
   onChange = (e: Event): void => {
     const el = e.target as HTMLInputElement | HTMLSelectElement;
+    if (el.dataset.action === 'career-import-file') {
+      const input = el as HTMLInputElement;
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const finish = (ok: boolean, message: string): void => {
+        if (this.currentScreen === 'stats') this.renderStats();
+        this.setCareerBackupStatus(`${ok ? 'BACKUP IMPORTED ✓' : 'IMPORT FAILED'} · ${message.toUpperCase()}`);
+        this.toast(ok ? 'CAREER BACKUP RESTORED' : 'IMPORT FAILED');
+      };
+      if (file.size > 512 * 1024) { finish(false, 'the file is too large to be a NIVORUN backup'); input.value = ''; return; }
+      void file.text().then((text) => {
+        const res = this.engine.importCareerBackup(text);
+        finish(res.ok, res.message);
+        input.value = '';
+      }).catch(() => {
+        finish(false, 'the file could not be read');
+        input.value = '';
+      });
+      return;
+    }
     if (el.dataset.action === 'custom-color-input') {
       const carId = this.engine.activeCarId;
       this.engine.onCarConfigChange(carId, { customColor: (el as HTMLInputElement).value });

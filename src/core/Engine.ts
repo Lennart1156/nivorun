@@ -25,7 +25,8 @@ import { GameSession, MODE_INFO, type GameMode, type RunResult, type SessionStat
 import { applyCareerResult, eventRecordFor, loadCareer, recordRaceStart, resetCareer, saveCareer, type CareerData, type CareerOutcome } from '../game/Career';
 import { EVENTS, eventUnlocked, evaluateEvent, isEventId, type EventId, type RaceEventDef } from '../game/Events';
 import { loadBestGhost, saveBestGhost } from '../game/Ghost';
-import { isDifficultyId } from '../game/Difficulty';
+import { isDifficultyId, type DifficultyId } from '../game/Difficulty';
+import { createBackup, importBackup, serializeBackup, type BackupImportResult } from '../game/Backup';
 import { UI, type DiagData, type HudData } from '../ui/UI';
 
 import { GRADE_SHADER } from './GradeShader';
@@ -36,6 +37,21 @@ import { applyRunResult, dispatchSessionEvent } from './EngineEvents';
 const _mirrorPos = new THREE.Vector3();
 const _mirrorLook = new THREE.Vector3();
 const _mirrorTmp = new THREE.Vector3();
+
+/**
+ * Deterministic benchmark / test overrides for `Engine.startBenchmark()`. They only choose which
+ * real event and weather to load; physics, AI and rules are unchanged and the run is not recorded
+ * in career statistics.
+ */
+export interface BenchmarkOptions {
+  mode: GameMode;
+  eventId?: EventId | null;
+  weatherId?: WeatherId | null;
+  vehicleId?: string | null;
+  difficulty?: DifficultyId;
+  opponents?: number;
+  distanceM?: number;
+}
 
 export type EngineState = 'boot' | 'menu' | 'loading' | 'playing' | 'paused' | 'results';
 export type MenuScreen = 'menu' | 'modes' | 'events' | 'garage' | 'settings' | 'stats' | 'credits' | 'none';
@@ -62,6 +78,7 @@ export class Engine {
 
   state: EngineState = 'boot';
   menuScreen: MenuScreen = 'menu';
+  private benchOverride: BenchmarkOptions | null = null;
   session: GameSession | null = null;
   private mode: GameMode = 'free';
   weather: WeatherPreset;
@@ -559,15 +576,24 @@ export class Engine {
       }
       if (token !== this.loadToken) return;
       this.ui.setLoadingProgress(0.55, 'STAGING THE STAGE');
-      // Events lock their weather; solo modes use the saved default weather.
-      const modeWeather = event ? (WEATHER_PRESETS[event.weather] ?? WEATHER_PRESETS.overcast) : (WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.overcast);
+      const bench = this.benchOverride;
+      // Events lock their weather; solo modes use the saved default weather. Benchmarks may override.
+      const baseWeather = event ? (WEATHER_PRESETS[event.weather] ?? WEATHER_PRESETS.overcast) : (WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.overcast);
+      const modeWeather = bench?.weatherId ? (WEATHER_PRESETS[bench.weatherId] ?? baseWeather) : baseWeather;
       this.weather = modeWeather;
-      this.sky.setWeather(modeWeather.id, event ? true : false);
-      const car = this.activeCarId;
-      const difficulty = isDifficultyId(this.settings.game.difficulty) ? this.settings.game.difficulty : 'medium';
-      const race = event && event.opponents > 0
-        ? { opponents: event.opponents, difficulty, distanceM: event.distanceM, eventId: event.id }
-        : null;
+      this.sky.setWeather(modeWeather.id, event || !!bench ? true : false);
+      const car = bench?.vehicleId && this.carConfigs[bench.vehicleId] ? bench.vehicleId : this.activeCarId;
+      const difficulty: DifficultyId = bench?.difficulty ?? (isDifficultyId(this.settings.game.difficulty) ? this.settings.game.difficulty : 'medium');
+      const benchOpponents = bench?.opponents !== undefined ? clamp(Math.round(bench.opponents), 0, 5) : null;
+      let race: { opponents: number; difficulty: DifficultyId; distanceM: number; eventId?: string } | null = null;
+      if (event && event.opponents > 0) {
+        race = {
+          opponents: benchOpponents !== null && benchOpponents > 0 ? benchOpponents : event.opponents,
+          difficulty, distanceM: bench?.distanceM ?? event.distanceM, eventId: event.id,
+        };
+      } else if (bench && bench.mode === 'endless' && benchOpponents !== null && benchOpponents > 0) {
+        race = { opponents: benchOpponents, difficulty, distanceM: bench.distanceM ?? 1000 };
+      }
       const isTrial = mode === 'timetrial';
       let bestRecord: number | null = null;
       if (event) bestRecord = eventRecordFor(this.career, event.id).bestTime;
@@ -582,7 +608,7 @@ export class Engine {
       });
       this.session = session;
       this.currentEventId = event?.id ?? null;
-      if (event && event.opponents > 0) {
+      if (!bench && event && event.opponents > 0) {
         recordRaceStart(this.career);
         saveCareer(this.career);
       }
@@ -729,6 +755,34 @@ export class Engine {
     this.career = resetCareer();
     saveCareer(this.career);
     this.ui.refreshPanel();
+  }
+
+  /** 6.1: deterministic benchmark entry point used by the automated AI / balance tests. */
+  async startBenchmark(opts: BenchmarkOptions): Promise<void> {
+    this.benchOverride = opts;
+    try {
+      await this.startMode(opts.mode, opts.eventId ?? null);
+    } finally {
+      this.benchOverride = null;
+    }
+  }
+
+  /** 6.1: JSON text of the local career, settings and statistics (no data leaves the browser). */
+  exportCareerBackup(): string {
+    return serializeBackup(createBackup({ career: this.career, settings: this.settings, stats: this.stats }));
+  }
+
+  /** 6.1: validate and import a backup file; the live save is only replaced on success. */
+  importCareerBackup(text: string): BackupImportResult {
+    const result = importBackup(text);
+    if (result.ok) {
+      this.career = loadCareer();
+      this.settings = loadSettings();
+      this.stats = loadStats();
+      this.onSettingsChanged({ textureChanged: false });
+      this.ui.refreshPanel();
+    }
+    return result;
   }
 
   onTouch(t: TouchState): void {

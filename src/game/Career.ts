@@ -229,6 +229,8 @@ export function migrateCareer(raw: unknown, legacyStats?: unknown): CareerData {
     }
     if (isRecord(raw.events)) {
       for (const [id, ev] of Object.entries(raw.events)) {
+        // Never accept prototype-polluting keys from an untrusted file.
+        if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
         if (!isRecord(ev)) continue;
         base.events[id] = {
           runs: Math.floor(num(ev.runs)),

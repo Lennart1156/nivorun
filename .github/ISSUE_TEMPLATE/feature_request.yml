@@ -1,0 +1,49 @@
+name: Feature request
+description: Suggest an idea or an improvement for NIVORUN.
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Explain the need first, then the solution. Small, clear requests are easiest to build.
+        Please keep in mind that AI drivers must stay inside the real physics rules: no hidden
+        grip, power or speed values.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or need
+      description: What is hard, missing or not satisfying today?
+      placeholder: On a phone, I cannot see the gap to the AI car behind me.
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed solution
+      description: What should happen instead? Which screen, mode or event is affected?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you tried
+    validations:
+      required: false
+  - type: textarea
+    id: context
+    attributes:
+      label: Extra context
+      description: Examples from other games, sketches, or a mock screenshot. Do not copy copyrighted assets.
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you send
+      options:
+        - label: I searched the open issues and did not find the same request.
+          required: true
+        - label: This request does not ask for hidden AI grip, power or speed values.
+          required: true

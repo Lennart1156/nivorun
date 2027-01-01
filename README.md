@@ -4,7 +4,11 @@ A realistic 3D winter rally game that runs entirely in the browser. Built with T
 Three.js (WebGL2), Rapier 3D physics and synthesized Web Audio. Drive three original machines
 over the frozen **Kaldvik Pass** across eight weather conditions and seven surface types.
 
-**Play now:** https://lennart1156.github.io/nivorun/
+**Play now:** https://lennart1156.github.io/nivorun/ · **Version 6.1.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Lennart1156/nivorun/releases)
+
+[![CI](https://github.com/Lennart1156/nivorun/actions/workflows/ci.yml/badge.svg)](https://github.com/Lennart1156/nivorun/actions/workflows/ci.yml)
+[![Deploy to GitHub Pages](https://github.com/Lennart1156/nivorun/actions/workflows/deploy.yml/badge.svg)](https://github.com/Lennart1156/nivorun/actions/workflows/deploy.yml)
+[![Latest release](https://img.shields.io/github/v/release/Lennart1156/nivorun?label=release)](https://github.com/Lennart1156/nivorun/releases/latest)
 
 ![NIVORUN](public/favicon.svg)
 
@@ -147,6 +151,42 @@ All three cars remain original fictional designs.
   `GhostVisual` is a translucent ice-blue `CarVisual` with no physics body and no collider; a
   GHOST ±s chip compares against the personal record; ghosts can be switched off/on live in
   Settings → Game or Pause.
+
+### NIVORUN 6.1 — AI race balance, save backups, responsive polish
+- **AI drivers rebuilt on real vehicle physics:** a 150 m curvature planner (4 m steps, gentle
+  bends ignored), target speed from lateral grip × surface friction × weather grip × personality
+  corner use, capped by the personality top speed and the real engine; racing-line offset and
+  pure-pursuit steering with yaw damping. Cars brake before a corner, not in it.
+- **Shared avoidance:** side-by-side rule (a car alongside keeps its lane), edge-room hold and
+  yield, boxed-in speed cap, safe following gap that scales with speed and reaction time, and no
+  overtaking in a bend. All drivers use the same pipeline.
+- **Weather-aware grid:** road events use the mixed roster (all vehicles, all four
+  personalities); snow and night events use the snow roster (no rear-driven car in low grip, all
+  four personalities kept).
+- **Difficulty stays behaviour-only:** Easy / Medium / Hard change pace, planning, corner
+  commitment, mistake rate, avoidance margin and reaction time — never grip, power or speed of
+  the player's or AI cars. The Events screen shows the selected difficulty on every event card.
+- **AI telemetry recorder (`src/game/AITelemetry.ts`):** every AI step samples real physics:
+  average and maximum speed, average target speed, speed error, throttle/brake shares,
+  unnecessary-brake time, corner entry/exit speeds, lateral deviation, off-road and stuck time,
+  collisions, recoveries, nitro use, mistakes, road progress and finish time.
+- **Career and saves:** **EXPORT BACKUP** downloads `nivorun-backup-YYYYMMDD-HHMMSS.json` (career,
+  settings, records). **IMPORT BACKUP** checks the whole file first (valid JSON, NIVORUN backup or
+  legacy career document, supported format version, valid career fields, settings and stats,
+  at most 512 KB) and then restores it; on a storage error the previous save is rolled back. A
+  damaged, empty, oversized, unknown or newer-format file shows a clear message and leaves the
+  current save unchanged. **RESET STATISTICS** clears the career record.
+- **Safer stored data:** settings, car configurations, statistics and career records are
+  sanitised on load; `__proto__`, `constructor` and `prototype` event keys are ignored.
+- **Responsive polish:** the main menu fits 1280 × 720 and scrolls on shorter windows instead of
+  cutting off entries; the mobile menu no longer overlaps the RALLY button with the description;
+  the 390 × 844 race HUD keeps the timer, progress labels and slip-angle panel clear of each
+  other; garage chips and camera buttons are larger touch targets (34 px on touch screens).
+- **New tools and tests:** `npm run test:ai` (browser AI benchmark and telemetry report),
+  `npm run test:career` (career backup browser test), `e2e/visual61.mjs` (4-size screenshots and
+  layout checks), unit tests `tests/ai61.test.ts` and `tests/backup.test.ts`, pull-request CI,
+  tag-driven releases, Dependabot, issue templates and a pull request template. Full list and
+  numbers: [CHANGELOG.md](CHANGELOG.md) and `docs/VISUAL_QA_REPORT.md` Part I.
 
 ### NIVORUN 5.0 realism pass
 - **Cars:** LED daytime running light strips (Vargen R-7, Nordkapp S), denser grilles with vertical
@@ -307,12 +347,15 @@ npm run dev        # http://localhost:3004
 | `npm run lint` | ESLint over `src` and `tests` |
 | `npm test` | Vitest unit tests (physics + road path) |
 | `npm run test:e2e` | Browser smoke test (needs Playwright + Chromium; starts its own preview server) |
-| `npm run test:race` | NIVORUN 6.0 browser E2E: events, AI grid/race, overtake, results/career, restart, ghost record/replay/toggle, reload, Long Distance, mobile |
-| `npm run test:perf` | NIVORUN 6.0 informational performance probe (6-car race vs solo step cost, headless frame interval) → `shots/perf60-report.json` |
+| `npm run test:race` | Race, ghost and career browser E2E (35 checks): events, AI grid/race, overtake, results/career, restart, ghost record/replay/toggle, reload, Long Distance, mobile |
+| `npm run test:ai` | NIVORUN 6.1 AI benchmark and telemetry (`node e2e/aibench.mjs [long\|restart\|difficulty\|sprint\|mountain\|night\|vehicles]`) → `shots/ai61-report.json` |
+| `npm run test:career` | NIVORUN 6.1 career screen, backup export/import, invalid-file rejection and legacy migration (`e2e/career61.mjs`) |
+| `node e2e/visual61.mjs ui\|race` | NIVORUN 6.1 screenshots and responsive layout checks at 390, 768, 1280 and 1920 px → `shots/visual61-report.json` |
+| `npm run test:perf` | Informational performance probe (6-car race vs solo step cost, headless frame interval) → `shots/perf60-report.json` |
 | `npm run test:corridor` | Road-corridor visual pixel audit along Kaldvik Pass (driver + overhead views, needs a production build) |
 | `npm run test:long` | Long-distance Endless Rally browser drive to 20 km with screenshots and support/chunk checks (~5-8 min on software GL) |
 
-### Unit tests (`tests/` — 124 tests in 14 files)
+### Unit tests (`tests/` — 176 tests in 16 files)
 - `physics.test.ts` (8 tests) — real Rapier + `VehiclePhysics` simulations: settling on the
   suspension at rest; acceleration, gear shifts and braking to a stop; left/right steering yaw
   response; rotation under handbrake + steering; surface grip ordering (asphalt > packed snow >
@@ -373,6 +416,18 @@ npm run dev        # http://localhost:3004
   best-only persistence; six events with objectives/rewards/unlocks, completion evaluation,
   XP/level thresholds, career result application, solo event records and legacy career/stat
   migration; settings difficulty/ghost validation and persistence.
+- `ai61.test.ts` (22 tests) — 6.1 AI core: corner speed ordering by personality, surface, weather
+  and difficulty; curvature planner (gentle bends ignored, tight corners and ice lower the
+  target); racing-line offset; pure-pursuit steering; avoidance (side-by-side lane hold, edge
+  room, boxed-in cap, safe following gap, no overtake in a bend); snow/mixed roster selection and
+  determinism; Easy < Medium < Hard; all four personalities drive; telemetry aggregation and
+  reset; `AIDriver.reset()`.
+- `backup.test.ts` (30 tests) — 6.1 backup: export format and filename, round-trip,
+  `summarizeBackup`; 16 damaged inputs rejected (empty, invalid JSON, wrong app, future format,
+  missing career, negative XP, bad events, bad settings/stats, oversized); legacy 6.0 and v0
+  career migration; settings/stats sanitising; prototype-pollution keys ignored; no code
+  execution; import success; invalid import keeps the save; storage failure rolls back;
+  career-only import; missing storage handled.
 
 ### Browser smoke test (`e2e/smoke.mjs` — 47 checks)
 Drives the **production build** in headless Chromium and checks 47 behaviours end-to-end: live
@@ -460,12 +515,21 @@ src/
   audio/AudioEngine.ts    synthesized engine, tyres, wind, impacts, music
   ui/UI.ts + style.css    HUD, menus, garage, settings, stats, credits, results, touch
 tests/                    Vitest unit tests (incl. corridor.test.ts, world32.test.ts, physics32.test.ts, render.test.ts, cockpit.test.ts)
+  version.ts              single source of the release version (6.1.0)
+  game/Backup.ts          6.1 career backup create/parse/import (validation + rollback)
 e2e/smoke.mjs             Playwright browser smoke test
+e2e/race60.mjs            6.0 competitive race, ghost and career browser test
+e2e/aibench.mjs           6.1 AI benchmark and telemetry scenarios
+e2e/career61.mjs          6.1 career screen and backup browser test
+e2e/visual61.mjs          6.1 screenshots and responsive layout checks
+e2e/perf60.mjs            Performance probe (simulation step cost, headless frames)
 e2e/corridor.mjs          Road-corridor visual pixel audit (3.1)
 e2e/longdrive.mjs         20 km Endless Rally long-distance browser drive (3.2)
 e2e/visual.mjs            Visual QA capture (20 views + mobile + corridor audit)
 public/                   favicon.svg, ASSET_LICENSES.md
-.github/workflows/        deploy.yml (GitHub Pages)
+CHANGELOG.md              release notes (6.0.0, 6.1.0)
+.github/workflows/        ci.yml (pull requests), release.yml (v*.*.* tags), deploy.yml (GitHub Pages)
+.github/                  dependabot.yml, ISSUE_TEMPLATE/, pull_request_template.md
 ```
 
 ## Assets & licenses
@@ -484,6 +548,29 @@ test:corridor`) and the long-distance Endless Rally drive (`npm run test:long`) 
 production preview, uploads the test screenshots and reports
 as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The Vite
 `base` is `./`, so the build works under the `/nivorun/` project subpath.
+
+**Pull-request CI (`.github/workflows/ci.yml`)** runs the same checks (typecheck, lint, unit
+tests, build, smoke, race, corridor, long drive) on every pull request and on manual dispatch.
+It never deploys and needs no secrets.
+
+**Releases (`.github/workflows/release.yml`)** run on version tags `v*.*.*`. The workflow checks
+that the tag matches `package.json`, `src/version.ts` and the `CHANGELOG.md` section, refuses to
+continue if a release for that tag already exists, runs all checks, builds the production site,
+and publishes a GitHub Release with three assets: `nivorun-web-v<version>.zip` (contents of
+`dist/`), `nivorun-web-v<version>.sha256` (checksum of the zip) and `BUILD_INFO.txt` (version,
+tag, commit, build date, build type, test status). Release notes come from the matching
+`CHANGELOG.md` section.
+
+```bash
+# release checklist (maintainers)
+# 1. set the same version in package.json, package-lock.json, src/version.ts and CHANGELOG.md
+# 2. merge to main and wait for the Deploy workflow
+# 3. push the tag: git tag v6.1.0 && git push origin v6.1.0
+# 4. the Release workflow builds, tests and publishes the release with its three assets
+```
+
+Dependabot checks npm packages and GitHub Actions weekly and opens grouped pull requests for
+minor and patch updates.
 
 ## Known limitations
 - WebGL2 only (no WebGPU path).
@@ -526,9 +613,17 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
   `localStorage`.
 - Ghosts are recorded only for clean Time Trial laps (solo Time Trial mode or the Time Trial
   event). Sprint, Drift, Endless and AI races do not record ghosts.
-- AI pace is changed only through behaviour, not per-car handicaps. The Technical driver's
-  Fjelldal 240 RS (RWD) can lose more time in low grip than the AWD/FWD cars, and a heavily
-  disrupted AI car can finish far behind; the classification shows its real distance gap.
+- AI pace is changed only through behaviour, not per-car handicaps. Snow and night events use
+  the snow roster, which has no rear-driven car, so the Technical driver uses the AWD Vargen R-7
+  there; in mixed road events the Technical driver still drives the RWD Fjelldal 240 RS. A
+  heavily disrupted AI car can finish far behind; the classification shows its real distance gap.
+- AI drivers use the same inputs as a player. On Hard the pack can stay close and touch in the
+  first corners of a 25–35 s snow event; long races spread out normally.
+- Career backups are local files: the restore works in the same browser profile (or any browser
+  where the file is imported). A backup is limited to 512 KB; there is no cloud sync.
+- In headless SwiftShader tests the 6-car race frame interval is noisy (rendering-bound, not a
+  GPU result). Simulation cost per fixed step is the stable measure (see Part I of the visual QA
+  report).
 - The 6.0 browser E2E (`npm run test:race`) runs at `low` quality on software GL because a
   `medium` frame took longer than the HUD update timeout in this environment; the 60 FPS target
   remains unverified without a hardware GPU.

@@ -134,9 +134,11 @@ kbd {
     linear-gradient(90deg, rgba(4, 8, 13, 0.95) 0%, rgba(4, 8, 13, 0.78) 28%, rgba(4, 8, 13, 0.18) 55%, rgba(4, 8, 13, 0) 72%),
     linear-gradient(0deg, rgba(4, 8, 13, 0.85) 0%, rgba(4, 8, 13, 0) 26%),
     linear-gradient(180deg, rgba(4, 8, 13, 0.72) 0%, rgba(4, 8, 13, 0) 16%);
-  overflow: hidden;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
-.menu-layout { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.menu-layout { display: flex; flex-direction: column; flex: 1 0 auto; min-height: 0; }
+.menu-top, .menu-main, .menu-foot { flex: none; }
 .menu-top { display: flex; align-items: center; justify-content: space-between; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand .brand-glyph { font-size: 30px; }
@@ -152,7 +154,7 @@ kbd {
 }
 .menu-title em { font-style: italic; color: var(--orange); text-shadow: 0 0 44px rgba(255, 90, 26, 0.35); }
 .menu-sub { max-width: 470px; margin: 0 0 22px; font-size: 14px; line-height: 1.55; color: rgba(232, 241, 249, 0.8); text-shadow: 0 2px 12px rgba(0, 0, 0, 0.8); }
-.menu-nav { display: flex; flex-direction: column; gap: 6px; width: min(470px, 100%); }
+.menu-nav { display: flex; flex-direction: column; gap: 6px; width: min(560px, 100%); }
 .nav-btn {
   display: grid; grid-template-columns: 36px auto 1fr; align-items: baseline; gap: 12px; text-align: left; padding: 11px 30px 11px 16px;
   background: linear-gradient(90deg, rgba(11, 18, 26, 0.88), rgba(11, 18, 26, 0.42) 75%, rgba(11, 18, 26, 0.08));
@@ -161,7 +163,7 @@ kbd {
 }
 .nav-btn span { font-family: var(--mono); font-size: 10px; color: var(--ice); letter-spacing: 0.08em; }
 .nav-btn b { font-family: var(--display); font-style: italic; font-weight: 900; font-size: 24px; letter-spacing: 0.06em; }
-.nav-btn i { font-style: normal; font-size: 10px; letter-spacing: 0.14em; color: var(--muted); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nav-btn i { font-style: normal; font-size: 9.5px; letter-spacing: 0.12em; color: var(--muted); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nav-btn:hover { transform: translateX(8px); border-left-color: var(--orange); background: linear-gradient(90deg, rgba(255, 90, 26, 0.26), rgba(11, 18, 26, 0.5) 75%, rgba(11, 18, 26, 0.08)); }
 .nav-btn.primary { border-left-color: var(--orange); background: linear-gradient(90deg, rgba(255, 90, 26, 0.34), rgba(20, 16, 13, 0.5) 75%, rgba(11, 18, 26, 0.08)); }
 .nav-btn.primary:hover { background: linear-gradient(90deg, rgba(255, 90, 26, 0.55), rgba(20, 16, 13, 0.55) 75%, rgba(11, 18, 26, 0.08)); }

@@ -195,10 +195,10 @@ export const defaultStats = (): GameStats => ({
   endlessBest: 0, driftBest: 0, totalDistanceKm: 0, topSpeedKmh: 0, totalDrifts: 0, runs: 0, lastUpdated: 0,
 });
 
-const SETTINGS_KEY = 'nivorun.settings.v1';
-const CARS_KEY = 'nivorun.cars.v1';
-const STATS_KEY = 'nivorun.stats.v1';
-const ACTIVE_CAR_KEY = 'nivorun.activeCar.v1';
+export const SETTINGS_KEY = 'nivorun.settings.v1';
+export const CARS_KEY = 'nivorun.cars.v1';
+export const STATS_KEY = 'nivorun.stats.v1';
+export const ACTIVE_CAR_KEY = 'nivorun.activeCar.v1';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -234,9 +234,10 @@ const writeJson = (key: string, value: unknown): void => {
   }
 };
 
-export const loadSettings = (): Settings => {
+/** Validate / clamp any settings-shaped value (used by load and by career backup import). */
+export const sanitizeSettings = (raw: unknown): Settings => {
   const def = defaultSettings();
-  const loaded = mergeKnown(def, readJson<unknown>(SETTINGS_KEY, null));
+  const loaded = mergeKnown(def, isRecord(raw) ? raw : null);
   // Sanitise numeric ranges and enums.
   const g = loaded.graphics;
   g.renderScale = clamp(g.renderScale, 0.5, 1);
@@ -271,8 +272,12 @@ export const loadSettings = (): Settings => {
   if (!WEATHER_ORDER.includes(loaded.game.weather)) loaded.game.weather = 'winter_day';
   if (!isDifficultyId(ctrl ? loaded.game.difficulty : null)) loaded.game.difficulty = 'medium';
   if (typeof loaded.game.ghosts !== 'boolean') loaded.game.ghosts = true;
+  loaded.game.driverName = String(loaded.game.driverName ?? 'DRIVER').slice(0, 14) || 'DRIVER';
+  if (!isRecord(loaded.controls.bindings)) loaded.controls.bindings = def.controls.bindings;
   return loaded;
 };
+
+export const loadSettings = (): Settings => sanitizeSettings(readJson<unknown>(SETTINGS_KEY, null));
 
 export const saveSettings = (s: Settings): void => writeJson(SETTINGS_KEY, s);
 
@@ -303,9 +308,9 @@ export const loadActiveCar = (): string => {
 
 export const saveActiveCar = (id: string): void => writeJson(ACTIVE_CAR_KEY, id);
 
-export const loadStats = (): GameStats => {
+/** Validate any statistics-shaped value (used by load and by career backup import). */
+export const sanitizeStats = (raw: unknown): GameStats => {
   const def = defaultStats();
-  const raw = readJson<unknown>(STATS_KEY, null);
   if (!isRecord(raw)) return def;
   // Sprint records start as null, so a plain `typeof v === typeof def[k]` check rejected every
   // stored sprint time and weather (numbers / strings never match typeof null === 'object').
@@ -322,6 +327,8 @@ export const loadStats = (): GameStats => {
   }
   return def;
 };
+
+export const loadStats = (): GameStats => sanitizeStats(readJson<unknown>(STATS_KEY, null));
 
 export const saveStats = (s: GameStats): void => {
   s.lastUpdated = Date.now();
