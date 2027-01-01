@@ -17,7 +17,9 @@ import {
 import { ARENA_RADIUS, DriftArena } from './DriftArena';
 import { createRoadFrame, type RoadPath } from './RoadPath';
 import type { DifficultyId } from './Difficulty';
-import { AIDriver, type AIDriverPose, type AIPersonalityId, type RacerObservation } from './AIDriver';
+import { AIDriver, difficultyLabel, type AIDriverPose, type AIPersonalityId, type RacerObservation } from './AIDriver';
+import { selectAIRoster } from './AIRoster';
+import type { AITelemetry } from './AITelemetry';
 import { PLAYER_GRID_SLOT, buildGridLayout, rankRacers, type RaceProgressState } from './Race';
 import { GhostRecorder, ghostDeltaAt, ghostPoseAt, type GhostPose, type GhostRun } from './Ghost';
 
@@ -198,27 +200,13 @@ interface Opponent {
   vehicle: VehiclePhysics;
   car: CarVisual;
   driver: AIDriver;
+  telemetry: AIDriver['telemetry'];
   s: number;
   lateral: number;
   finished: boolean;
   finishTime: number | null;
   recoveryCount: number;
 }
-
-interface RosterEntry {
-  name: string;
-  personality: AIPersonalityId;
-  vehicleId: string;
-}
-
-/** Five-driver AI roster: every personality type is represented. */
-const AI_ROSTER: RosterEntry[] = [
-  { name: 'A. HOLM', personality: 'balanced', vehicleId: 'vargen-r7' },
-  { name: 'M. VINTER', personality: 'aggressive', vehicleId: 'nordkapp-s' },
-  { name: 'S. DAHL', personality: 'technical', vehicleId: 'fjelldal-240' },
-  { name: 'E. LUND', personality: 'beginner', vehicleId: 'nordkapp-s' },
-  { name: 'K. SOREN', personality: 'balanced', vehicleId: 'vargen-r7' },
-];
 
 const opponentConfig = (spec: VehicleSpec, index: number): CarConfig => {
   const base = defaultCarConfigs()[spec.id];
@@ -253,6 +241,10 @@ export class GameSession {
   readonly bestRecord: number | null;
   readonly eventName: string | null;
   readonly opponents: Opponent[] = [];
+  /** Reused per-step buffers for the AI layer (no array allocations in the physics loop). */
+  private readonly racerObs: RacerObservation[] = [];
+  private readonly aiInputs: VehicleInput[] = [];
+  private raceDifficultyLabel = 'Medium';
   racePosition = 1;
   private readonly raceOptions: RaceOptions | null;
   private readonly raceCheckpointS: number[] = [];
@@ -419,9 +411,12 @@ export class GameSession {
     this.stepForces.length = 1 + count;
     for (let i = 0; i < this.stepForces.length; i++) this.stepForces[i] = { f: 0, x: 0, y: 0, z: 0 };
     const dark = this.weather.sunIntensity < 1.25;
+    // 6.1: roster chosen for the event surface (no rear-driven car as a snow filler).
+    const roster = selectAIRoster(this.weather.id, count, ro.eventId ?? null);
+    this.raceDifficultyLabel = difficultyLabel(ro.difficulty);
     for (let i = 0; i < count; i++) {
       const slot = grid.opponents[i];
-      const meta = AI_ROSTER[i % AI_ROSTER.length];
+      const meta = roster[i];
       const spec = getVehicle(meta.vehicleId);
       const pose = this.spawnAtS(slot.s, slot.lateral);
       const vehicle = new VehiclePhysics(this.world, spec, rw, pose);
@@ -434,15 +429,21 @@ export class GameSession {
       car.updateFromPhysics(vehicle, 0, false);
       const driver = new AIDriver(
         path, meta.personality, ro.difficulty, (opts.seed ?? 6000) + 137 + i * 911, slot.s,
-        { maxSteerAngle: spec.maxSteerAngle, wheelbase: spec.wheelbase, trackHalfWidth: spec.trackWidth / 2 }, i * 1.73,
+        { maxSteerAngle: spec.maxSteerAngle, wheelbase: spec.wheelbase, trackHalfWidth: spec.trackWidth / 2, drivetrain: spec.drivetrain }, i * 1.73,
       );
       const id = `ai-${i}`;
+      driver.racerId = id;
+      driver.laneBiasOffset = slot.lateral >= 0 ? 0.3 : -0.3;
       const opp: Opponent = {
-        id, name: i < AI_ROSTER.length ? meta.name : `${meta.name} ${i + 1}`,
-        personalityId: meta.personality, vehicleId: meta.vehicleId, vehicle, car, driver,
+        id, name: i < roster.length ? meta.name : `${meta.name} ${i + 1}`,
+        personalityId: meta.personality, vehicleId: meta.vehicleId, vehicle, car, driver, telemetry: driver.telemetry,
         s: slot.s, lateral: slot.lateral, finished: false, finishTime: null, recoveryCount: 0,
       };
-      vehicle.onCollision = (intensity, x, y, z) => { car.registerImpact(intensity, x, y, z); };
+      vehicle.onCollision = (intensity, x, y, z) => {
+        car.registerImpact(intensity, x, y, z);
+        // Count real impacts only (force above ~4800 N), not the continuous wheel contacts.
+        if (intensity >= 0.2) opp.telemetry.addCollision(intensity);
+      };
       for (const h of vehicle.colliderHandles) this.colliderIndex.set(h, i + 1);
       this.opponents.push(opp);
     }
@@ -900,14 +901,19 @@ export class GameSession {
       fx: v.forward.x, fz: v.forward.z,
       rx: v.right.x, rz: v.right.z,
       forwardSpeed: v.forwardSpeed,
+      sideSpeed: v.velocity.x * v.right.x + v.velocity.z * v.right.z,
+      driftAngle: v.driftAngle,
       yawRate: v.angularVelocity.y,
       upY: v.up.y,
       nitroFuel: v.nitroFuel,
     };
   }
 
+  /** Fill the reusable observation buffer (no per-step allocation). */
   private buildRacerObservations(): RacerObservation[] {
-    const obs: RacerObservation[] = [{ id: 'player', s: this.s, lateral: this.lateral, speed: this.vehicle.forwardSpeed }];
+    const obs = this.racerObs;
+    obs.length = 0;
+    obs.push({ id: 'player', s: this.s, lateral: this.lateral, speed: this.vehicle.forwardSpeed });
     for (const opp of this.opponents) obs.push({ id: opp.id, s: opp.s, lateral: opp.lateral, speed: opp.vehicle.forwardSpeed });
     return obs;
   }
@@ -927,10 +933,11 @@ export class GameSession {
   /** Prepare forces for every car, step the shared Rapier world once, dispatch contacts, finish. */
   private stepRaceFixed(h: number, playerInput: VehicleInput, countdown: boolean): void {
     const observations = this.buildRacerObservations();
-    const aiInputs: VehicleInput[] = [];
+    const aiInputs = this.aiInputs;
+    aiInputs.length = 0;
     for (const opp of this.opponents) {
-      const others = observations.filter((o) => o.id !== opp.id);
-      const out = opp.driver.update(h, this.opponentPose(opp), others, this.weatherGrip, !countdown);
+      // The driver skips its own entry (racerId) inside the shared observation list.
+      const out = opp.driver.update(h, this.opponentPose(opp), observations, this.weatherGrip, !countdown);
       if (!countdown && out.wantsRecovery) this.recoverOpponent(opp, out.s);
       aiInputs.push(out.input);
     }
@@ -1044,6 +1051,19 @@ export class GameSession {
   /** Public live standings snapshot (debug / results / tests). */
   getRaceClassification(): RaceResultEntry[] {
     return this.raceEnabled ? this.buildRaceClassification() : [];
+  }
+
+  /**
+   * NIVORUN 6.1 AI performance diagnostics: real per-driver statistics sampled from the physics
+   * steps (speed vs plan, throttle/brake, corner speeds, off-road, collisions, recoveries, nitro,
+   * progress, finish time). Used by tests and benchmarks; never shown during normal play.
+   */
+  getAITelemetry(): AITelemetry[] {
+    const startS = this.startStation();
+    return this.opponents.map((opp) => opp.telemetry.report(
+      { name: opp.name, personality: opp.personalityId, vehicleId: opp.vehicleId, difficulty: this.raceDifficultyLabel },
+      Math.max(0, opp.s - startS), opp.finished ? opp.finishTime : null, opp.driver.recoveryCount, opp.driver.mistakeCount,
+    ));
   }
 
   raceCheckpointTotal(): number {

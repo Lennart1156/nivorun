@@ -567,7 +567,7 @@ try {
     JSON.stringify(longStart));
   const longRun = await page.evaluate(() => {
     const s = window.__nivorun.session;
-    const run = window.__autopilot(s, 190, 0);
+    const run = window.__autopilot(s, 205, 0);
     return {
       run, state: s.state, reason: s.finishReason, position: s.racePosition, splits: s.splits.length,
       pathLen: s.path.length, class: s.getRaceClassification(), playerS: s.s,
