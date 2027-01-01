@@ -5,6 +5,8 @@ import { type PaintFinish } from '../config/vehicles';
 import { applyPreset, type ActionName, type CarConfig, type GameStats, type QualityPreset } from '../core/Settings';
 import { formatNumber } from '../core/math';
 import type { SessionState } from '../game/GameSession';
+import type { CareerOutcome } from '../game/Career';
+import type { RaceEventDef } from '../game/Events';
 import { installUiFlow } from './UiFlow';
 import { installUiScreens } from './UiScreens';
 
@@ -69,6 +71,19 @@ export interface HudData {
   bestDrift: number;
   transmission: 'auto' | 'manual';
   topSpeedKmh: number;
+  /** 6.0 competitive race fields. */
+  raceActive: boolean;
+  racePosition: number;
+  totalRacers: number;
+  raceName: string;
+  checkpointIndex: number;
+  checkpointCount: number;
+  remainingM: number;
+  recordTime: number | null;
+  /** 6.0 ghost system fields. */
+  ghostActive: boolean;
+  ghostEnabled: boolean;
+  ghostDelta: number | null;
 }
 
 export interface DiagData {
@@ -142,6 +157,8 @@ export class UI {
   lastResultRecord = false;
   lastResultPrev: number | null = null;
   lastResultStats: GameStats | null = null;
+  lastCareerOutcome: CareerOutcome | null = null;
+  lastEventDef: RaceEventDef | null = null;
   lastText = new Map<string, string>();
   lastClass = new Map<string, string>();
   bannerTimer = 0;
@@ -164,6 +181,7 @@ export class UI {
   progWidth = -1;
   driftTimeWidth = -1;
   touchState = { throttle: 0, brake: 0, steer: 0, handbrake: 0, nitro: 0 };
+  lightsState = '';
   activeTouches = new Set<string>();
 
   constructor(engine: Engine) {
@@ -291,7 +309,7 @@ export class UI {
 
   showScreen(name: MenuScreen): void {
     this.currentScreen = name;
-    for (const id of ['menu', 'modes', 'garage', 'settings', 'stats', 'credits']) {
+    for (const id of ['menu', 'modes', 'events', 'garage', 'settings', 'stats', 'credits']) {
       this.$(`screen-${id}`).classList.toggle('hidden', id !== name);
     }
     if (name === 'none') return;
@@ -304,6 +322,7 @@ export class UI {
     switch (name) {
       case 'menu': this.renderMenu(); break;
       case 'modes': this.renderModes(); break;
+      case 'events': this.renderEvents(); break;
       case 'garage': this.renderGarage(); break;
       case 'settings': this.renderSettings(); break;
       case 'stats': this.renderStats(); break;
@@ -323,8 +342,8 @@ export class UI {
     const engine = this.engine;
     engine.onUnlockAudio();
     // 5.1 UI sound layer: short synthesised blips for menu navigation and customisation.
-    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'pause-settings'].includes(action)) engine.audio.ui(action === 'start' ? 'toggle' : 'click');
-    else if (action && ['quit-menu', 'modes-results', 'back'].includes(action)) engine.audio.ui('back');
+    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'pause-settings', 'start-event', 'set-difficulty'].includes(action)) engine.audio.ui(action === 'start' || action === 'start-event' ? 'toggle' : 'click');
+    else if (action && ['quit-menu', 'modes-results', 'events-results', 'back'].includes(action)) engine.audio.ui('back');
     switch (action) {
       case 'screen': {
         const name = target.dataset.screen as MenuScreen;
@@ -352,6 +371,22 @@ export class UI {
       case 'start': {
         const mode = target.dataset.mode as GameMode;
         if (mode) engine.onStartMode(mode);
+        break;
+      }
+      case 'start-event': {
+        const id = target.dataset.event;
+        if (id) engine.onStartEvent(id as never);
+        break;
+      }
+      case 'set-difficulty': {
+        const val = target.dataset.value;
+        if (val === 'easy' || val === 'medium' || val === 'hard') {
+          engine.settings.game.difficulty = val;
+          engine.onSettingsChanged({ textureChanged: false });
+          if (this.currentScreen === 'events') this.renderEvents();
+          else if (this.currentScreen === 'settings') this.renderSettings();
+          this.toast(`AI DIFFICULTY · ${val.toUpperCase()}`);
+        }
         break;
       }
       case 'weather': {
@@ -421,6 +456,7 @@ export class UI {
       case 'quit-menu': engine.onQuitToMenu(); break;
       case 'retry': engine.onRetry(); break;
       case 'modes-results': engine.onModesFromResults(); break;
+      case 'events-results': engine.onEventsFromResults(); break;
       case 'pause-settings': this.openSettingsFromPause(); break;
       case 'stats-reset': engine.onResetStats(); this.toast('STATISTICS RESET'); break;
       case 'bind': {

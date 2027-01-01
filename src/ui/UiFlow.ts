@@ -3,6 +3,8 @@ import { CHECKPOINT_COUNT, MODE_INFO } from '../game/GameSession';
 import { WEATHER_PRESETS, type WeatherId } from '../config/weather';
 import { getVehicle } from '../config/vehicles';
 import { type ActionName, type GameStats } from '../core/Settings';
+import type { CareerOutcome } from '../game/Career';
+import type { RaceEventDef } from '../game/Events';
 import { formatNumber, formatTime } from '../core/math';
 import { UI, esc } from './UI';
 import type { HudData } from './UI';
@@ -17,7 +19,7 @@ declare module './UI' {
     renderPause(): void;
     closeOverlays(): void;
     hideResults(): void;
-    showResults(result: RunResult, record: boolean, prev: number | null, stats: GameStats): void;
+    showResults(result: RunResult, record: boolean, prev: number | null, stats: GameStats, careerOutcome?: CareerOutcome | null, eventDef?: RaceEventDef | null): void;
     renderResults(): void;
     openSettingsFromPause(): void;
     backFromSettings(): void;
@@ -39,9 +41,23 @@ export const installUiFlow = (): void => {
         <div class="hud-top-left">
           <div class="hud-mode"><span class="hud-accent"></span><div><b id="hud-mode-name">KALDVIK SPRINT</b><small id="hud-mode-tag">STAGE SS1</small></div></div>
           <div class="hud-loc" id="hud-location">KALDVIK PASS, NORDLAND</div>
+          <div class="hud-race-pos hidden" id="hud-race-pos">
+            <small>POSITION</small>
+            <b><span id="hud-pos">1</span><em>/<span id="hud-total">6</span></em></b>
+            <span class="hud-race-name" id="hud-race-name"></span>
+          </div>
         </div>
         <div class="hud-top-center">
           <div class="hud-timer"><span class="hud-label" id="hud-timer-label">TIME</span><b id="hud-timer">00:00.00</b></div>
+          <div class="hud-race-row hidden" id="hud-race-row">
+            <span>CP <b id="hud-race-cp">0/6</b></span>
+            <span>TO GO <b id="hud-race-remain">0 M</b></span>
+            <span>RECORD <b id="hud-race-best">—</b></span>
+          </div>
+          <div id="hud-lights" class="starting-lights hidden" aria-hidden="true">
+            <div class="lamp-row"><i></i><i></i><i></i></div>
+            <span id="hud-lights-label">START LIGHTS</span>
+          </div>
           <div class="hud-progress" id="hud-progress-wrap">
             <div class="hud-progress-track"><div class="hud-progress-fill" id="hud-progress-fill"></div><div class="hud-splits" id="hud-splits"></div></div>
             <div class="hud-progress-labels"><span id="hud-progress-left">START</span><span id="hud-progress-right">SPLIT 0/6</span></div>
@@ -52,7 +68,7 @@ export const installUiFlow = (): void => {
           </div>
         </div>
         <div class="hud-top-right">
-          <div class="hud-chips"><span class="chip" id="hud-weather">OVERCAST</span><span class="chip" id="hud-cam">CHASE</span><span class="chip" id="hud-driver">DRIVER</span></div>
+          <div class="hud-chips"><span class="chip ghost-chip hidden" id="hud-ghost-delta">GHOST —</span><span class="chip" id="hud-weather">OVERCAST</span><span class="chip" id="hud-cam">CHASE</span><span class="chip" id="hud-driver">DRIVER</span></div>
           <pre id="hud-diag" class="diag hidden"></pre>
         </div>
         <div class="hud-bottom-left">
@@ -107,6 +123,7 @@ export const installUiFlow = (): void => {
       </div>
       <section id="screen-menu" class="screen hidden"></section>
       <section id="screen-modes" class="screen hidden"></section>
+      <section id="screen-events" class="screen hidden"></section>
       <section id="screen-garage" class="screen hidden"></section>
       <section id="screen-settings" class="screen hidden"></section>
       <section id="screen-stats" class="screen hidden"></section>
@@ -131,6 +148,7 @@ export const installUiFlow = (): void => {
       this.lastText.delete('chips');
     }
     if (hud.dataset.state !== h.state) hud.dataset.state = h.state;
+    hud.classList.toggle('race-mode', h.raceActive);
     // Cockpit mode uses a slim HUD: the dashboard cluster carries the instruments.
     hud.classList.toggle('minimal', h.camLabel === 'COCKPIT');
     this.setText('hud-mode-name', h.modeName.toUpperCase());
@@ -140,8 +158,26 @@ export const installUiFlow = (): void => {
     this.setText('hud-cam', h.camLabel);
     this.setText('hud-driver', h.driver.toUpperCase());
 
+    // 6.0 competitive race HUD
+    const racePos = this.$('hud-race-pos');
+    racePos.classList.toggle('hidden', !h.raceActive);
+    const raceRow = this.$('hud-race-row');
+    raceRow.classList.toggle('hidden', !h.raceActive);
+    if (h.raceActive) {
+      this.setText('hud-pos', String(h.racePosition));
+      this.setText('hud-total', String(h.totalRacers));
+      this.setText('hud-race-name', h.raceName.toUpperCase());
+      this.setText('hud-race-cp', `${h.checkpointIndex}/${h.checkpointCount}`);
+      this.setText('hud-race-remain', h.remainingM >= 1000 ? `${(h.remainingM / 1000).toFixed(2)} KM` : `${Math.round(h.remainingM)} M`);
+      this.setText('hud-race-best', h.recordTime !== null ? formatTime(h.recordTime) : '—');
+      racePos.classList.toggle('podium', h.racePosition <= 3);
+    }
+
     // Timer / distance readout
-    if (h.mode === 'free') {
+    if (h.raceActive) {
+      this.setText('hud-timer-label', h.mode === 'endless' ? 'RACE TIME · DISTANCE' : 'RACE TIME');
+      this.setText('hud-timer', formatTime(h.timer));
+    } else if (h.mode === 'free') {
       this.setText('hud-timer-label', 'DISTANCE');
       this.setText('hud-timer', `${(h.distanceM / 1000).toFixed(2)} KM`);
     } else if (h.mode === 'checkpoint') {
@@ -169,7 +205,12 @@ export const installUiFlow = (): void => {
       let frac = h.progress;
       let left = 'START';
       let right = 'FINISH';
-      if (h.mode === 'sprint') {
+      if (h.raceActive) {
+        frac = h.progress;
+        left = h.mode === 'endless' ? `${(h.distanceM / 1000).toFixed(2)} KM` : h.raceName.toUpperCase();
+        right = h.mode === 'endless' ? `CP ${h.checkpointIndex}/${h.checkpointCount}` : `CP ${h.checkpointIndex}/${h.checkpointCount}`;
+        if (h.mode === 'sprint') this.renderSplitTicks(h.checkpointIndex); else this.renderSplitTicks(0);
+      } else if (h.mode === 'sprint') {
         right = `SPLIT ${h.splitIndex}/6`;
         this.renderSplitTicks(h.splits.length);
       } else if (h.mode === 'endless') {
@@ -251,7 +292,9 @@ export const installUiFlow = (): void => {
       const ptext = h.pending >= 1 ? `+${formatNumber(h.pending)} IN THE SLIDE` : '';
       this.setText('hud-pending', ptext);
     }
-    if (h.mode === 'drift') {
+    if (h.raceActive) {
+      this.setText('hud-best', h.recordTime !== null ? `EVENT RECORD ${formatTime(h.recordTime)}` : 'EVENT RECORD —');
+    } else if (h.mode === 'drift') {
       this.setText('hud-best', `BEST ${formatNumber(h.bestDrift)}`);
     } else if (h.mode === 'sprint') {
       this.setText('hud-best', h.bestSprint !== null ? `BEST ${formatTime(h.bestSprint)}` : 'NO TIME SET');
@@ -276,10 +319,41 @@ export const installUiFlow = (): void => {
       : 'W/S THROTTLE · BRAKE   A/D STEER   SPACE HANDBRAKE   N NITRO   C CAMERA   L LIGHTS   J FOG   V WIPERS   R RESET   ESC PAUSE';
     this.setText('hud-hints', hintText);
 
+    // 6.0 ghost delta chip (time trial with ghosts enabled)
+    const ghostChip = this.$('hud-ghost-delta');
+    const ghostShow = h.mode === 'timetrial' && h.ghostEnabled;
+    ghostChip.classList.toggle('hidden', !ghostShow);
+    if (ghostShow) {
+      const live = h.ghostActive && h.ghostDelta !== null && Number.isFinite(h.ghostDelta);
+      const delta = live ? (h.ghostDelta as number) : 0;
+      this.setText('hud-ghost-delta', live ? `GHOST ${delta <= 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)}S` : 'GHOST —');
+      ghostChip.classList.toggle('ahead', live && delta < -0.005);
+      ghostChip.classList.toggle('behind', live && delta > 0.005);
+    }
+
+    // 6.0 starting lights: three red lamps during the countdown, green at GO.
+    const lights = this.$('hud-lights');
+    const showLights = h.raceActive && (h.state === 'countdown' || (h.state === 'running' && h.timer < 0.9));
+    lights.classList.toggle('hidden', !showLights);
+    if (showLights) {
+      const go = h.state === 'running';
+      const lit = go ? 3 : Math.min(3, Math.max(1, Math.ceil(h.countdown / 0.8)));
+      const key = `${go ? 1 : 0}-${lit}`;
+      if (this.lightsState !== key) {
+        this.lightsState = key;
+        lights.classList.toggle('go', go);
+        lights.querySelectorAll('.lamp-row i').forEach((lamp, i) => lamp.classList.toggle('lit', i < lit));
+        this.setText('hud-lights-label', go ? 'GO' : 'START LIGHTS');
+      }
+    } else if (this.lightsState !== '') {
+      this.lightsState = '';
+      lights.classList.remove('go');
+    }
+
     // Countdown
     const cd = this.$('hud-countdown');
     if (h.state === 'countdown' && h.countdown > 0) {
-      const num = String(Math.max(1, Math.ceil(h.countdown / 0.8)));
+      const num = String(Math.min(3, Math.max(1, Math.ceil(h.countdown / 0.8))));
       if (this.countdownValue !== num) {
         this.countdownValue = num;
         cd.textContent = num;
@@ -372,11 +446,13 @@ export const installUiFlow = (): void => {
     this.root.classList.remove('overlay-open');
   };
 
-  UI.prototype.showResults = function (this: UI, result: RunResult, record: boolean, prev: number | null, stats: GameStats): void {
+  UI.prototype.showResults = function (this: UI, result: RunResult, record: boolean, prev: number | null, stats: GameStats, careerOutcome: CareerOutcome | null = null, eventDef: RaceEventDef | null = null): void {
     this.lastResult = result;
     this.lastResultRecord = record;
     this.lastResultPrev = prev;
     this.lastResultStats = stats;
+    this.lastCareerOutcome = careerOutcome;
+    this.lastEventDef = eventDef;
     this.resultsOpen = true;
     this.pauseOpen = false;
     this.renderResults();
@@ -460,13 +536,59 @@ export const installUiFlow = (): void => {
         { label: 'WEATHER', value: (WEATHER_PRESETS[r.weather as WeatherId]?.name ?? r.weather).toUpperCase() },
       ];
     }
+    const careerOutcome = this.lastCareerOutcome;
+    const eventDef = this.lastEventDef;
+    if (r.race && r.raceEntries && r.raceEntries.length > 0) {
+      const entries = r.raceEntries;
+      const total = r.totalRacers ?? entries.length;
+      const pos = r.position ?? total;
+      const finished = r.finished && r.reason === 'finish';
+      kicker = `${eventDef ? eventDef.name.toUpperCase() : 'COMPETITIVE RACE'} · ${total} CARS`;
+      title = finished ? (pos === 1 ? 'VICTORY' : pos <= 3 ? 'PODIUM FINISH' : 'RACE COMPLETE') : 'RACE ENDED EARLY';
+      mainLabel = 'RACE POSITION';
+      mainVal = `P${pos}`;
+      mainUnit = ` / ${total}`;
+      secondary = [
+        { label: 'RACE TIME', value: formatTime(r.time) },
+        { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
+        { label: 'CHECKPOINTS', value: `${r.splits.length} / ${Math.max(r.splits.length, eventDef?.mode === 'endless' ? Math.floor((eventDef.distanceM || 3000) / 500) : 6)}` },
+      ];
+      const rows = entries.map((e) => {
+        const car = getVehicle(e.vehicleId);
+        const timeStr = e.finished && e.time !== null
+          ? formatTime(e.time)
+          : `+${e.gapM >= 1000 ? `${(e.gapM / 1000).toFixed(2)} KM` : `${Math.round(e.gapM)} M`}`;
+        return `<div class="cls-row${e.isPlayer ? ' player' : ''}">
+          <span class="cls-pos">P${e.position}</span>
+          <span class="cls-name">${esc(e.name)}<small>${esc(car.brand)} ${esc(car.name)}${e.personality ? ` · ${esc(e.personality.toUpperCase())}` : ''}</small></span>
+          <span class="cls-time${e.finished ? ' done' : ''}">${timeStr}</span>
+        </div>`;
+      }).join('');
+      let careerHtml = '';
+      if (careerOutcome && eventDef) {
+        const status = careerOutcome.completed ? (careerOutcome.firstCompletion ? 'FIRST COMPLETE' : 'COMPLETED') : 'OBJECTIVE NOT MET';
+        careerHtml = `<div class="career-result ${careerOutcome.completed ? 'done' : 'missed'}">
+          <div class="cr-head"><small>EVENT OBJECTIVE</small><b>${esc(eventDef.objective.toUpperCase())}</b><span>${status}</span></div>
+          <div class="cr-rewards">
+            <span class="cr-xp">+${careerOutcome.xpGained} XP</span>
+            <span>DRIVER LEVEL ${careerOutcome.levelAfter}${careerOutcome.leveledUp ? ' · LEVEL UP!' : ''}</span>
+            ${careerOutcome.newRecord ? '<span class="cr-record">★ EVENT RECORD</span>' : ''}
+          </div>
+        </div>`;
+      }
+      extraHtml = `<div class="cls-head"><span>POS</span><span>DRIVER</span><span>TIME / GAP</span></div>
+        <div class="cls-table">${rows}</div>${careerHtml}`;
+    }
+
     let prevLine = '';
     const fmtPrev = (v: number): string => (r.mode === 'sprint' || r.mode === 'timetrial' ? formatTime(v) : r.mode === 'checkpoint' ? `${v} GATES` : r.mode === 'endless' ? `${formatNumber(v)} M` : `${formatNumber(v)} PTS`);
     const timedMode = r.mode === 'sprint' || r.mode === 'timetrial';
     const validRun = !timedMode || (r.finished && r.reason === 'finish');
-    if (record && prev !== null) prevLine = `PREVIOUS BEST ${fmtPrev(prev)}`;
-    else if (record) prevLine = 'FIRST RESULT RECORDED';
-    else if (prev !== null && r.mode !== 'free' && validRun) prevLine = `PERSONAL BEST ${fmtPrev(prev)}`;
+    if (!r.race) {
+      if (record && prev !== null) prevLine = `PREVIOUS BEST ${fmtPrev(prev)}`;
+      else if (record) prevLine = 'FIRST RESULT RECORDED';
+      else if (prev !== null && r.mode !== 'free' && validRun) prevLine = `PERSONAL BEST ${fmtPrev(prev)}`;
+    }
 
     const car = getVehicle(r.vehicleId);
     this.$('results-layer').innerHTML = `
@@ -484,8 +606,10 @@ export const installUiFlow = (): void => {
         </div>
         ${extraHtml}
         <div class="res-actions">
-          <button class="btn-primary" data-action="retry">RETRY ${esc(info.name.toUpperCase())} <span>›</span></button>
-          <button class="btn-secondary" data-action="modes-results">CHANGE MODE</button>
+          <button class="btn-primary" data-action="retry">RETRY ${esc((eventDef ? eventDef.name : info.name).toUpperCase())} <span>›</span></button>
+          ${eventDef
+            ? '<button class="btn-secondary" data-action="events-results">RACE EVENTS</button>'
+            : '<button class="btn-secondary" data-action="modes-results">CHANGE MODE</button>'}
           <button class="btn-ghost" data-action="quit-menu">MENU</button>
         </div>
       </div>`;

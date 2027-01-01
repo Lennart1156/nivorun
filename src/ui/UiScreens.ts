@@ -7,6 +7,9 @@ import {
   CUSTOM_PAINTS, SPOILER_OPTIONS, SPLITTER_OPTIONS, SKIRT_OPTIONS, DIFFUSER_OPTIONS, EXHAUST_OPTIONS,
   TINT_OPTIONS, HEADLIGHT_OPTIONS, UNDERGLOW_OPTIONS, PLATE_OPTIONS, configStats, type CustomizationState,
 } from '../config/customization';
+import { EVENTS, EVENT_ORDER, eventUnlocked } from '../game/Events';
+import { eventRecordFor, levelForXp, xpProgress } from '../game/Career';
+import { DIFFICULTY_ORDER, DIFFICULTIES } from '../game/Difficulty';
 import { formatNumber, formatTime } from '../core/math';
 import { UI, ACTION_LABELS, keyLabel, esc, fmtPct, fmtNum2, QUALITY_LABELS, FINISH_LABELS, WEATHER_GLYPHS, MODE_ORDER } from './UI';
 
@@ -16,6 +19,7 @@ declare module './UI' {
     renderMenu(): void;
     weatherStrip(ctx: 'menu' | 'game'): string;
     renderModes(): void;
+    renderEvents(): void;
     renderGarage(): void;
     settingRow(label: string, control: string, hint?: string): string;
     range(path: string, min: number, max: number, step: number, value: number, fmt: (v: number) => string): string;
@@ -61,10 +65,11 @@ export const installUiScreens = (): void => {
           <p class="menu-sub">Three original machines. One ice-bound mountain pass. A browser rally simulator with raycast suspension, snow tyres and a road that fights back.</p>
           <nav class="menu-nav">
             <button class="nav-btn primary" data-action="screen" data-screen="modes"><span>01</span><b>RALLY</b><i>SPRINT · TIME TRIAL · CHECKPOINT · DRIFT · FREE</i></button>
-            <button class="nav-btn" data-action="screen" data-screen="garage"><span>02</span><b>GARAGE</b><i>${esc(car.brand)} ${esc(car.name)} · CUSTOMISE</i></button>
-            <button class="nav-btn" data-action="screen" data-screen="settings"><span>03</span><b>SETTINGS</b><i>GRAPHICS · AUDIO · CONTROLS</i></button>
-            <button class="nav-btn" data-action="screen" data-screen="stats"><span>04</span><b>STATISTICS</b><i>${best.sprintBest !== null ? `SPRINT BEST ${formatTime(best.sprintBest)}` : 'NO RUNS RECORDED YET'}</i></button>
-            <button class="nav-btn" data-action="screen" data-screen="credits"><span>05</span><b>CREDITS</b><i>ASSETS · LICENCES · TECHNOLOGY</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="events"><span>02</span><b>RACE EVENTS</b><i>AI RIVALS · GHOST · CAREER · LV ${levelForXp(e.career.xp)}</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="garage"><span>03</span><b>GARAGE</b><i>${esc(car.brand)} ${esc(car.name)} · CUSTOMISE</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="settings"><span>04</span><b>SETTINGS</b><i>GRAPHICS · AUDIO · CONTROLS</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="stats"><span>05</span><b>STATISTICS</b><i>${best.sprintBest !== null ? `SPRINT BEST ${formatTime(best.sprintBest)}` : 'NO RUNS RECORDED YET'}</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="credits"><span>06</span><b>CREDITS</b><i>ASSETS · LICENCES · TECHNOLOGY</i></button>
           </nav>
         </div>
         <div class="menu-foot">
@@ -126,7 +131,69 @@ export const installUiScreens = (): void => {
               <button class="${e.settings.controls.transmission === 'manual' ? 'active' : ''}" data-action="set-transmission" data-value="manual">MANUAL</button>
             </div>
           </div>
+          <div class="opt-block compact">
+            <div class="opt-head"><span>RACE EVENTS</span><small>6 competitive challenges · AI rivals · ghost car</small></div>
+            <button class="btn-primary" data-action="screen" data-screen="events">OPEN RACE EVENTS <span>›</span></button>
+          </div>
         </div>
+      </div>`;
+  };
+
+  UI.prototype.renderEvents = function (this: UI): void {
+    const e = this.engine;
+    const career = e.career;
+    const level = levelForXp(career.xp);
+    const prog = xpProgress(career.xp);
+    const curDiff = e.settings.game.difficulty;
+    const diffBtns = DIFFICULTY_ORDER.map((id) => {
+      const d = DIFFICULTIES[id];
+      return `<button class="diff-btn ${id === curDiff ? 'active' : ''}" data-action="set-difficulty" data-value="${id}">
+        <b>${d.name.toUpperCase()}</b><small>PACE ${Math.round(d.pace * 100)}% · MISTAKES ${d.mistakes.toFixed(1)}×</small>
+      </button>`;
+    }).join('');
+    const cards = EVENT_ORDER.map((id, i) => {
+      const ev = EVENTS[id];
+      const rec = eventRecordFor(career, id);
+      const unlocked = eventUnlocked(ev, career);
+      let recordText = '— — —';
+      if (ev.mode === 'drift') recordText = rec.bestScore > 0 ? `${formatNumber(rec.bestScore)} PTS` : '— — —';
+      else if (rec.bestPosition !== null && rec.bestTime !== null) recordText = `P${rec.bestPosition} · ${formatTime(rec.bestTime)}`;
+      else if (rec.bestPosition !== null) recordText = `P${rec.bestPosition}`;
+      else if (rec.bestTime !== null) recordText = formatTime(rec.bestTime);
+      const recTag = ev.mode === 'drift' ? 'BEST SCORE' : ev.mode === 'timetrial' ? 'LAP RECORD' : 'BEST FINISH';
+      const status = rec.completed ? 'COMPLETED' : unlocked ? 'OPEN' : `LOCKED · LV ${ev.unlockLevel}`;
+      return `<article class="event-card ${unlocked ? '' : 'locked'} ${rec.completed ? 'done' : ''}" style="--accent:${ev.accent}" data-event="${id}">
+        <div class="event-top"><span class="event-num">E${i + 1}</span><span class="event-tag">${esc(ev.tagline)}</span></div>
+        <h3>${esc(ev.name.toUpperCase())}</h3>
+        <p>${esc(ev.description)}</p>
+        <div class="event-objective"><small>OBJECTIVE</small><b>${esc(ev.objective)}</b></div>
+        <div class="event-meta">
+          <div><small>AI DIFFICULTY</small><b>${DIFFICULTIES[ev.difficulty].name.toUpperCase()}</b></div>
+          <div><small>${recTag}</small><b>${recordText}</b></div>
+          <div><small>REWARD</small><b>+${ev.xp} XP</b></div>
+        </div>
+        <div class="event-foot">
+          <span class="event-status">${status}</span>
+          <button class="btn-primary event-start" data-action="start-event" data-event="${id}" ${unlocked ? '' : 'disabled'}>${unlocked ? 'START EVENT' : `UNLOCK AT LEVEL ${ev.unlockLevel}`} <span>›</span></button>
+        </div>
+      </article>`;
+    }).join('');
+    this.$('screen-events').innerHTML = `
+      ${this.screenHead('COMPETITIVE', 'RACE EVENTS', `<div class="head-car"><small>DRIVER LEVEL ${level}</small><b>${career.xp} XP</b><span>${prog.into} / ${prog.need} XP to next level</span></div>`)}
+      <div class="events-layout">
+        <div class="events-top">
+          <div class="opt-block">
+            <div class="opt-head"><span>AI DIFFICULTY</span><small>Changes driver behaviour only — planning, corner use, mistakes and avoidance. Never vehicle physics.</small></div>
+            <div class="diff-row">${diffBtns}</div>
+          </div>
+          <div class="events-career-mini">
+            <small>DRIVER PROGRESS</small>
+            <div class="xp-bar"><i style="width:${Math.max(2, Math.round((prog.into / Math.max(1, prog.need)) * 100))}%"></i></div>
+            <span>LEVEL ${level} · ${Math.round((prog.into / Math.max(1, prog.need)) * 100)}%</span>
+            <span>RACES ${career.stats.finishes} · WINS ${career.stats.wins} · PODIUMS ${career.stats.podiums}</span>
+          </div>
+        </div>
+        <div class="events-grid">${cards}</div>
       </div>`;
   };
 
@@ -373,9 +440,11 @@ export const installUiScreens = (): void => {
           <h3>DRIVER &amp; WEATHER</h3>
           <div class="set-grid">
             ${this.settingRow('Driver name', `<input type="text" class="text-input" data-path="game.driverName" data-kind="text" maxlength="14" value="${esc(e.settings.game.driverName)}" spellcheck="false">`, 'Shown on the HUD')}
-            ${this.settingRow('Default weather', this.select('game.weather', e.weather.id, WEATHER_ORDER.map((id) => ({ v: id, l: WEATHER_PRESETS[id].name }))), 'Can also be switched live from the pause menu')}
+            ${this.settingRow('Default weather', this.select('game.weather', e.settings.game.weather, WEATHER_ORDER.map((id) => ({ v: id, l: WEATHER_PRESETS[id].name }))), 'Can also be switched live from the pause menu')}
+            ${this.settingRow('AI difficulty', this.select('game.difficulty', e.settings.game.difficulty, DIFFICULTY_ORDER.map((id) => ({ v: id, l: `${DIFFICULTIES[id].name} · pace ${Math.round(DIFFICULTIES[id].pace * 100)}%` }))), 'AI race opponents: behaviour, not physics')}
+            ${this.settingRow('Ghost car', this.toggle('game.ghosts', e.settings.game.ghosts), 'Show your best clean lap ghost in time trial')}
           </div>
-          <p class="settings-note">Weather changes grip, fog, cloud cover, snowfall density and lighting. Heavy snow cuts grip to 82% and fills the air with snow; polar clear restores full grip with crisp low-sun shadows.</p>
+          <p class="settings-note">Weather changes grip, fog, cloud cover, snowfall density and lighting. Heavy snow cuts grip to 82% and fills the air with snow; polar clear restores full grip with crisp low-sun shadows. AI difficulty changes how drivers plan corners, use grip, make mistakes and avoid traffic — never their car's power or grip.</p>
         </div>`;
     }
 
@@ -394,10 +463,43 @@ export const installUiScreens = (): void => {
 
   UI.prototype.renderStats = function (this: UI): void {
     const st = this.engine.stats;
+    const career = this.engine.career;
+    const prog = xpProgress(career.xp);
     const fmtSprint = st.sprintBest !== null ? formatTime(st.sprintBest) : '— — —';
+    const rs = career.stats;
+    const eventCards = EVENT_ORDER.map((id) => {
+      const ev = EVENTS[id];
+      const rec = eventRecordFor(career, id);
+      const unlocked = eventUnlocked(ev, career);
+      let best = '— — —';
+      if (ev.mode === 'drift') best = rec.bestScore > 0 ? `${formatNumber(rec.bestScore)} PTS` : '— — —';
+      else if (rec.bestPosition !== null && rec.bestTime !== null) best = `P${rec.bestPosition} · ${formatTime(rec.bestTime)}`;
+      else if (rec.bestTime !== null) best = formatTime(rec.bestTime);
+      else if (rec.bestPosition !== null) best = `P${rec.bestPosition}`;
+      return `<div class="career-event ${rec.completed ? 'done' : ''} ${unlocked ? '' : 'locked'}" style="--accent:${ev.accent}">
+        <span class="ce-state">${rec.completed ? '✓ COMPLETED' : unlocked ? 'OPEN' : `LOCKED LV ${ev.unlockLevel}`}</span>
+        <b>${esc(ev.name.toUpperCase())}</b>
+        <small>${esc(ev.objective)}</small>
+        <div class="ce-foot"><span>${best}</span><span>${rec.runs} RUN${rec.runs === 1 ? '' : 'S'}</span></div>
+      </div>`;
+    }).join('');
     this.$('screen-stats').innerHTML = `
       ${this.screenHead('CAREER', 'STATISTICS', `<button class="btn-ghost" data-action="stats-reset">RESET STATISTICS</button>`)}
       <div class="stats-layout">
+        <div class="career-panel">
+          <div class="career-level">
+            <div class="cl-badge"><small>DRIVER LEVEL</small><b>${levelForXp(career.xp)}</b></div>
+            <div class="cl-bar"><div class="cl-line"><b>${career.xp} XP TOTAL</b><span>${prog.into} / ${prog.need} XP TO LEVEL ${prog.level + 1}</span></div><div class="xp-bar"><i style="width:${Math.max(2, Math.round((prog.into / Math.max(1, prog.need)) * 100))}%"></i></div></div>
+          </div>
+          <div class="career-stats">
+            <div><small>RACE STARTS</small><b>${rs.starts}</b></div>
+            <div><small>FINISHES</small><b>${rs.finishes}</b></div>
+            <div><small>WINS</small><b>${rs.wins}</b></div>
+            <div><small>PODIUMS</small><b>${rs.podiums}</b></div>
+            <div><small>BEST FINISH</small><b>${rs.bestPosition !== null ? `P${rs.bestPosition}` : '— — —'}</b></div>
+          </div>
+          <div class="career-events">${eventCards}</div>
+        </div>
         <div class="stats-hero">
           <div class="stat-card big"><small>KALDVIK SPRINT · PERSONAL BEST</small><b>${fmtSprint}</b><span>${st.sprintBest !== null ? `${esc(WEATHER_PRESETS[st.sprintBestWeather as WeatherId]?.name ?? st.sprintBestWeather ?? '')} · 1.70 km stage` : 'Complete a clean sprint to set a time'}</span></div>
           <div class="stat-card big"><small>DISTANCE CHALLENGE · LONGEST RUN</small><b>${st.endlessBest > 0 ? `${formatNumber(st.endlessBest)} <em>M</em>` : '— — —'}</b><span>${st.endlessBest > 0 ? `${(st.endlessBest / 1000).toFixed(2)} km of procedurally built road` : 'No run recorded yet'}</span></div>
