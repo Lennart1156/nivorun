@@ -1,0 +1,149 @@
+name: Release NIVORUN
+
+# Publishes a GitHub Release for a version tag (v6.1.0, v6.2.0, ...).
+# The tag must match package.json, src/version.ts and CHANGELOG.md. The workflow never
+# overwrites an existing release; it stops with an error instead.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Verify, build, package and publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout the tagged commit
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check the tag matches package.json, src/version.ts and CHANGELOG.md
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          SRC="$(grep -oE "NIVORUN_VERSION = '[^']+'" src/version.ts | cut -d"'" -f2)"
+          echo "tag=$GITHUB_REF_NAME version=$VERSION package.json=$PKG src=$SRC"
+          if [ "$VERSION" != "$PKG" ]; then echo "::error::Tag version $VERSION does not match package.json $PKG"; exit 1; fi
+          if [ "$VERSION" != "$SRC" ]; then echo "::error::Tag version $VERSION does not match src/version.ts $SRC"; exit 1; fi
+          if ! grep -qE "^## \[${VERSION}\]" CHANGELOG.md; then echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Refuse to overwrite an existing release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            echo "::error::Release $GITHUB_REF_NAME already exists. Releases are never overwritten."
+            exit 1
+          fi
+
+      - name: Install dependencies (npm ci from committed lockfile)
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: TypeScript check
+        run: npm run typecheck
+
+      - name: ESLint
+        run: npm run lint
+
+      - name: Unit tests
+        id: unit
+        run: npm test
+
+      - name: Browser smoke test
+        id: smoke
+        run: npm run test:e2e
+
+      - name: Competitive race, ghost and career browser test
+        id: race
+        run: npm run test:race
+
+      - name: Road corridor visual audit
+        id: corridor
+        run: npm run test:corridor
+
+      - name: Long-distance Endless Rally browser drive
+        id: long
+        run: npm run test:long
+
+      - name: Production build
+        run: npm run build
+
+      - name: Package web build, checksum and build info
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          ZIP="nivorun-web-v${VERSION}.zip"
+          (cd dist && zip -r -q "../${ZIP}" .)
+          sha256sum "${ZIP}" > "nivorun-web-v${VERSION}.sha256"
+          {
+            echo "NIVORUN v${VERSION} — web build"
+            echo "Version: ${VERSION}"
+            echo "Tag: ${GITHUB_REF_NAME}"
+            echo "Commit: ${GITHUB_SHA}"
+            echo "Build date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Build type: production (vite build, base /nivorun/)"
+            echo "Workflow: .github/workflows/release.yml (run ${GITHUB_RUN_ID})"
+            echo "Node: $(node --version)"
+            echo "Tests: typecheck PASS, lint PASS, unit PASS, browser smoke PASS, race/ghost/career PASS, road corridor PASS, long drive PASS"
+            echo "Contents: static web build (index.html, assets/) — serve over HTTP(S); no server code"
+          } > BUILD_INFO.txt
+          cat BUILD_INFO.txt
+          sha256sum -c "nivorun-web-v${VERSION}.sha256"
+
+      - name: Extract release notes from CHANGELOG.md
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          awk -v ver="$VERSION" '
+            $0 ~ "^## \\[" ver "\\]" { printing = 1; next }
+            printing && /^## \[/ { exit }
+            printing { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then echo "::error::Release notes are empty"; exit 1; fi
+          cat release-notes.md
+
+      - name: Publish GitHub Release with assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" \
+            "nivorun-web-v${VERSION}.zip" \
+            "nivorun-web-v${VERSION}.sha256" \
+            "BUILD_INFO.txt" \
+            --title "NIVORUN v${VERSION}" \
+            --notes-file release-notes.md \
+            --verify-tag
+
+      - name: Upload test screenshots and reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-e2e-screenshots
+          path: shots/
+          if-no-files-found: warn
+          retention-days: 14
