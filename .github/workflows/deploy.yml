@@ -48,6 +48,9 @@ jobs:
       - name: Browser end-to-end tests against the production build
         run: npm run test:e2e
 
+      - name: Race 6.0 competitive AI, ghost and career browser tests
+        run: npm run test:race
+
       - name: Road corridor visual audit (no vegetation on the carriageway)
         run: npm run test:corridor
 
