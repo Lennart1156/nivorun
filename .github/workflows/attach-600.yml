@@ -46,6 +46,7 @@ jobs:
       - name: Upload assets to existing v6.0.0 release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: Lennart1156/nivorun
         shell: bash
         run: |
           set -uo pipefail
@@ -72,6 +73,7 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: Lennart1156/nivorun
         shell: bash
         run: |
           set -euo pipefail
