@@ -7,7 +7,7 @@
     const fo = { x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0, surface: 'packed_snow', s: 0, tx: 0, tz: 0, rx: 0, rz: 0 };
     const startS = session.s;
     let off = 0, maxLat = 0;
-    for (let i = 0; i < 160 && session.state === 'countdown'; i++) session.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    for (let i = 0; i < 260 && session.state === 'countdown'; i++) session.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
     for (let i = 0; i < 60 * maxSeconds; i++) {
       if (session.state !== 'running') break;
       if (stopDist && session.s - startS >= stopDist) break;
@@ -27,7 +27,7 @@
   window.__driftRun = (session) => {
     const s = session, v = s.vehicle;
     const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
-    for (let i = 0; i < 160 && s.state === 'countdown'; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
+    for (let i = 0; i < 260 && s.state === 'countdown'; i++) s.update(1 / 60, { throttle: 0, brake: 0, steer: 0, handbrake: 0 });
     // Handbrake-initiated left donuts, a short acceleration to regain speed, then repeat.
     let t = 0, peakSlip = 0, phase = 'accel', tAcc = 0, tDrift = 0;
     while (s.state === 'running' && t < 30) {
