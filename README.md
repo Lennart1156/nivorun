@@ -103,6 +103,51 @@ All three cars remain original fictional designs.
 - **World:** instanced reflective road markers and roadside lamp posts are added to every road
   chunk, always outside the drivable lane (`ROAD_HALF_WIDTH + 0.5 m` and further).
 
+### NIVORUN 6.0 — competitive racing, advanced AI and ghost system
+- **AI opponents (real cars, real physics):** every AI car is a full `VehiclePhysics` body with a
+  `CarVisual` model in the same Rapier world as the player. They follow the actual generated road
+  (the endless road in Long Distance), read curvature ahead, brake for tight corners, accelerate
+  on straights, overtake with side clearance, avoid the cars around them and recover after a
+  mistake or a collision. Decisions (steering target, target speed, lane, overtake, avoidance,
+  nitro, recovery) refresh at 10 Hz; steering/brake output is smoothed every physics step.
+- **Personalities and difficulty:** Balanced (consistent, moderate aggression), Aggressive
+  (later braking, overtakes, calculated risks), Technical (smooth, precise, strong in poor grip)
+  and Beginner (slower, wider lines, more mistakes). Easy / Medium / Hard change planning
+  horizon, corner-speed use, mistake rate, reaction time and avoidance margin — never engine
+  power, grip or any vehicle physics value. Difficulty is selected on the Events screen or in
+  Settings → Game and saved with the settings.
+- **AI vehicles reuse `CarVisual`:** wheel spin, steering angle, suspension travel, brake lights
+  and brake-disc glow, exhaust flames and nitro effects, per-driver team paint, and night
+  headlights through a beams-only mode (emissive lamps plus additive beam cones, no extra
+  SpotLights per opponent). No separate AI rendering system.
+- **Race system:** staggered 6-car starting grid (player starts P4 on the grid), 3.2 s countdown
+  with start lights, race timer, split checkpoints (Sprint: 6; Long Distance: every 500 m),
+  live position calculated from actual road progress, finished state and finish time, finish
+  line, full classification with gaps (laps/massive time gaps shown as distance for cars still
+  on the road), results screen with objective and rewards, and race restart (`RETRY`).
+- **Running together:** contact between the player and AI (and AI/AI) is real Rapier collision;
+  shared-world contact-force events feed impact feedback with a per-car cooldown, AI drivers
+  keep side clearance, brake/steer around cars ahead and get personality/difficulty-dependent
+  recovery when a car is beached or stuck.
+- **Racing HUD:** position and total cars, checkpoint count, distance remaining, race timer,
+  event record / personal best, progress bar, start-light panel and countdown, a ghost delta
+  chip, plus the existing speed, gear, RPM and nitro cluster. Adapts down to 390 px mobile and
+  the minimal cockpit HUD.
+- **Events and career:** six events reuse existing modes — **Kaldvik Short Sprint** (sprint,
+  Winter Day, 5 AI, podium), **Kaldvik Time Trial** (clean-lap time trial with ghost), **Frozen
+  Lake Drift Competition** (drift, 15 000 pts), **Long Distance Rally** (endless, 3.0 km, 5 AI),
+  **Technical Mountain Race** (sprint in Snowfall, 5 AI, podium 2), **Night Race** (sprint in
+  Kaldvik After Dark, 5 AI, podium 3). Each has objectives, personal records, XP rewards and a
+  driver-level unlock (L1–L5). Career save `nivorun.career.v1`: XP, level, stats, per-event
+  runs/completions/best time/position/score/XP, with validation and migration; solo records are
+  kept separate from race results.
+- **Time-trial ghost:** records position, rotation, speed and road station at 20 Hz from real
+  physics; saves the best **clean** lap in `nivorun.ghosts.v1` (versioned, migrated); replays
+  with deterministic timestamp interpolation (linear position/speed, quaternion slerp); the
+  `GhostVisual` is a translucent ice-blue `CarVisual` with no physics body and no collider; a
+  GHOST ±s chip compares against the personal record; ghosts can be switched off/on live in
+  Settings → Game or Pause.
+
 ### NIVORUN 5.0 realism pass
 - **Cars:** LED daytime running light strips (Vargen R-7, Nordkapp S), denser grilles with vertical
   bars and centre emblems, lower intake slats, accent splitter lips, tail-light bars and rear
@@ -262,10 +307,12 @@ npm run dev        # http://localhost:3004
 | `npm run lint` | ESLint over `src` and `tests` |
 | `npm test` | Vitest unit tests (physics + road path) |
 | `npm run test:e2e` | Browser smoke test (needs Playwright + Chromium; starts its own preview server) |
+| `npm run test:race` | NIVORUN 6.0 browser E2E: events, AI grid/race, overtake, results/career, restart, ghost record/replay/toggle, reload, Long Distance, mobile |
+| `npm run test:perf` | NIVORUN 6.0 informational performance probe (6-car race vs solo step cost, headless frame interval) → `shots/perf60-report.json` |
 | `npm run test:corridor` | Road-corridor visual pixel audit along Kaldvik Pass (driver + overhead views, needs a production build) |
 | `npm run test:long` | Long-distance Endless Rally browser drive to 20 km with screenshots and support/chunk checks (~5-8 min on software GL) |
 
-### Unit tests (`tests/` — 69 tests in 9 files)
+### Unit tests (`tests/` — 124 tests in 14 files)
 - `physics.test.ts` (8 tests) — real Rapier + `VehiclePhysics` simulations: settling on the
   suspension at rest; acceleration, gear shifts and braking to a stop; left/right steering yaw
   response; rotation under handbrake + steering; surface grip ordering (asphalt > packed snow >
@@ -307,8 +354,28 @@ npm run dev        # http://localhost:3004
   support loss, no station jumps), and a road descending below -45 m where the car stays
   supported (the old absolute `y < -30` floor would have reset it).
 
-### Browser smoke test (`e2e/smoke.mjs` — 39 checks)
-Drives the **production build** in headless Chromium and checks 39 behaviours end-to-end: live
+- `nitro.test.ts` (8 tests) — nitro state machine (drain, cut-out, recharge delay, minimum
+  re-arm, throttle/gear permission) and nitro in real `VehiclePhysics` simulations (extra
+  acceleration, finite tank, no reverse/coast boost, reset clears it), plus exhaust-tip anchors.
+- `dirt.test.ts` (4 tests) — rally dirt/snow decal atlas layout, patch clearance from the wheel
+  arches, body-hugging placement and merged two-sided ribbon mesh per car.
+- `regression.test.ts` (7 tests) — persistence regressions (nullable sprint records, corrupt
+  values, graphics/camera sanitising), touch-input releases, nitro HUD/audio flags, and camera
+  mode blends with chase-boom ground clearance.
+- `customization.test.ts` (9 tests) — 5.1 customisation catalogue sanitising, 3D option lines,
+  localStorage round-trips, legacy configs, tuning preview values, clean Time Trial records and
+  Checkpoint Challenge records, six working modes, legacy stats migration.
+- `competition.test.ts` (23 tests) — 6.0: four AI personalities and Easy/Medium/Hard profiles
+  (behaviour fields only, no physics fields), corner-speed planning and braking before bends,
+  pure-pursuit steering, overtaking/safe following/lane choice, countdown hold and finish
+  behaviour; staggered grid and live position ranking; ghost 20 Hz recording, dirty-run
+  rejection, deterministic interpolation, delta vs the ghost, save sanitising/migration and
+  best-only persistence; six events with objectives/rewards/unlocks, completion evaluation,
+  XP/level thresholds, career result application, solo event records and legacy career/stat
+  migration; settings difficulty/ghost validation and persistence.
+
+### Browser smoke test (`e2e/smoke.mjs` — 47 checks)
+Drives the **production build** in headless Chromium and checks 47 behaviours end-to-end: live
 menu preview, WebGL2 initialisation and relative asset URLs, garage switching all three cars and
 customising paint / finish / wheel style / wheel colour, pearl finish and physical PBR glass,
 the weather buttons (incl. Kaldvik After Dark and Polar Night), full sprint with splits and
@@ -455,5 +522,14 @@ as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The
 - Synchronous npm 11 `npm install` without a lockfile failed in CI with `edgesOut`. The fix is a
   committed `package-lock.json` generated on Node 22 plus `npm ci`; no npm version upgrade is
   needed in the workflow.
-- Multiplayer, ghost replays and saving control presets in the cloud are not part of the game.
+- Multiplayer and cloud saves are not part of the game; ghosts and career data live in browser
+  `localStorage`.
+- Ghosts are recorded only for clean Time Trial laps (solo Time Trial mode or the Time Trial
+  event). Sprint, Drift, Endless and AI races do not record ghosts.
+- AI pace is changed only through behaviour, not per-car handicaps. The Technical driver's
+  Fjelldal 240 RS (RWD) can lose more time in low grip than the AWD/FWD cars, and a heavily
+  disrupted AI car can finish far behind; the classification shows its real distance gap.
+- The 6.0 browser E2E (`npm run test:race`) runs at `low` quality on software GL because a
+  `medium` frame took longer than the HUD update timeout in this environment; the 60 FPS target
+  remains unverified without a hardware GPU.
 - The three cars are fictional and tuned for fun and feel, not exact replicas of any real vehicle.

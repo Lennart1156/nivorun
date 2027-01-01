@@ -1475,3 +1475,132 @@ exterior with the cockpit kept) remains possible on request.
   side skirt.
 - No imported GLB car (G.5); KTX2 / Meshopt still not applicable (no glTF mesh, no image textures).
 - Pines, mountain faces, alpha cards and GPU frame-rate measurement: unchanged from Part F.
+
+---
+
+# Part H — NIVORUN 6.0 competitive racing, advanced AI and ghost system
+
+Status: **6.0 delivered** — AI opponents, races, events, career, racing HUD and the time-trial
+ghost work in the production build. All captures and numbers in this part come from the local
+cloud VM (headless Chromium, software GL / SwiftShader, 2 CPU threads). **No hardware GPU was
+available; no 60 FPS claim is made.**
+
+## H.1 Scope
+
+| Area | Delivered |
+| --- | --- |
+| AI drivers | `AIDriver.ts`: road-curvature planning, corner-speed target, braking before bends, pure-pursuit steering, overtaking/lane choice, avoidance, mistakes, recovery, 10 Hz decisions; personalities Balanced, Aggressive, Technical, Beginner; Easy / Medium / Hard behaviour profiles |
+| AI vehicles | Real `VehiclePhysics` bodies and `CarVisual` models in the player's Rapier world: wheel spin, steering, suspension, brake lights/disc glow, exhaust/nitro effects, team paint, night lamps in beams-only mode (no extra SpotLights) |
+| Race system | Staggered 6-car grid, 3.2 s countdown with start lights, race timer, checkpoints (Sprint 6 splits, Long Distance every 500 m), live position from real road progress, finish line, classification with gaps, results, retry |
+| Collisions | Shared Rapier world stepping with one contact-force queue; real player/AI and AI/AI contacts; AI side clearance and beached/stuck recovery |
+| Racing HUD | Position/total, checkpoints, distance remaining, timer, event record, segmented progress, start lights/countdown, ghost delta chip, existing speed/gear/RPM/nitro cluster; mobile and minimal-cockpit layouts |
+| Events | `short_sprint`, `time_trial`, `drift_competition`, `long_distance`, `technical_mountain`, `night_race` (existing modes reused, weather locked, L1–L5 unlocks) |
+| Career | XP, levels, race stats, event runs/completions/best time/position/score/XP; versioned `nivorun.career.v1` with migration |
+| Ghost | 20 Hz recording of position/rotation/speed/road station; best clean Time Trial lap in `nivorun.ghosts.v1` (versioned, migrated); deterministic timestamp interpolation; translucent `GhostVisual` with no physics body; HUD delta; live on/off |
+
+## H.2 Changed files (6.0)
+
+| File | Change |
+| --- | --- |
+| `src/game/Difficulty.ts` | Easy/Medium/Hard behaviour profiles (planning, corner use, mistakes, avoidance, reaction) |
+| `src/game/AIDriver.ts` | AI personalities, profile merge, curvature/corner-speed planning, pure-pursuit steering, overtake/avoidance/recovery state machine |
+| `src/game/Race.ts` | Grid slots, ranking (finish time then road progress), gaps, race constants |
+| `src/game/Ghost.ts` | Recorder, sanitising, versioned store and migration, deterministic interpolation, delta |
+| `src/game/Career.ts` | XP/level thresholds, event records, race stats, versioned save, migration |
+| `src/game/Events.ts` | Six event definitions, objectives, rewards, unlock checks, evaluation |
+| `src/vehicles/GhostVisual.ts` | Translucent ice-blue `CarVisual` wrapper, no collider/body |
+| `src/physics/VehiclePhysics.ts` | Shared-world stepping API (`prepareStep`, `finishSharedStep`, `applyCollision`, collider handles) |
+| `src/vehicles/CarModel.ts` | `beamsOnly` option: lamp heads and additive beam cones without SpotLights |
+| `src/game/RoadWorld.ts` | `ensurePathAhead` for the streaming Long Distance race |
+| `src/game/GameSession.ts` | Race countdown/state, AI stepping, collisions/recovery, classification, ghost record/playback, debug getters, disposal |
+| `src/core/Engine.ts`, `EngineEvents.ts`, `Settings.ts`, `Telemetry.ts` | Career load/save, event-aware start, weather lock, ghost/career finish handling, difficulty/ghost settings, HUD/debug data, record separation |
+| `src/ui/UI.ts`, `UiFlow.ts`, `UiScreens.ts`, `src/styles/hud.css`, `panels.css` | Events screen, difficulty selector, career panel, race HUD/lights/countdown/ghost chip, classification results, settings controls, mobile styles |
+| `tests/competition.test.ts` | 23 new unit tests |
+| `e2e/race60.mjs`, `e2e/perf60.mjs`, `e2e/drivers.js` | Race 6.0 browser E2E (35 checks), performance probe, countdown fast-forward extended for 3.2 s |
+| `package.json`, `.github/workflows/deploy.yml` | `test:race`, `test:perf` scripts; race E2E step in the Pages workflow |
+| `README.md` | 6.0 feature section, scripts, unit/smoke test updates, known limits |
+
+## H.3 Visual QA screenshots (1280×720, low quality, headless SwiftShader)
+
+All captures are written by `e2e/race60.mjs` to `shots/` (git-ignored). Screenshots wait for real
+painted animation frames before capture.
+
+| Screenshot | What it shows |
+| --- | --- |
+| `60-events.png` | Race Events screen: six cards with objectives, difficulty, records and rewards; Easy / Medium / Hard selector; driver level 1 / 0 XP progress |
+| `60-grid.png` | Starting grid in chase view: player P4 behind two rows of AI cars with distinct team paints and real models; three red start lights; HUD `POSITION 4/6`, `CP 0/6 TO GO 1.71 KM`, `RACE TIME --:--.--`, event title; packed snow |
+| `60-race-hud.png` | Mid-race in live driving: `POSITION 3/6`, `RACE TIME 00:24.29`, `CP 1/6 TO GO 1.36 KM`, segmented progress bar at 20.1 %, two AI cars on the road ahead, speed 48 km/h, gear 3, RPM arc |
+| `60-overtaking.png` | Later frame after the player moved from grid P4 to P3 by real driving: `POSITION 3/6`, `RACE TIME 00:27.18`, a blue AI car directly ahead and another further up the wet asphalt section, player 38 km/h in 3rd gear |
+| `60-ghost.png` | Time Trial retry: the translucent ice-blue ghost car visible about 10 m ahead on the snow road, `GHOST +1.20S` delta chip, lap record `02:04.16`, chase camera |
+| `60-results.png` | Race results: `PODIUM FINISH`, `RACE POSITION P2 / 6`, `RACE TIME 02:05.43`, top speed, checkpoints 6/6, classification table (`P1 02:02.36`, `P2 YOU 02:05.43`, P3–P6 distance gaps `+54 M`, `+68 M`, `+299 M`, `+595 M`), objective `FINISH ON THE PODIUM (TOP 3)`, `+220 XP`, `FIRST COMPLETE`, RETRY / RACE EVENTS / MENU |
+| `60-events-mobile.png` | 390 × 844 mobile events screen: one-column cards, stacked difficulty selector, no horizontal overflow (`docW = 390`) |
+
+No dedicated high-quality capture was made for 6.0: under SwiftShader a `medium` frame took longer
+than the 20 s HUD wait in the first run, so the 6.0 E2E runs at `low` quality. The earlier
+high-quality visual capture (`e2e/visual.mjs`, Parts A–G) is unchanged and still passes its own
+suite separately.
+
+## H.4 What the visual review found and fixed
+
+- The first `60-events.png` capture was taken before the screen fade-in; the screenshot showed the
+  garage backdrop and no event cards. Fixed by waiting for three painted frames after opening the
+  screen (the test now waits before its shot).
+- The first ghost capture held the player for 2.5 s, leaving the ghost ~60 m ahead and barely
+  legible. The hold was reduced to 1.2 s; the ghost is now clearly visible ahead with a `+1.20S`
+  chip and still passes the movement (`> 0.5 m`), pose-error (`< 0.05 m`), translucent-mesh and
+  no-physics-body checks.
+- `60-grid.png` earlier risked showing the cockpit if taken before the camera transition finished;
+  the test now calls `rig.setMode('chase')` + `rig.snap(...)` and waits for painted frames.
+- The race HUD, events screen and results table are readable at 1280×720 and 390 px wide without
+  overflow or console errors. At 720 px height the second row of event cards sits below the fold
+  and is reached by scrolling.
+- E2E timing issues fixed in the test, not the game: HUD/ghost reads now wait for painted frames
+  after fast-forwarding; the settings ghost switch is clicked through its visible label; the
+  Time Trial event's solo id is read from `engine.currentEventId` (no AI race layer is created
+  for a solo event); the Long Distance check validates classification gaps (`gapM`) instead of a
+  non-existent `s` field. The `KALVDIK` → `KALDVIK` event-name typo in two assertions was fixed.
+- App-side fixes made during 6.0 development (already covered by unit tests): time-trial best
+  times are only recorded on clean laps; AI headlights needed `CarModel.beamsOnly` to show lamps
+  and beam cones without extra SpotLights; `VehiclePhysics` shared-step fields were initialised.
+
+## H.5 Performance observations (measured, headless software GL, 2 CPU threads)
+
+From `npm run test:perf` (`shots/perf60-report.json`):
+
+| Measurement | 6-car AI race (Short Sprint, 5 AI, Easy) | Solo Time Trial |
+| --- | --- | --- |
+| CPU simulation cost per fixed 1/60 s step (`GameSession.update`, includes AI + all `CarVisual` updates) | **1.253 ms/step** (798 steps/s) | **0.196 ms/step** (5099 steps/s) |
+| Share of a 16.7 ms 60 Hz frame budget for simulation | ~7.5 % | ~1.2 % |
+| Animation-frame interval, 1280×720 low, SwiftShader (median of 7–8 frames) | ~2500 ms (0.4 fps, includes shader/scene compile outliers) | ~917 ms (1.1 fps) |
+
+- The AI layer (5 drivers, shared world, CarVisual updates) adds about 1.06 ms per fixed step over
+  the solo car in this VM. Decisions refresh at 10 Hz; steering/brake smoothing runs per step.
+- Ghost playback adds no physics body or collider (`world.bodies.len()` stayed constant at 1 in
+  the solo Time Trial E2E) and only pose interpolation plus one translucent visual per frame.
+- Rendering dominates under SwiftShader (0.4–1.1 fps at low quality); this is a software
+  rasteriser measurement, **not** a hardware frame-rate result. Frame rate on a real GPU was not
+  measured.
+- The full race E2E takes several minutes on this VM, mostly because of the 3.0 km Long Distance
+  simulation (player finish 186.18 s) and the 124 s Time Trial ghost lap run in-page.
+
+## H.6 Known limits (6.0)
+
+- No hardware GPU test: 60 FPS target remains unverified; visuals were reviewed at `low` quality.
+- Ghosts exist only for clean Time Trial laps; races, Sprint, Drift and Endless do not save ghosts.
+- AI pace comes from behaviour only, with no per-car handicap. The Technical driver's RWD Fjelldal
+  240 RS was the slowest finisher on snow in every E2E sample (P6, `+532 M`, `+537 M`, `+595 M`),
+  behind the Beginner's FWD Nordkapp S. In the 3.0 km Long Distance race the player finished
+  first at 186.2 s while the AI cars were between 2.10 km and 2.80 km; they are classified with
+  real distance gaps (`+244 M` … `+951 M`), not fake finish times.
+- `60-events.png` and `60-events-mobile.png` show the events screen at 1280×720 and 390×844 only;
+  intermediate tablet widths are covered by CSS breakpoints, not by a separate screenshot.
+- Career, ghosts and settings live in browser `localStorage` only; there is no cloud sync.
+
+## H.7 How to reproduce
+
+```bash
+npm run typecheck && npm run lint && npm test && npm run build
+node e2e/smoke.mjs          # 47/47 existing smoke checks
+npm run test:race           # 35 NIVORUN 6.0 checks + shots/60-*.png
+npm run test:perf           # shots/perf60-report.json
+```
