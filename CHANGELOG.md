@@ -4,6 +4,114 @@ All notable changes to NIVORUN are listed here. The format follows [Keep a Chang
 Version numbers follow [Semantic Versioning](https://semver.org/): `MAJOR.MINOR.PATCH`.
 The version in `package.json`, `src/version.ts`, this file and the git tag `vX.Y.Z` must always match.
 
+## [7.0.0] — 2027-01-01
+
+Release 7.0 is the next-generation content and realism expansion. Six new driving regions,
+a real garage tuning setup system, a fourth car, two new weather systems, twelve career
+events, career v2 history and unlocks, and backup format v2. The original Kaldvik Pass modes
+keep their 6.1 handling and look.
+
+### New driving regions and streamed world
+- **Six new regions** with their own authored road geometry, width, elevation, terrain
+  palette, vegetation, structures and weather — built on the same streaming, ground-query and
+  AI pipeline as Kaldvik Pass:
+  - **Touge Highlands** (Honshu): narrow 8.0 m mountain pass, tight hairpins, a lit 120 m
+    tunnel, golden-hour autumn forest.
+  - **Alpine Autobahn** (Central Europe): wide 11.4 m highway, fast sweepers, overhead signs
+    and a crest bridge, overcast.
+  - **Ironport Docks** (North Sea): flat dockyard with authored 90° corners, container stacks,
+    warehouses, gantry cranes and quay apron.
+  - **Blackpine Forest** (Nordland): endless forest backroads with mixed gravel and tarmac,
+    dense broadleaf and pine woods (4.5 km career endurance event).
+  - **Northsea Coast** (Vestland): cliff road above the ocean, coastal drop, inlet bridge,
+    ocean plane, driving rain.
+  - **Neon City** (Metropolis): night-time wet avenues, flat city blocks with lit towers,
+    neon signs and right-angle junctions.
+- Region-aware terrain height (bank, relief, shoulder flattening, coastal drop, bridges),
+  drivable half-widths (4.0–5.7 m vs Kaldvik 4.6 m), corner-specific guardrails, region tree
+  builders (pine, broadleaf, mixed, palm), lamp spacing, snow poles only in snow regions,
+  start/finish/split gantries and distance signs, and region off-road surfaces.
+- `RoadWorld` and `RoadPath` build region stages (`buildRegionPath`) and endless region
+  roads (`buildEndlessPath(seed, regionId)`) with deterministic surface mixes. Regional
+  buildings, cranes, warehouses, neon signs, ocean water plane and tunnel galleries are
+  procedural, disposed with their chunks and work in long-distance streaming.
+- AI drivers use the real road half-width per region instead of a fixed lateral limit, so
+  they keep clear of barriers on narrow touge roads and use the full lanes on the autobahn.
+
+### Real vehicle setup tuning
+- New **RACE SETUP** panel in the garage (six groups, saved per car in `nivorun.setups.v1`):
+  **suspension** (soft / stock / stiff), **brake balance** (15 % rear to 15 % front in 7.5 %
+  steps around the 62:38 stock split), **steering** (relaxed / stock / quick), **differential**
+  (open / limited slip / locked), **tyres** (winter / all-season / sport), **final drive**
+  (short / stock / tall).
+- Every option feeds the real `VehiclePhysics` simulation: spring and damper rates, roll
+  stiffness, brake torque split, steering rate and lock, LSD torque transfer and wheel-speed
+  coupling, surface grip modifiers (winter +8 % on snow/ice and −4 % on dry asphalt,
+  sport the reverse), and gear ratio multiplier. Stock settings are the exact 6.1 physics.
+  AI cars always keep the stock setup, so there is no hidden advantage.
+- Unit tests (`tests/tuning.test.ts`) measure the physics effect of every group: braking
+  distance, steering yaw, body roll, wheel-speed split and acceleration/top-speed change.
+
+### New vehicle: Nordlys GT-6
+- Fourth original car in `src/config/vehicles.ts`: 2027 NORDLYS GT-6 twin-turbo
+  straight-six AWD grand tourer (469 hp / 648 Nm, 1440 kg, 7-speed, 54 % front weight),
+  unlockable at driver level 5. It reuses the rally-sedan body architecture with its own
+  dimensions, paint palette, six-speed-plus-overdrive gearbox, turbo engine audio and
+  physics values; door number 88 and Vargen-style plates.
+- Locked cars are marked in the garage; selecting one shows an unlock message. A save that
+  contains a locked active car falls back to the first available car on load.
+- Real handling defects fixed: individual-wheel engine/brake torque split, LSD coupling,
+  short/tall final-drive direction corrected so "short" gives stronger acceleration and a
+  lower top speed.
+
+### Weather and surface expansion
+- Two new weather systems: **Coastal Storm** (rain: 0.78 grip, rain particles, wet sheen,
+  wipers active, storm audio, spray) and **Golden Hour** (low warm sun, 1.0 grip, long
+  shadows, warm haze). Ten weather presets in total.
+- Coast and city roads use wet asphalt, so rain and night races show wet reflections; Kaldvik
+  snow, ice and surfaces are unchanged.
+- Weather grip already integrates with the real tyre model (`WEATHER_GRIP`), and wipers run
+  when snow or rain is active. Surface label in the HUD follows the real surface under the car.
+
+### Career v2, history, unlocks and backups
+- Career save format **v2** (`nivorun.career.v1`, version field 2) adds a compact
+  **history** list (last 40 runs: event, vehicle, position, time, score, XP, date) while
+  keeping all 6.1 fields. v1 saves migrate automatically with a `migratedFrom` marker and
+  keep every record.
+- **Twelve events** in `EVENT_ORDER`: the six 6.1 events plus **Touge Highlands Sprint**,
+  **Autobahn Time Attack** (ghost time trial), **Ironport Docks Sprint**,
+  **Blackpine Endurance** (4.5 km endless race), **Northsea Storm Race** (rain) and
+  **Neon City Night Race** (worst visibility, top-3 podium). Unlock levels 2–5, 260–560 XP.
+- **Vehicle unlock progression** by driver level (GT-6 at level 5); the career/statistics
+  screen lists unlocks and real recent run history.
+- Backup format **v2** includes chosen setups, accepts v1 and legacy 6.0 career documents,
+  reports history-run and setup counts, validates everything before writing and restores
+  setups. Future formats, damaged setups and bad fields are rejected with clear messages.
+
+### UI, HUD and presentation
+- Events screen shows all twelve events with region, weather and unlock state.
+- HUD header, pause menu and results screen now show the real region, event name, mode and
+  location for every region (no more "Kaldvik" header in other regions); results kicker and
+  location follow the event's region.
+- Garage setup panel with live summary, numeric brake-balance stepper and per-car saved state.
+- New 7.0 panel styles for event metadata, setup options, history list, unlock list and
+  locked car cards; layouts checked at desktop and mobile widths.
+- Stats screen lists real recent runs with vehicle, position, time/score and XP.
+
+### QA, documentation and CI
+- New unit tests: `tests/tuning.test.ts` (11), `tests/career70.test.ts` (6),
+  `tests/regions.test.ts` (9); updated `tests/competition.test.ts` and
+  `tests/backup.test.ts`.
+- New browser E2E **`e2e/world70.mjs`** (`npm run test:world`): 16 checks covering locked
+  GT-6 and events on a fresh save, v1→v2 migration, 12 events UI, 4 cars and 6 setup groups,
+  setup changes affecting the preview and persisting, and all six new-region events driven
+  in the real simulator with AI, weather grip, wipers, autopilot and streaming, plus a full
+  port autopilot race to the result screen with XP, career history, stats and unlock list.
+- Existing browser suites updated for twelve events, ten weathers and version 7.0.0, and
+  `test:world` added to CI, Deploy and Release workflows.
+- Visual QA screenshots for every new region, garage setup, events and stats
+  (`shots/70-*.png`); see `docs/VISUAL_QA_REPORT.md` Part J.
+
 ## [6.1.0] — 2027-01-01
 
 Release 6.1 is an AI, save-data and UI quality release. It uses the same physics as 6.0: no hidden AI

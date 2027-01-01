@@ -21,7 +21,7 @@ const memoryStorage = (): Storage => {
 };
 
 const sampleCareer = (): CareerData => ({
-  version: 1,
+  version: 2,
   xp: 1650,
   level: 5,
   stats: { starts: 12, finishes: 9, wins: 2, podiums: 5, bestPosition: 1 },
@@ -30,6 +30,7 @@ const sampleCareer = (): CareerData => ({
     long_distance: { runs: 2, completed: true, bestTime: 181.9, bestPosition: 2, bestScore: 0, bestXp: 320, lastPlayed: 1700000500000 },
     drift_competition: { runs: 1, completed: false, bestTime: null, bestPosition: null, bestScore: 8200, bestXp: 0, lastPlayed: 1700000600000 },
   },
+  history: [],
   updatedAt: 1700000700000,
 });
 
@@ -50,7 +51,7 @@ describe('career backup export', () => {
     expect(doc.kind).toBe(BACKUP_KIND);
     expect(doc.version).toBe(BACKUP_VERSION);
     expect(doc.exportedAt).toBe('2027-01-01T12:00:00.000Z');
-    expect(doc.gameVersion).toBe('6.1.0');
+    expect(doc.gameVersion).toBe('7.0.0');
     expect(doc.career.xp).toBe(1650);
     expect(doc.settings.game.driverName).toBe('BIRGER');
     expect(doc.stats.sprintBest).toBe(95.42);
@@ -89,7 +90,7 @@ describe('career backup validation', () => {
     ['JSON array', '[1,2,3]', /JSON object/i],
     ['unrelated JSON', '{"hello":"world"}', /not a NIVORUN backup/i],
     ['wrong app', '{"app":"OTHER","kind":"career-backup","version":1,"career":{"xp":0,"events":{}}}', /not a NIVORUN backup/i],
-    ['future format', JSON.stringify({ app: BACKUP_APP, kind: BACKUP_KIND, version: 2, career: { xp: 0, events: {} } }), /newer version/i],
+    ['future format', JSON.stringify({ app: BACKUP_APP, kind: BACKUP_KIND, version: 3, career: { xp: 0, events: {} } }), /newer version/i],
     ['missing version', JSON.stringify({ app: BACKUP_APP, kind: BACKUP_KIND, career: { xp: 0, events: {} } }), /version is missing/i],
     ['missing career', JSON.stringify({ app: BACKUP_APP, kind: BACKUP_KIND, version: 1 }), /does not contain career/i],
     ['career is a string', JSON.stringify({ app: BACKUP_APP, kind: BACKUP_KIND, version: 1, career: 'oops' }), /does not contain career/i],

@@ -610,10 +610,11 @@ export class AudioEngine {
     const windVol = clamp(speed / 55, 0, 1.2) * (0.06 + weather.windStrength * 0.12) * s.wind;
     smooth(this.windGain!.gain, windVol, 0.12);
     smooth(this.windFilter!.frequency, 380 + weather.windStrength * 500 + speed * 9, 0.2);
-    smooth(this.ambGain!.gain, (0.05 + weather.windStrength * 0.05 + weather.snowRate * 0.02) * s.ambience, 0.3);
+    smooth(this.ambGain!.gain, (0.05 + weather.windStrength * 0.05 + weather.snowRate * 0.02 + (weather.rainRate ?? 0) * 0.04) * s.ambience, 0.3);
     // Precipitation hiss rises with snowfall and speed, and stays faint in calm weather.
     if (this.precipGain) {
-      const hiss = clamp(weather.snowRate * 1.3 + speed * 0.008 * weather.snowRate, 0, 1.4) * 0.075 * s.ambience * startFactor;
+      const precip = weather.snowRate + (weather.rainRate ?? 0) * 1.15;
+      const hiss = clamp(precip * 1.3 + speed * 0.008 * precip, 0, 1.4) * 0.075 * s.ambience * startFactor;
       smooth(this.precipGain.gain, hiss, 0.25);
     }
   }

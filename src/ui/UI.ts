@@ -7,6 +7,7 @@ import { formatNumber } from '../core/math';
 import type { SessionState } from '../game/GameSession';
 import type { CareerOutcome } from '../game/Career';
 import type { RaceEventDef } from '../game/Events';
+import type { CarSetup } from '../config/tuning';
 import { backupFilename } from '../game/Backup';
 import { installUiFlow } from './UiFlow';
 import { installUiScreens } from './UiScreens';
@@ -140,7 +141,7 @@ export const QUALITY_LABELS: { id: QualityPreset; label: string; note: string }[
 export const FINISH_LABELS: Record<PaintFinish, string> = { metallic: 'Metallic', gloss: 'Gloss', pearl: 'Pearl', matte: 'Matte' };
 
 export const WEATHER_GLYPHS: Record<WeatherId, string> = {
-  after_dark: '✧', winter_day: '☀', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾',
+  after_dark: '✧', winter_day: '☀', clear: '◐', overcast: '☁', snowfall: '❄', heavy_snow: '❆', fog: '≋', night: '☾', rain: '☂', golden_hour: '◒',
 };
 
 export const MODE_ORDER: GameMode[] = ['sprint', 'timetrial', 'checkpoint', 'endless', 'drift', 'free'];
@@ -345,7 +346,7 @@ export class UI {
     const engine = this.engine;
     engine.onUnlockAudio();
     // 5.1 UI sound layer: short synthesised blips for menu navigation and customisation.
-    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'garage-cam', 'stats-reset', 'career-export', 'career-import', 'pause-settings', 'start-event', 'set-difficulty'].includes(action)) engine.audio.ui(action === 'start' || action === 'start-event' ? 'toggle' : 'click');
+    if (action && ['screen', 'settings-back', 'settings-tab', 'preset', 'start', 'weather', 'set-transmission', 'garage-car', 'paint', 'finish', 'wheel-style', 'wheel-color', 'custom-option', 'custom-paint', 'setup-option', 'garage-cam', 'stats-reset', 'career-export', 'career-import', 'pause-settings', 'start-event', 'set-difficulty'].includes(action)) engine.audio.ui(action === 'start' || action === 'start-event' ? 'toggle' : 'click');
     else if (action && ['quit-menu', 'modes-results', 'events-results', 'back'].includes(action)) engine.audio.ui('back');
     switch (action) {
       case 'screen': {
@@ -417,6 +418,16 @@ export class UI {
       case 'garage-car': {
         const id = target.dataset.car;
         if (id) { engine.onGarageCarSelected(id); this.renderGarage(); }
+        break;
+      }
+      case 'setup-option': {
+        const key = target.dataset.key as keyof CarSetup | undefined;
+        const raw = target.dataset.id ?? '';
+        if (!key) break;
+        const value = key === 'brakeBalance' ? Number(raw) : raw;
+        if (key === 'brakeBalance' && !Number.isFinite(value)) break;
+        engine.onCarSetupChange(engine.activeCarId, { [key]: value } as Partial<CarSetup>);
+        this.renderGarage();
         break;
       }
       case 'garage-cam': {

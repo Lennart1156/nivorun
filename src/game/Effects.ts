@@ -24,16 +24,18 @@ uniform vec3 uCarRight;
 uniform vec3 uCarUp;
 uniform vec3 uCarBack;
 uniform float uLh;
+uniform float uRain;
 varying float vFade;
 varying float vBeam;
 void main() {
   vec3 p = aSeed * uBox;
-  p.x += uWind.x * uTime * uSpeed;
+  // Rain (NIVORUN 7.0): faster fall, strong wind slant, less flutter. Snow keeps its drift.
+  p.x += uWind.x * uTime * uSpeed * (1.0 + uRain * 2.4);
   p.z += uWind.z * uTime * uSpeed;
-  p.y -= uTime * uSpeed * (1.4 + aSeed.x * 0.9);
+  p.y -= uTime * uSpeed * mix(1.4 + aSeed.x * 0.9, 7.5 + aSeed.x * 4.5, uRain);
   // Gentle flutter
-  p.x += sin(uTime * 1.7 + aSeed.y * 31.0) * 0.35;
-  p.z += cos(uTime * 1.3 + aSeed.z * 27.0) * 0.35;
+  p.x += sin(uTime * 1.7 + aSeed.y * 31.0) * 0.35 * (1.0 - uRain * 0.85);
+  p.z += cos(uTime * 1.3 + aSeed.z * 27.0) * 0.35 * (1.0 - uRain * 0.85);
   p = mod(p, uBox) - uBox * 0.5 + uCam;
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -54,7 +56,7 @@ void main() {
     }
   }
   vBeam = clamp(beam, 0.0, 1.0);
-  gl_PointSize = min(aSize * uPixelRatio * 150.0 / max(dist, 1.2) * (1.0 + vBeam * 0.5), 26.0 * uPixelRatio);
+  gl_PointSize = min(aSize * uPixelRatio * 150.0 / max(dist, 1.2) * (1.0 + vBeam * 0.5) * mix(1.0, 0.62, uRain), 26.0 * uPixelRatio);
   vFade = smoothstep(1.0, 2.8, dist) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, dist));
 }
 `;
@@ -62,16 +64,18 @@ void main() {
 const SNOW_FRAG = /* glsl */ `
 precision highp float;
 uniform float uOpacity;
+uniform float uRain;
 uniform vec3 uColor;
 uniform vec3 uBeamColor;
 varying float vFade;
 varying float vBeam;
 void main() {
   vec2 c = gl_PointCoord - 0.5;
-  float d = length(c);
+  // Rain drops are narrow vertical streaks; snow flakes stay soft round dots.
+  float d = mix(length(c), length(vec2(c.x * 4.4, c.y * 0.95)), uRain);
   float a = smoothstep(0.5, 0.12, d) * uOpacity * vFade * (1.0 + vBeam * 1.6);
   if (a < 0.01) discard;
-  vec3 col = mix(uColor, uBeamColor, clamp(vBeam * 0.9, 0.0, 1.0));
+  vec3 col = mix(mix(uColor, vec3(0.62, 0.72, 0.84), uRain * 0.75), uBeamColor, clamp(vBeam * 0.9, 0.0, 1.0));
   gl_FragColor = vec4(col, clamp(a, 0.0, 1.0));
 }
 `;
@@ -309,7 +313,7 @@ export class Effects {
         uBeam: { value: 0 }, uBeamHi: { value: 0 }, uLh: { value: 2.2 },
         uCarPos: { value: new THREE.Vector3() }, uCarRight: { value: new THREE.Vector3(1, 0, 0) },
         uCarUp: { value: new THREE.Vector3(0, 1, 0) }, uCarBack: { value: new THREE.Vector3(0, 0, 1) },
-        uBeamColor: { value: new THREE.Color(2.7, 2.25, 1.75) },
+        uBeamColor: { value: new THREE.Color(2.7, 2.25, 1.75) }, uRain: { value: 0 },
       },
     });
     this.snowGeo = new THREE.BufferGeometry();
@@ -394,8 +398,10 @@ export class Effects {
   }
 
   update(dt: number, cameraPos: THREE.Vector3, weather: WeatherPreset, vehicle: VehiclePhysics | null, time: number, pixelRatio: number, beam?: BeamState): void {
-    // --- snowfall
-    const rate = weather.snowRate;
+    // --- snowfall / rain (NIVORUN 7.0: the same GPU point cloud renders both precipitation types)
+    const rainRate = weather.rainRate ?? 0;
+    const isRain = rainRate > 0.01;
+    const rate = isRain ? rainRate : weather.snowRate;
     const snowVisible = rate > 0.01;
     // 0 at night / overcast, 1 in full low winter sun: sunlit crystals and snow powder read brighter.
     const day = clamp((weather.sunIntensity - 1.5) / 3, 0, 1);
@@ -423,11 +429,13 @@ export class Effects {
         u.uTime.value = time;
         u.uSpeed.value = weather.snowSpeed * (0.7 + rate * 0.8);
         u.uOpacity.value = clamp(weather.snowOpacity * (0.45 + 0.55 * rate), 0, 1);
+        u.uRain.value = isRain ? 1 : 0;
         // Daylight: sunlit ice crystals read slightly warm white instead of cool night white.
         (u.uColor.value as THREE.Color).setRGB(0.95 + 0.045 * day, 0.97 + 0.005 * day, 1.0 - 0.06 * day);
         u.uPixelRatio.value = pixelRatio;
         const box = u.uBox.value as THREE.Vector3;
-        box.set(weather.id === 'heavy_snow' ? 52 : 64, 30, weather.id === 'heavy_snow' ? 52 : 64);
+        const boxSide = weather.id === 'heavy_snow' ? 52 : isRain ? 48 : 64;
+        box.set(boxSide, isRain ? 26 : 30, boxSide);
       }
     }
 

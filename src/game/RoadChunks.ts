@@ -3,6 +3,7 @@ import type { SurfaceId } from '../config/physics';
 import { clamp, fbm2, lerp, smoothstep, valueNoise2 } from '../core/math';
 import { ROAD_HALF_WIDTH, createRoadFrame, type RoadPath } from './RoadPath';
 import type { WorldMaterials } from './Textures';
+import type { RegionTerrain } from '../config/regions';
 
 const TERRAIN_OFFSETS = [
   -98, -82, -68, -56, -46, -38, -31, -25, -20, -16, -13, -10.5, -8.6, -7.2, -6.1, -5.4, -4.95, -4.6,
@@ -49,17 +50,20 @@ export const railActive = (mode: 'kaldvik' | 'endless', path: RoadPath, side: -1
 };
 
 /** Road ribbon mesh for one chunk, split into runs of equal surface. */
-export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: number, s0: number, s1: number, group: THREE.Group): void => {
+export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: number, s0: number, s1: number, group: THREE.Group, halfWidth = ROAD_HALF_WIDTH): void => {
   const last = path.samples.length - 1;
   if (last < 1) return;
   // Station -> sample mapping uses the exact sample arc lengths (samples are not exactly `step` apart).
   const i0 = clamp(path.indexAt(s0), 0, last - 1);
   const i1 = clamp(path.indexAt(s1), i0 + 1, last);
+  const lat = halfWidth === ROAD_HALF_WIDTH
+    ? ROAD_LATERALS
+    : [-halfWidth, -halfWidth * 0.5, 0, halfWidth * 0.5, halfWidth];
   let runStart = i0;
   const flush = (a: number, b: number, surface: SurfaceId): void => {
     if (b - a < 1) return;
     const rows = b - a + 1;
-    const cols = ROAD_LATERALS.length;
+    const cols = lat.length;
     const pos = new Float32Array(rows * cols * 3);
     const uv = new Float32Array(rows * cols * 2);
     const idx: number[] = [];
@@ -68,14 +72,14 @@ export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: numbe
       const rx = Math.cos(sm.heading);
       const rz = -Math.sin(sm.heading);
       for (let c = 0; c < cols; c++) {
-        const d = ROAD_LATERALS[c];
-        const t = d / ROAD_HALF_WIDTH;
+        const d = lat[c];
+        const t = d / halfWidth;
         const o = (r * cols + c) * 3;
         pos[o] = sm.x + rx * d;
         pos[o + 1] = sm.y + 0.026 * (1 - t * t) + 0.008;
         pos[o + 2] = sm.z + rz * d;
         const uo = (r * cols + c) * 2;
-        uv[uo] = (d + ROAD_HALF_WIDTH) / (2 * ROAD_HALF_WIDTH);
+        uv[uo] = (d + halfWidth) / (2 * halfWidth);
         uv[uo + 1] = sm.s;
       }
       if (r > 0) {
@@ -108,13 +112,42 @@ export const buildRoadMesh = (path: RoadPath, mats: WorldMaterials, index: numbe
   flush(runStart, i1, path.samples[runStart].surface);
 };
 
-/** Vertex colour of the snow terrain at road-space coordinates. */
-export const terrainColor = (seed: number, s: number, d: number, rel: number, dhds: number, dhdd: number, out: THREE.Color): void => {
+/** Vertex colour of the terrain at road-space coordinates (snow by default, region palette when given). */
+export const terrainColor = (seed: number, s: number, d: number, rel: number, dhds: number, dhdd: number, out: THREE.Color, palette?: RegionTerrain, halfWidth = ROAD_HALF_WIDTH): void => {
   const a = Math.abs(d);
-  const u = a - ROAD_HALF_WIDTH;
+  const u = a - halfWidth;
   const slope = Math.hypot(dhds, dhdd);
   const n = fbm2(s * 0.045 + 2.1, d * 0.05 + 4.7, 3, seed + 61);
   const fine = valueNoise2(s * 0.22, d * 0.3, seed + 67);
+  if (palette && !palette.snow) {
+    // Region terrain: base ground colour with noise, a shoulder band and rock on steep slopes.
+    const b = palette.base;
+    const v = palette.variation;
+    let r = b[0] + (n - 0.5) * v * 2 + (fine - 0.5) * v * 0.4;
+    let g = b[1] + (n - 0.5) * v * 1.8 + (fine - 0.5) * v * 0.4;
+    let bl = b[2] + (n - 0.5) * v * 1.3 + (fine - 0.5) * v * 0.3;
+    const bank = smoothstep(0, 0.7, u) * (1 - smoothstep(1.0, 3.6, u));
+    r = lerp(r, palette.bank[0], bank * palette.bankStrength);
+    g = lerp(g, palette.bank[1], bank * palette.bankStrength);
+    bl = lerp(bl, palette.bank[2], bank * palette.bankStrength);
+    const rockNoise = valueNoise2(s * 0.085 + 6.3, d * 0.09 + 1.9, seed + 71);
+    const rock = smoothstep(0.55, 1.05, slope + (rockNoise - 0.5) * 0.4) * smoothstep(5, 13, a);
+    if (rock > 0.001) {
+      r = lerp(r, palette.rock[0] + rockNoise * 0.08, rock);
+      g = lerp(g, palette.rock[1] + rockNoise * 0.08, rock);
+      bl = lerp(bl, palette.rock[2] + rockNoise * 0.08, rock);
+    }
+    const brush = smoothstep(0.62, 0.84, valueNoise2(s * 0.12 + 9.1, d * 0.14 + 3.3, seed + 73)) * smoothstep(8, 22, a) * (1 - rock * 0.7);
+    if (brush > 0.002) {
+      const k = brush * 0.62;
+      r = lerp(r, palette.brush[0], k);
+      g = lerp(g, palette.brush[1], k);
+      bl = lerp(bl, palette.brush[2], k);
+    }
+    out.setRGB(clamp(r, 0, 1.3), clamp(g, 0, 1.3), clamp(bl, 0, 1.3));
+    void rel;
+    return;
+  }
   // Clean cold snow: bright near-white with gentle cool variation. The old base colour was
   // strongly blue and dark, so every shaded facet read as a navy blotch in low sun.
   let r = 0.88 + (n - 0.5) * 0.07 + (fine - 0.5) * 0.025;
@@ -154,10 +187,14 @@ export const terrainColor = (seed: number, s: number, d: number, rel: number, dh
 /** Snow terrain mesh for one chunk. */
 export const buildTerrainMesh = (
   path: RoadPath, seed: number, normalAt: GroundNormalFn, mats: WorldMaterials, index: number, s0: number, s1: number, group: THREE.Group,
+  halfWidth = ROAD_HALF_WIDTH, palette?: RegionTerrain,
 ): void => {
   const rowStep = 3;
   const rows = Math.max(2, Math.ceil((s1 - s0) / rowStep) + 1);
   const cols = TERRAIN_OFFSETS.length;
+  const shift = halfWidth - ROAD_HALF_WIDTH;
+  // Inner terrain rings follow the region road edge; outer rings stay at their absolute offsets.
+  const offsets = shift === 0 ? TERRAIN_OFFSETS : TERRAIN_OFFSETS.map((o) => (Math.abs(o) <= 6.2 ? o + Math.sign(o) * shift : o));
   const pos = new Float32Array(rows * cols * 3);
   const uv = new Float32Array(rows * cols * 2);
   const col = new Float32Array(rows * cols * 3);
@@ -168,7 +205,7 @@ export const buildTerrainMesh = (
     const s = Math.min(s1, s0 + r * rowStep);
     path.frameAt(s, frame);
     for (let c = 0; c < cols; c++) {
-      const d = TERRAIN_OFFSETS[c];
+      const d = offsets[c];
       const gn = normalAt(s, d);
       const o = (r * cols + c) * 3;
       pos[o] = frame.x + frame.rx * d;
@@ -177,7 +214,7 @@ export const buildTerrainMesh = (
       const uo = (r * cols + c) * 2;
       uv[uo] = d * 0.115;
       uv[uo + 1] = s * 0.115;
-      terrainColor(seed, s, d, gn.h - frame.y, gn.dhds, gn.dhdd, color);
+      terrainColor(seed, s, d, gn.h - frame.y, gn.dhds, gn.dhdd, color, palette, halfWidth);
       col[o] = color.r; col[o + 1] = color.g; col[o + 2] = color.b;
     }
     if (r > 0) {

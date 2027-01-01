@@ -84,6 +84,8 @@ export const WEATHER_GRIP: Record<string, number> = {
   heavy_snow: 0.82,
   fog: 0.93,
   night: 0.92,
+  rain: 0.78,
+  golden_hour: 1.0,
 };
 
 /** Global physics constants. Everything else is per-vehicle in vehicles.ts. */

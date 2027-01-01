@@ -1,10 +1,12 @@
 # NIVORUN — Winter Rally Simulator
 
-A realistic 3D winter rally game that runs entirely in the browser. Built with TypeScript,
-Three.js (WebGL2), Rapier 3D physics and synthesized Web Audio. Drive three original machines
-over the frozen **Kaldvik Pass** across eight weather conditions and seven surface types.
+A realistic 3D rally and driving game that runs entirely in the browser. Built with TypeScript,
+Three.js (WebGL2), Rapier 3D physics and synthesized Web Audio. Drive four original machines
+across **seven driving regions** — from frozen **Kaldvik Pass** to Japanese mountain touge,
+Alpine autobahn, industrial docks, forest, coast and neon city — in ten weather systems,
+twelve career events, with real garage setup tuning.
 
-**Play now:** https://lennart1156.github.io/nivorun/ · **Version 6.1.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Lennart1156/nivorun/releases)
+**Play now:** https://lennart1156.github.io/nivorun/ · **Version 7.0.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/Lennart1156/nivorun/releases)
 
 [![CI](https://github.com/Lennart1156/nivorun/actions/workflows/ci.yml/badge.svg)](https://github.com/Lennart1156/nivorun/actions/workflows/ci.yml)
 [![Deploy to GitHub Pages](https://github.com/Lennart1156/nivorun/actions/workflows/deploy.yml/badge.svg)](https://github.com/Lennart1156/nivorun/actions/workflows/deploy.yml)
@@ -33,11 +35,43 @@ over the frozen **Kaldvik Pass** across eight weather conditions and seven surfa
 - **Seven surfaces**, each with its own friction, rolling resistance, Pacejka-style tyre curve,
   spray/dust, particle and skid-audio character: dry asphalt, wet asphalt, packed snow, loose
   snow, deep snow, ice, gravel.
-- **Eight weather systems** that change light, fog, snowfall, exposure and global grip live:
-  **Winter Day** (the default: low mountain sun, HDRI sky, drifting ice crystals, sun-lit spray,
-  cascaded soft shadows, height fog),
-  **Kaldvik After Dark**, Polar Clear, Overcast, Snowfall, Whiteout, Freezing Fog and
-  **Polar Night** (stars, aurora ribbons and headlights cutting through the dark).
+- **Ten weather systems** that change light, fog, rain/snowfall, exposure and global grip live:
+  **Winter Day** (the default on Kaldvik: low mountain sun, HDRI sky, drifting ice crystals,
+  sun-lit spray, cascaded soft shadows, height fog),
+  **Kaldvik After Dark**, Polar Clear, Overcast, Snowfall, Whiteout, Freezing Fog,
+  **Polar Night** (stars, aurora ribbons and headlights cutting through the dark),
+  **Coastal Storm** (rain, wet roads, wipers and 0.78 grip) and **Golden Hour** (low warm sun).
+
+### NIVORUN 7.0 — seven regions, real setup tuning, career v2
+- **Six new regions** on the same streaming, ground and AI pipeline: **Touge Highlands**
+  (narrow Japanese mountain pass with hairpins and a lit 120 m tunnel), **Alpine Autobahn**
+  (wide highway with sweepers, signs and a crest bridge), **Ironport Docks** (flat industrial
+  port with 90° corners, containers, warehouses and cranes), **Blackpine Forest** (endless
+  forest backroads), **Northsea Coast** (cliff road with ocean views, a bridge and storm rain)
+  and **Neon City** (wet night avenues with lit towers, neon signs and right-angle junctions).
+  Each has its own road width (4.0–5.7 m), terrain, vegetation, barrier style, signs, scenery
+  and weather. See `src/config/regions.ts`, `src/game/RegionProps.ts` and `RoadWorld.ts`.
+- **Real garage tuning setups** saved per car: suspension stiffness, brake balance, steering
+  response, differential (open / limited slip / locked), tyre compound (winter / all-season /
+  sport) and final drive (short / stock / tall). Every option changes the real
+  `VehiclePhysics` simulation (spring/damper rates, brake torque split, steering rate and
+  lock, LSD coupling, surface grip, gear ratio). Stock settings reproduce 6.1 physics exactly;
+  AI cars always run stock. `tests/tuning.test.ts` measures every effect.
+- **Nordlys GT-6** — fourth original car: 2027 twin-turbo straight-six AWD grand tourer
+  (469 hp / 648 Nm, 1440 kg, 7-speed), unlocked at driver level 5. Locked cars show a lock
+  state in the garage; old saves with a locked active car fall back safely.
+- **Career v2:** last-40 run history (event, vehicle, position, time/score, XP, date),
+  vehicle unlock progression, twelve events (six new: touge sprint, autobahn ghost time
+  attack, port sprint, 4.5 km forest endurance, coastal storm race, neon city night race),
+  v1 saves migrate automatically. Backup format v2 also carries setups and still reads v1 and
+  legacy career files.
+- **Weather:** Coastal Storm (rain) and Golden Hour are added with real rain particles, wet
+  road sheen, wipers, storm ambience and grip (0.78 rain, 1.0 golden hour); coast and city
+  roads use wet asphalt.
+- **Tests and CI:** `npm run test:world` (16 browser checks across all new regions and
+  systems), `tests/regions.test.ts`, `tests/career70.test.ts`, `tests/tuning.test.ts`;
+  `test:world` runs in CI, Deploy and Release. Full results: [CHANGELOG.md](CHANGELOG.md)
+  and `docs/VISUAL_QA_REPORT.md` Part J.
 
 ### Vehicles (all original, fictional designs)
 | Car | Layout | Engine | Power / Torque | Weight | Gearbox |
@@ -45,6 +79,7 @@ over the frozen **Kaldvik Pass** across eight weather conditions and seven surfa
 | **Vargen R-7** (2026) | AWD rally sedan, 42:58 torque split | 2.5 L turbo inline-5 | 365 hp / 470 Nm | 1385 kg | 6-speed, auto or manual |
 | **Fjelldal 240 RS** (1984) | RWD retro coupe | 2.8 L naturally aspirated inline-6 | 248 hp / 340 Nm | 1235 kg | 5-speed, auto or manual |
 | **Nordkapp S** (2025) | FWD hot hatch, 62 % front bias | 2.0 L turbo inline-4 | 302 hp / 425 Nm | 1310 kg | 6-speed, auto or manual |
+| **Nordlys GT-6** (2027) | AWD grand tourer, 64:36 default torque split | Twin-turbo straight-six | 469 hp / 648 Nm | 1440 kg | 7-speed, auto or manual (level 5 unlock) |
 
 Every car has its own procedural 3D model: smooth lofted body shell with real wheel-arch cut-outs
 and flared arches, clearcoat flake paint, tinted reflective glass, housings, grilles, splitter,
@@ -54,7 +89,7 @@ with dashboard, live instrument display, steering wheel, seats, roll cage and re
 Rally dirt and snow decals (slush spray behind the wheels, a salt/grime band along the sills) are
 painted procedurally into a 512 × 512 atlas and laid over the lower body panels as one merged,
 semi-transparent mesh per car (`src/vehicles/CarDirt.ts`).
-All three cars remain original fictional designs.
+All four cars remain original fictional designs.
 
 ### Nitro boost (NIVORUN 4.0, effects upgraded in 5.0)
 - **Gameplay:** hold the nitro control (default **N**, gamepad **B / Circle**, touch **NITRO**) with
@@ -137,14 +172,15 @@ All three cars remain original fictional designs.
   event record / personal best, progress bar, start-light panel and countdown, a ghost delta
   chip, plus the existing speed, gear, RPM and nitro cluster. Adapts down to 390 px mobile and
   the minimal cockpit HUD.
-- **Events and career:** six events reuse existing modes — **Kaldvik Short Sprint** (sprint,
+- **Events and career (6.1):** six events reuse existing modes — **Kaldvik Short Sprint** (sprint,
   Winter Day, 5 AI, podium), **Kaldvik Time Trial** (clean-lap time trial with ghost), **Frozen
   Lake Drift Competition** (drift, 15 000 pts), **Long Distance Rally** (endless, 3.0 km, 5 AI),
   **Technical Mountain Race** (sprint in Snowfall, 5 AI, podium 2), **Night Race** (sprint in
   Kaldvik After Dark, 5 AI, podium 3). Each has objectives, personal records, XP rewards and a
   driver-level unlock (L1–L5). Career save `nivorun.career.v1`: XP, level, stats, per-event
   runs/completions/best time/position/score/XP, with validation and migration; solo records are
-  kept separate from race results.
+  kept separate from race results. The six events are kept in 7.0 alongside six new World Tour
+  events (twelve events in total; see the 7.0 section above).
 - **Time-trial ghost:** records position, rotation, speed and road station at 20 Hz from real
   physics; saves the best **clean** lap in `nivorun.ghosts.v1` (versioned, migrated); replays
   with deterministic timestamp interpolation (linear position/speed, quaternion slerp); the
@@ -191,7 +227,7 @@ All three cars remain original fictional designs.
 ### NIVORUN 5.0 realism pass
 - **Cars:** LED daytime running light strips (Vargen R-7, Nordkapp S), denser grilles with vertical
   bars and centre emblems, lower intake slats, accent splitter lips, tail-light bars and rear
-  bumper accents, rally door number roundels on all three cars, fuel filler flaps, a shark-fin
+  bumper accents, rally door number roundels on all cars, fuel filler flaps, a shark-fin
   antenna, rubber mud flaps with accent tabs, drilled and slotted brake rotors, a rear parcel
   shelf and a centre infotainment display.
 - **Cameras:** switching modes (C) blends from the live camera pose over 0.32 s with a small lift
@@ -506,16 +542,16 @@ LONGDRIVE_MAX=11000 LONGDRIVE_QUALITY=low npm run test:long   # shorter local ru
 src/
   main.ts                 entry point, boots Engine
   core/                   Engine (game loop, renderer, state machine), Settings, Input, math
-  config/                 physics.ts (surfaces, tyres, assists), vehicles.ts (3 cars), weather.ts
+  config/                 physics.ts (surfaces, tyres, assists), vehicles.ts (4 cars), weather.ts (10 presets), regions.ts (7 regions), tuning.ts (setups)
   physics/                rapier.ts, Ground.ts, VehiclePhysics.ts, TireMath.ts, VehicleTypes.ts
   config/environment.ts   Road-corridor rule + vegetation placement constants (3.1)
-  game/                   RoadPath, Vegetation (3.1), Textures, Props, RoadWorld, Sky, Effects, DriftArena, GameSession
+  game/                   RoadPath, Vegetation (3.1), Textures, Props, RoadWorld, RegionProps, Sky, Effects, DriftArena, GameSession, Events, Career, Backup
   vehicles/               CarModel, CarBodyKit, CarMaterials, CarStyleExterior, CarVisualParts, HeadlightState (3.1)
   cameras/CameraRig.ts    chase / cockpit / hood / bumper / orbit cameras
   audio/AudioEngine.ts    synthesized engine, tyres, wind, impacts, music
   ui/UI.ts + style.css    HUD, menus, garage, settings, stats, credits, results, touch
 tests/                    Vitest unit tests (incl. corridor.test.ts, world32.test.ts, physics32.test.ts, render.test.ts, cockpit.test.ts)
-  version.ts              single source of the release version (6.1.0)
+  version.ts              single source of the release version (7.0.0)
   game/Backup.ts          6.1 career backup create/parse/import (validation + rollback)
 e2e/smoke.mjs             Playwright browser smoke test
 e2e/race60.mjs            6.0 competitive race, ghost and career browser test
@@ -523,12 +559,13 @@ e2e/aibench.mjs           6.1 AI benchmark and telemetry scenarios
 e2e/career61.mjs          6.1 career screen and backup browser test
 e2e/visual61.mjs          6.1 screenshots and responsive layout checks
 e2e/perf60.mjs            Performance probe (simulation step cost, headless frames)
+e2e/world70.mjs           7.0 regions, setups, career v2 and weather browser test
 e2e/corridor.mjs          Road-corridor visual pixel audit (3.1)
 e2e/longdrive.mjs         20 km Endless Rally long-distance browser drive (3.2)
 e2e/visual.mjs            Visual QA capture (20 views + mobile + corridor audit)
 public/                   favicon.svg, ASSET_LICENSES.md
-CHANGELOG.md              release notes (6.0.0, 6.1.0)
-.github/workflows/        ci.yml (pull requests), release.yml (v*.*.* tags), deploy.yml (GitHub Pages)
+CHANGELOG.md              release notes (6.0.0, 6.1.0, 7.0.0)
+.github/workflows/        ci.yml (pull requests and main), release.yml (v*.*.* tags), deploy.yml (GitHub Pages)
 .github/                  dependabot.yml, ISSUE_TEMPLATE/, pull_request_template.md
 ```
 
@@ -544,13 +581,13 @@ The workflow checks out the repository, sets up Node.js 22 with npm caching, ins
 dependency tree with `npm ci` from the committed `package-lock.json`, installs the Playwright
 Chromium browser, runs `npm run typecheck`, `npm run lint`, `npm test`, `npm run build` and the
 browser end-to-end suite (`npm run test:e2e`), the road-corridor visual audit (`npm run
-test:corridor`) and the long-distance Endless Rally drive (`npm run test:long`) against the
+test:corridor`), the long-distance Endless Rally drive (`npm run test:long`) and the 7.0 World Tour test (`npm run test:world`) against the
 production preview, uploads the test screenshots and reports
 as an artifact, and only then publishes `dist/` with `actions/deploy-pages`. The Vite
 `base` is `./`, so the build works under the `/nivorun/` project subpath.
 
-**Pull-request CI (`.github/workflows/ci.yml`)** runs the same checks (typecheck, lint, unit
-tests, build, smoke, race, corridor, long drive) on every pull request and on manual dispatch.
+**Pull-request CI (`.github/workflows/ci.yml`)** runs the same checks (typecheck, lint, unit tests, build, smoke, race, corridor, long drive, world)
+on every pull request, every push to `main` and on manual dispatch.
 It never deploys and needs no secrets.
 
 **Releases (`.github/workflows/release.yml`)** run on version tags `v*.*.*`. The workflow checks
@@ -565,7 +602,7 @@ tag, commit, build date, build type, test status). Release notes come from the m
 # release checklist (maintainers)
 # 1. set the same version in package.json, package-lock.json, src/version.ts and CHANGELOG.md
 # 2. merge to main and wait for the Deploy workflow
-# 3. push the tag: git tag v6.1.0 && git push origin v6.1.0
+# 3. push the tag: git tag v7.0.0 && git push origin v7.0.0
 # 4. the Release workflow builds, tests and publishes the release with its three assets
 ```
 
@@ -627,4 +664,15 @@ minor and patch updates.
 - The 6.0 browser E2E (`npm run test:race`) runs at `low` quality on software GL because a
   `medium` frame took longer than the HUD update timeout in this environment; the 60 FPS target
   remains unverified without a hardware GPU.
-- The three cars are fictional and tuned for fun and feel, not exact replicas of any real vehicle.
+- The four cars are fictional and tuned for fun and feel, not exact replicas of any real vehicle.
+- The 7.0 region visuals are procedural, stylised low-poly scenery (no external models or
+textures). Wet-road reflections are shader-based, not a planar screen-space reflection pass.
+- The new regions share the physics and streaming engine, but only Kaldvik Pass has the original
+hand-built drift arena; Drift Challenge still takes place on Kaldvik lake ice.
+- Endless forest races use the endless generator (no authored stage). Their road mixes tarmac
+and gravel; they have no start/finish scenery cluster beyond the standard gantries.
+- Rain and golden-hour presets run on the same lightweight shader/particle effects as snow;
+rain has no separate road-wetness accumulation over time (surface and weather grip apply
+immediately).
+- Setup tuning applies to the player car only; AI cars always use the factory stock setup.
+- Career history keeps the last 40 runs locally; there is no per-run telemetry archive.

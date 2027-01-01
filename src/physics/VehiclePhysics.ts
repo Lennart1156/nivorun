@@ -8,6 +8,7 @@ import { createGroundSample } from './Ground';
 import { magic, loadGripFactor, relax } from './TireMath';
 import type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
 import { NITRO, NitroSystem } from './Nitro';
+import { resolveSetup, type CarSetup, type ResolvedSetup } from '../config/tuning';
 
 export { neutralInput } from './VehicleTypes';
 export type { SpawnPose, VehicleInput, WheelState } from './VehicleTypes';
@@ -52,6 +53,9 @@ export class VehiclePhysics {
   /** Main and cabin collider handles (used to map shared-world contact events to this car). */
   readonly colliderHandles: number[] = [];
   readonly wheels: WheelState[] = [];
+  /** NIVORUN 7.0: the race setup fitted to this car and the physics values it resolves to. */
+  readonly setup: CarSetup;
+  readonly tuning: ResolvedSetup;
 
   readonly position = new Vector3();
   readonly quaternion = new Quaternion();
@@ -130,10 +134,12 @@ export class VehiclePhysics {
   private lastStepDt = 0;
   private lastAnyGrounded = false;
 
-  constructor(world: RAPIER.World, spec: VehicleSpec, ground: GroundProvider, spawn: SpawnPose) {
+  constructor(world: RAPIER.World, spec: VehicleSpec, ground: GroundProvider, spawn: SpawnPose, setup?: CarSetup) {
     this.world = world;
     this.spec = spec;
     this.ground = ground;
+    this.tuning = resolveSetup(spec, setup);
+    this.setup = setup ? { ...setup } : { suspension: 'stock', brakeBalance: 50, steering: 'stock', differential: 'limited', tyres: 'allseason', finalDrive: 'stock' };
 
     const bodyDesc = RAPIER.RigidBodyDesc.dynamic()
       .setTranslation(spawn.x, spawn.y, spawn.z)
@@ -167,8 +173,9 @@ export class VehiclePhysics {
     const frontCorner = (m * 9.81 * spec.frontWeightBias) / 2;
     const rearCorner = (m * 9.81 * (1 - spec.frontWeightBias)) / 2;
     const staticComp = 0.1;
-    const kf = (frontCorner / staticComp) * spec.suspensionFront;
-    const kr = (rearCorner / staticComp) * spec.suspensionRear;
+    const springMul = this.tuning.springMul;
+    const kf = (frontCorner / staticComp) * spec.suspensionFront * springMul;
+    const kr = (rearCorner / staticComp) * spec.suspensionRear * springMul;
     const cornerMass = m / 4;
     const df = 2 * spec.dampingFront * Math.sqrt(kf * cornerMass);
     const dr = 2 * spec.dampingRear * Math.sqrt(kr * cornerMass);
@@ -313,7 +320,7 @@ export class VehiclePhysics {
   private rpmForGear(g: number): number {
     const ratio = this.ratioFor(g);
     if (ratio === 0) return this.spec.engine.idleRpm;
-    return Math.abs(this.drivenWheelOmega() * ratio * this.spec.finalDrive * 9.5493);
+    return Math.abs(this.drivenWheelOmega() * ratio * this.spec.finalDrive * this.tuning.finalDriveMul * 9.5493);
   }
 
   private computeRpm(g: number, throttlePedal: number): number {
@@ -504,7 +511,7 @@ export class VehiclePhysics {
       this.dbg.tcsSlip = avgSlip;
     }
     this.dbg.crank = crankTorque;
-    const axleTorque = (crankTorque - engineBrake) * ratio * spec.finalDrive * spec.drivetrainEfficiency;
+    const axleTorque = (crankTorque - engineBrake) * ratio * spec.finalDrive * this.tuning.finalDriveMul * spec.drivetrainEfficiency;
     this.engineLoad = clamp(throttlePedal * (0.55 + 0.45 * smoothstep(0.2, 1, Math.max(this.boost, this.nitroLevel) || (this.rpm / eng.redlineRpm))), 0, 1);
 
     // Split drive torque across driven wheels (open differentials, fixed AWD split).
@@ -525,7 +532,7 @@ export class VehiclePhysics {
         const tB = this.driveTorque[b];
         if (Math.abs(tA) < 1 && Math.abs(tB) < 1) continue;
         const diff = clamp((this.wheels[a].slipRatio - this.wheels[b].slipRatio) * 2.2, -1, 1);
-        const transfer = 0.5 * diff;
+        const transfer = this.tuning.diffTransfer * diff;
         this.driveTorque[a] = tA * (1 - transfer);
         this.driveTorque[b] = tB + tA * transfer;
       }
@@ -533,9 +540,9 @@ export class VehiclePhysics {
 
     // ---------------------------------------------------------------- steering
     const steerSpeedFactor = 1 - 0.58 * smoothstep(9, 55, speedAbs);
-    const steerTarget = rawSteer * spec.maxSteerAngle * steerSpeedFactor;
+    const steerTarget = rawSteer * spec.maxSteerAngle * this.tuning.maxSteerMul * steerSpeedFactor;
     const returning = Math.abs(steerTarget) < Math.abs(this.steerAngle) || steerTarget * this.steerAngle < 0;
-    const steerRate = spec.steerRate * (returning ? 1.25 : 1) * lerp(1, 0.62, smoothstep(10, 55, speedAbs));
+    const steerRate = spec.steerRate * this.tuning.steerRateMul * (returning ? 1.25 : 1) * lerp(1, 0.62, smoothstep(10, 55, speedAbs));
     this.steerAngle = moveToward(this.steerAngle, steerTarget, steerRate * dt);
     this.steerInput = rawSteer;
 
@@ -706,7 +713,7 @@ export class VehiclePhysics {
       }
       anyGrounded = true;
       const surf = SURFACES[w.surface];
-      const mu = surf.mu * spec.gripScale * this.gripMultiplier;
+      const mu = surf.mu * spec.gripScale * this.gripMultiplier * this.tuning.tyreGrip[w.surface];
 
       // Wheel heading in the ground plane.
       _fwd.copy(_fwdBase).applyAxisAngle(up, w.steerAngle);
@@ -769,7 +776,8 @@ export class VehiclePhysics {
       let omega = prevOmega + ((this.driveTorque[i] - fx * r) / effInertia) * dt;
       let brakeT = 0;
       if (brakePedal > 0.01) {
-        const configured = (w.front ? spec.brakeTorqueFront : spec.brakeTorqueRear) * brakePedal;
+        const brakeAxle = w.front ? this.tuning.brakeTotal * this.tuning.brakeFrontShare : this.tuning.brakeTotal * (1 - this.tuning.brakeFrontShare);
+        const configured = brakeAxle * brakePedal;
         // Brake torque is capped just below the grip limit so normal braking reaches peak slip without locking.
         brakeT = Math.min(configured, 0.97 * mu * load * r);
         const brakeDv = (brakeT / effInertia) * dt;

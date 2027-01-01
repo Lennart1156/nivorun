@@ -8,7 +8,12 @@ import {
   TINT_OPTIONS, HEADLIGHT_OPTIONS, UNDERGLOW_OPTIONS, PLATE_OPTIONS, configStats, type CustomizationState,
 } from '../config/customization';
 import { EVENTS, EVENT_ORDER, eventUnlocked } from '../game/Events';
-import { eventRecordFor, levelForXp, xpProgress } from '../game/Career';
+import { eventRecordFor, isVehicleUnlocked, levelForXp, vehicleUnlockLevel, xpProgress } from '../game/Career';
+import { REGIONS } from '../config/regions';
+import {
+  BRAKE_BALANCE_STEPS, DIFF_OPTIONS, FINAL_DRIVE_OPTIONS, STEERING_OPTIONS, SUSPENSION_OPTIONS, TYRE_OPTIONS,
+  defaultSetup, setupSummary, type CarSetup as CarSetupState,
+} from '../config/tuning';
 import { DIFFICULTY_ORDER, DIFFICULTIES } from '../game/Difficulty';
 import { formatNumber, formatTime } from '../core/math';
 import { NIVORUN_VERSION } from '../version';
@@ -65,10 +70,10 @@ export const installUiScreens = (): void => {
         <div class="menu-main">
           <div class="kicker">POLAR RALLY · KALDVIK PASS · EST. 2026</div>
           <h1 class="menu-title">OWN THE<br><em>FROZEN</em> LINE.</h1>
-          <p class="menu-sub">Three original machines. One ice-bound mountain pass. A browser rally simulator with raycast suspension, snow tyres and a road that fights back.</p>
+          <p class="menu-sub">Four original machines. Seven driving worlds — from a frozen mountain pass to a touge tunnel, an autobahn and a neon city at night. A browser rally simulator with raycast suspension, real race setups and a road that fights back.</p>
           <nav class="menu-nav">
             <button class="nav-btn primary" data-action="screen" data-screen="modes"><span>01</span><b>RALLY</b><i>SPRINT · TIME TRIAL · CHECKPOINT · DRIFT · FREE</i></button>
-            <button class="nav-btn" data-action="screen" data-screen="events"><span>02</span><b>RACE EVENTS</b><i>AI RIVALS · GHOST · CAREER · LV ${levelForXp(e.career.xp)}</i></button>
+            <button class="nav-btn" data-action="screen" data-screen="events"><span>02</span><b>RACE EVENTS</b><i>12 EVENTS · 7 REGIONS · AI RIVALS · GHOST · LV ${levelForXp(e.career.xp)}</i></button>
             <button class="nav-btn" data-action="screen" data-screen="garage"><span>03</span><b>GARAGE</b><i>${esc(car.brand)} ${esc(car.name)} · CUSTOMISE</i></button>
             <button class="nav-btn" data-action="screen" data-screen="settings"><span>04</span><b>SETTINGS</b><i>GRAPHICS · AUDIO · CONTROLS</i></button>
             <button class="nav-btn" data-action="screen" data-screen="stats"><span>05</span><b>STATISTICS</b><i>${best.sprintBest !== null ? `SPRINT BEST ${formatTime(best.sprintBest)}` : 'NO RUNS RECORDED YET'}</i></button>
@@ -135,7 +140,7 @@ export const installUiScreens = (): void => {
             </div>
           </div>
           <div class="opt-block compact">
-            <div class="opt-head"><span>RACE EVENTS</span><small>6 competitive challenges · AI rivals · ghost car</small></div>
+            <div class="opt-head"><span>RACE EVENTS</span><small>12 competitive challenges across 7 regions · AI rivals · ghost car</small></div>
             <button class="btn-primary" data-action="screen" data-screen="events">OPEN RACE EVENTS <span>›</span></button>
           </div>
         </div>
@@ -171,6 +176,7 @@ export const installUiScreens = (): void => {
         <p>${esc(ev.description)}</p>
         <div class="event-objective"><small>OBJECTIVE</small><b>${esc(ev.objective)}</b></div>
         <div class="event-meta">
+          <div><small>REGION</small><b>${esc(REGIONS[ev.region].name.toUpperCase())}</b></div>
           <div><small>AI DIFFICULTY</small><b>${DIFFICULTIES[curDiff].name.toUpperCase()}</b></div>
           <div><small>${recTag}</small><b>${recordText}</b></div>
           <div><small>REWARD</small><b>+${ev.xp} XP</b></div>
@@ -215,14 +221,28 @@ export const installUiScreens = (): void => {
     const statRow = (label: string, v: number): string => `<div class="stat-row"><span>${label}</span><div class="stat-bar"><i style="width:${Math.round(v * 100)}%"></i></div></div>`;
     const list = VEHICLES.map((v) => {
       const active = v.id === car.id;
+      const unlocked = isVehicleUnlocked(v.unlockLevel, e.career);
       const c = e.carConfigs[v.id];
       const p = v.paints.find((x) => x.id === c.color) ?? v.paints[0];
-      return `<button class="car-item ${active ? 'active' : ''}" data-action="garage-car" data-car="${v.id}">
+      return `<button class="car-item ${active ? 'active' : ''} ${unlocked ? '' : 'locked'}" data-action="garage-car" data-car="${v.id}">
         <span class="paint-dot" style="background:#${p.hex.toString(16).padStart(6, '0')}"></span>
-        <span class="car-item-text"><small>${esc(v.brand)} · ${esc(v.year)}</small><b>${esc(v.name)}</b><i>${esc(v.tagline)}</i></span>
-        <span class="drivetrain-tag dt-${v.drivetrain}">${v.drivetrain}</span>
+        <span class="car-item-text"><small>${esc(v.brand)} · ${esc(v.year)} · ${v.drivetrain}</small><b>${esc(v.name)}</b><i>${unlocked ? esc(v.tagline) : `LOCKED · REACH DRIVER LEVEL ${vehicleUnlockLevel(v)}`}</i></span>
+        <span class="drivetrain-tag dt-${v.drivetrain}">${unlocked ? v.drivetrain : '🔒'}</span>
       </button>`;
     }).join('');
+    const setup: CarSetupState = e.carSetups[car.id] ?? defaultSetup();
+    const sum = setupSummary(car, setup);
+    const curSetup = (key: 'suspension' | 'steering' | 'differential' | 'tyres' | 'finalDrive'): string => setup[key];
+    const setupChips = (label: string, key: 'suspension' | 'steering' | 'differential' | 'tyres' | 'finalDrive', options: { id: string; name: string; detail: string }[], current: string): string => {
+      const cur = options.find((o) => o.id === current);
+      return `<div class="custom-group setup-group"><div class="custom-label"><span>${label}</span><b>${esc(cur?.name.toUpperCase() ?? current)}</b></div>
+        <div class="chips-row">${options.map((o) => `<button class="chip-btn ${o.id === current ? 'active' : ''}" data-action="setup-option" data-key="${key}" data-id="${o.id}" title="${esc(o.detail)}">${esc(o.name.toUpperCase())}</button>`).join('')}</div>
+        <p class="setup-detail">${esc(cur?.detail ?? '')}</p></div>`;
+    };
+    const brakeLabel = (v: number): string => v === 50 ? 'STOCK' : v < 50 ? `${50 - v}% REAR` : `${v - 50}% FRONT`;
+    const brakeRow = `<div class="custom-group setup-group"><div class="custom-label"><span>BRAKE BALANCE</span><b>FRONT ${Math.round(sum.frontBrakeShare * 100)}% · REAR ${Math.round((1 - sum.frontBrakeShare) * 100)}%</b></div>
+      <div class="chips-row">${BRAKE_BALANCE_STEPS.map((v) => `<button class="chip-btn ${setup.brakeBalance === v ? 'active' : ''}" data-action="setup-option" data-key="brakeBalance" data-id="${v}" title="Front brake torque share ${Math.round((car.brakeTorqueFront + (v - 50) * 0.012 * (car.brakeTorqueFront + car.brakeTorqueRear)) / (car.brakeTorqueFront + car.brakeTorqueRear) * 100)}%">${brakeLabel(v)}</button>`).join('')}</div>
+      <p class="setup-detail">Moves brake torque between the front and rear axle (base split ${Math.round(car.brakeTorqueFront / (car.brakeTorqueFront + car.brakeTorqueRear) * 100)}:${Math.round(car.brakeTorqueRear / (car.brakeTorqueFront + car.brakeTorqueRear) * 100)}).</p></div>`;
     this.$('screen-garage').innerHTML = `
       ${this.screenHead('GARAGE', 'SHOWROOM', `<div class="head-car"><small>LIVE 3D PREVIEW</small><b>CUSTOMISE · ENGINEER · DRIVE</b><span>Changes apply instantly</span></div>`)}
       <div class="garage-layout">
@@ -238,7 +258,7 @@ export const installUiScreens = (): void => {
               <div><dt>Mass</dt><dd>${formatNumber(car.mass)} kg</dd></div>
               <div><dt>Drivetrain</dt><dd>${car.drivetrain}${car.drivetrain === 'AWD' ? ` · ${Math.round(car.awdFrontSplit * 100)}:${Math.round((1 - car.awdFrontSplit) * 100)}` : ''}</dd></div>
               <div><dt>Gearbox</dt><dd>${car.gearRatios.length}-speed · ${Math.round(car.finalDrive * 100) / 100} final</dd></div>
-              <div><dt>Tyres</dt><dd>${car.drivetrain === 'AWD' ? 'Studded rally' : car.drivetrain === 'RWD' ? 'Nordic slick' : 'Friction winter'} · ${Math.round(car.wheelRadius * 2 * 1000)} mm</dd></div>
+              <div><dt>Tyres</dt><dd>${esc(TYRE_OPTIONS.find((t) => t.id === setup.tyres)?.name ?? 'All-season')} compound · ${Math.round(car.wheelRadius * 2 * 1000)} mm</dd></div>
               <div><dt>Origin</dt><dd>${esc(car.country)}</dd></div>
             </dl>
           </div>
@@ -291,6 +311,17 @@ export const installUiScreens = (): void => {
               ${statRow('POWER', cs.power)}${statRow('GRIP', cs.grip)}${statRow('DRIFT', cs.drift)}${statRow('STABILITY', cs.stability)}
             </div>
             <p class="tune-note">Aero parts change the look and the estimated downforce / grip figures. Engine output stays stock.</p>
+          </div>
+          <div class="setup-panel">
+            <div class="custom-label setup-head"><span>RACE SETUP · LIVE PHYSICS</span><b>${setup.suspension === 'stock' && setup.brakeBalance === 50 && setup.steering === 'stock' && setup.differential === 'limited' && setup.tyres === 'allseason' && setup.finalDrive === 'stock' ? 'FACTORY STOCK' : 'CUSTOM'}</b></div>
+            <p class="setup-summary">FINAL DRIVE ${sum.finalDrive.toFixed(2)} · SPRING ×${sum.springMul.toFixed(2)} · DIFF ${Math.round(sum.diffTransfer * 100)}% · TYRES ${(TYRE_OPTIONS.find((t) => t.id === sum.tyreCompound)?.name ?? sum.tyreCompound).toUpperCase()}</p>
+            ${setupChips('SUSPENSION', 'suspension', SUSPENSION_OPTIONS, curSetup('suspension'))}
+            ${brakeRow}
+            ${setupChips('STEERING', 'steering', STEERING_OPTIONS, curSetup('steering'))}
+            ${setupChips('DIFFERENTIAL', 'differential', DIFF_OPTIONS, curSetup('differential'))}
+            ${setupChips('TYRES', 'tyres', TYRE_OPTIONS, curSetup('tyres'))}
+            ${setupChips('FINAL DRIVE', 'finalDrive', FINAL_DRIVE_OPTIONS, curSetup('finalDrive'))}
+            <p class="tune-note">Each setup option changes the Rapier vehicle simulation directly (spring/damper rates, brake split, steering rate and lock, differential transfer, surface grip and gear ratio). AI cars always run the factory setup.</p>
           </div>
           </div>
           <div class="garage-actions">
@@ -470,6 +501,7 @@ export const installUiScreens = (): void => {
     const prog = xpProgress(career.xp);
     const fmtSprint = st.sprintBest !== null ? formatTime(st.sprintBest) : '— — —';
     const rs = career.stats;
+    const history = Array.isArray(career.history) ? career.history : [];
     const eventCards = EVENT_ORDER.map((id) => {
       const ev = EVENTS[id];
       const rec = eventRecordFor(career, id);
@@ -504,6 +536,22 @@ export const installUiScreens = (): void => {
             <div><small>BEST FINISH</small><b>${rs.bestPosition !== null ? `P${rs.bestPosition}` : '— — —'}</b></div>
           </div>
           <div class="career-events">${eventCards}</div>
+          <div class="career-history">
+            <h3 class="panel-title">RECENT RUNS</h3>
+            ${history.length === 0 ? '<p class="stats-note">No completed event runs yet. Finish an event to record it here.</p>' : `<ul class="history-list">${history.slice(0, 12).map((h) => {
+              const ev = EVENTS[h.eventId as keyof typeof EVENTS];
+              const result = ev && ev.mode === 'drift' ? `${formatNumber(h.score)} PTS` : h.position !== null ? `P${h.position}${h.time > 0 ? ` · ${formatTime(h.time)}` : ''}` : h.time > 0 ? formatTime(h.time) : '—';
+              return `<li class="history-item ${h.completed ? 'done' : ''}"><span class="hi-badge">${h.completed ? '✓' : '·'}</span><b>${esc(ev?.name.toUpperCase() ?? h.eventId)}</b><span>${result}</span><span>+${h.xpGained} XP</span><small>${new Date(h.at).toLocaleDateString('en-GB', { day: '2-digit', month: 'short' })}</small></li>`;
+            }).join('')}</ul>`}
+          </div>
+          <div class="career-unlocks">
+            <h3 class="panel-title">MACHINE UNLOCKS</h3>
+            <div class="unlock-list">${VEHICLES.map((v) => {
+              const lv = vehicleUnlockLevel(v);
+              const ok = isVehicleUnlocked(v.unlockLevel, career);
+              return `<div class="unlock-item ${ok ? 'ok' : 'locked'}"><span class="paint-dot" style="background:#${v.paints[0].hex.toString(16).padStart(6, '0')}"></span><b>${esc(v.brand)} ${esc(v.name)}</b><small>${ok ? 'UNLOCKED' : `DRIVER LEVEL ${lv}`}</small></div>`;
+            }).join('')}</div>
+          </div>
         </div>
         <div class="stats-hero">
           <div class="stat-card big"><small>KALDVIK SPRINT · PERSONAL BEST</small><b>${fmtSprint}</b><span>${st.sprintBest !== null ? `${esc(WEATHER_PRESETS[st.sprintBestWeather as WeatherId]?.name ?? st.sprintBestWeather ?? '')} · 1.70 km stage` : 'Complete a clean sprint to set a time'}</span></div>

@@ -3,6 +3,8 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { PHYSICS, SURFACES, WEATHER_GRIP } from '../config/physics';
 import type { WeatherPreset } from '../config/weather';
 import { getVehicle, type VehicleSpec } from '../config/vehicles';
+import { regionFor, stageFinishS, stageSplitsFor, STAGE_START_S, type RegionId } from '../config/regions';
+import type { CarSetup } from '../config/tuning';
 import { defaultCarConfigs, type CarConfig } from '../core/Settings';
 import { clamp, wrapAngle } from '../core/math';
 import { VehiclePhysics, type SpawnPose, type VehicleInput } from '../physics/VehiclePhysics';
@@ -12,7 +14,7 @@ import { GhostVisual } from '../vehicles/GhostVisual';
 import { CarContactShadow } from './CarContactShadow';
 import type { WorldMaterials } from './Textures';
 import {
-  KALDVIK_FINISH_S, KALDVIK_SPLITS, KALDVIK_START_S, RoadWorld, buildEndlessPath, buildKaldvikPath,
+  KALDVIK_FINISH_S, KALDVIK_SPLITS, KALDVIK_START_S, RoadWorld, buildEndlessPath, buildKaldvikPath, buildRegionPath,
 } from './RoadWorld';
 import { ARENA_RADIUS, DriftArena } from './DriftArena';
 import { createRoadFrame, type RoadPath } from './RoadPath';
@@ -190,6 +192,10 @@ export interface SessionOptions {
   /** Personal best for the HUD (event record or lap record). */
   bestRecord?: number | null;
   eventName?: string | null;
+  /** 7.0: world region for this session (default Kaldvik). */
+  region?: RegionId;
+  /** 7.0: player car race setup; AI cars always run the stock setup. */
+  setup?: CarSetup | null;
 }
 
 interface Opponent {
@@ -238,6 +244,15 @@ export class GameSession {
   readonly raceEnabled: boolean;
   readonly raceEventId: string | null;
   readonly raceFinishS: number;
+  /** 7.0: world region, stage start / finish and split stations. */
+  readonly region: RegionId;
+  readonly stageStartS: number;
+  readonly stageFinishS: number;
+  readonly stageSplits: number[];
+  /** HUD / pause header strings (region and event aware). */
+  readonly modeName: string;
+  readonly modeTag: string;
+  readonly modeLocation: string;
   readonly bestRecord: number | null;
   readonly eventName: string | null;
   readonly opponents: Opponent[] = [];
@@ -351,31 +366,60 @@ export class GameSession {
     this.raceEventId = this.raceOptions?.eventId ?? null;
     this.bestRecord = opts.bestRecord ?? null;
     this.eventName = opts.eventName ?? null;
-    this.raceFinishS = this.raceEnabled
-      ? (opts.mode === 'endless' ? RACE_START_S + Math.max(200, this.raceOptions?.distanceM || 3000) : KALDVIK_FINISH_S)
-      : 0;
     this.ghostRun = opts.ghost ?? null;
     this.ghostConfig = opts.ghostConfig ?? null;
     this.ghostEnabled = opts.ghostsEnabled ?? true;
     this.ghostRecorder = opts.mode === 'timetrial' ? new GhostRecorder() : null;
 
     const isDrift = opts.mode === 'drift';
+    const regionId: RegionId = opts.region ?? 'kaldvik';
+    const region = regionFor(regionId);
+    this.region = regionId;
+    this.stageStartS = KALDVIK_START_S;
+    this.stageFinishS = KALDVIK_FINISH_S;
+    this.stageSplits = [...KALDVIK_SPLITS];
     if (isDrift) {
       this.arena = new DriftArena(opts.scene, this.world, opts.mats);
       this.path = null;
     } else {
       const endless = opts.mode === 'endless';
-      this.path = endless ? buildEndlessPath(opts.seed ?? ENDLESS_SEED) : buildKaldvikPath();
-      this.roadWorld = new RoadWorld(opts.scene, this.path, opts.mats, this.world, endless ? 'endless' : 'kaldvik', opts.seed ?? ENDLESS_SEED);
+      const customStage = !endless && regionId !== 'kaldvik';
+      this.path = endless
+        ? buildEndlessPath(opts.seed ?? ENDLESS_SEED, regionId)
+        : customStage ? buildRegionPath(regionId) : buildKaldvikPath();
+      if (customStage) {
+        this.stageStartS = region.startS;
+        this.stageFinishS = stageFinishS(region, this.path.length);
+        this.stageSplits = stageSplitsFor(region, this.path.length);
+      }
+      const worldMode = endless ? 'endless' : customStage ? 'stage' : 'kaldvik';
+      this.roadWorld = new RoadWorld(opts.scene, this.path, opts.mats, this.world, worldMode, opts.seed ?? ENDLESS_SEED, regionId);
       // Fast-forwarded endless races need the path ahead even when no render frames run.
-      if (endless && this.raceEnabled) this.roadWorld.ensurePathAhead(RACE_START_S, 1600);
+      if (endless && this.raceEnabled) this.roadWorld.ensurePathAhead(STAGE_START_S, 1600);
     }
+    const baseInfo = MODE_INFO[opts.mode];
+    if (regionId === 'kaldvik') {
+      this.modeName = baseInfo.name;
+      this.modeTag = baseInfo.tag;
+      this.modeLocation = baseInfo.location;
+    } else {
+      const kind = opts.mode === 'endless' ? 'ENDURANCE' : opts.mode === 'timetrial' ? 'TIME ATTACK' : opts.mode === 'sprint' ? 'SPRINT' : baseInfo.name.toUpperCase();
+      const dist = opts.mode === 'endless'
+        ? Math.max(200, this.raceOptions?.distanceM || 3000)
+        : Math.max(100, this.stageFinishS - this.stageStartS);
+      this.modeName = opts.eventName ?? `${region.name} ${kind}`;
+      this.modeTag = `${region.name.toUpperCase()} · ${kind} · ${(dist / 1000).toFixed(2)} KM`;
+      this.modeLocation = `${region.name.toUpperCase()}, ${region.country.toUpperCase()}`;
+    }
+    this.raceFinishS = this.raceEnabled
+      ? (opts.mode === 'endless' ? STAGE_START_S + Math.max(200, this.raceOptions?.distanceM || 3000) : this.stageFinishS)
+      : 0;
     if (this.raceEnabled && this.mode === 'endless') {
-      for (let d = 500; RACE_START_S + d < this.raceFinishS - 50; d += 500) this.raceCheckpointS.push(RACE_START_S + d);
+      for (let d = 500; STAGE_START_S + d < this.raceFinishS - 50; d += 500) this.raceCheckpointS.push(STAGE_START_S + d);
     }
 
     const spawn = this.spawnPoseAtStart();
-    this.vehicle = new VehiclePhysics(this.world, this.spec, isDrift ? this.arena! : this.roadWorld!, spawn);
+    this.vehicle = new VehiclePhysics(this.world, this.spec, isDrift ? this.arena! : this.roadWorld!, spawn, opts.setup ?? undefined);
     this.vehicle.autoTransmission = opts.transmission === 'auto';
     this.vehicle.gripMultiplier = this.weatherGrip;
     this.car = new CarVisual(this.spec, opts.carConfig, { shadows: opts.shadows, spotlights: opts.spotlights });
@@ -407,7 +451,7 @@ export class GameSession {
     const path = this.path!;
     const rw = this.roadWorld!;
     const count = Math.max(1, Math.min(9, ro.opponents));
-    const grid = buildGridLayout(RACE_START_S, 1 + count, PLAYER_GRID_SLOT);
+    const grid = buildGridLayout(this.stageStartS, 1 + count, PLAYER_GRID_SLOT);
     this.stepForces.length = 1 + count;
     for (let i = 0; i < this.stepForces.length; i++) this.stepForces[i] = { f: 0, x: 0, y: 0, z: 0 };
     const dark = this.weather.sunIntensity < 1.25;
@@ -429,7 +473,7 @@ export class GameSession {
       car.updateFromPhysics(vehicle, 0, false);
       const driver = new AIDriver(
         path, meta.personality, ro.difficulty, (opts.seed ?? 6000) + 137 + i * 911, slot.s,
-        { maxSteerAngle: spec.maxSteerAngle, wheelbase: spec.wheelbase, trackHalfWidth: spec.trackWidth / 2, drivetrain: spec.drivetrain }, i * 1.73,
+        { maxSteerAngle: spec.maxSteerAngle, wheelbase: spec.wheelbase, trackHalfWidth: spec.trackWidth / 2, drivetrain: spec.drivetrain, roadHalfWidth: rw.halfWidth }, i * 1.73,
       );
       const id = `ai-${i}`;
       driver.racerId = id;
@@ -454,11 +498,11 @@ export class GameSession {
       return { x: 0, y: PHYSICS.comHeight + 0.12, z: 36, yaw: 0 };
     }
     if (this.raceEnabled) {
-      const grid = buildGridLayout(RACE_START_S, 1 + this.raceOptions!.opponents, PLAYER_GRID_SLOT);
+      const grid = buildGridLayout(this.stageStartS, 1 + this.raceOptions!.opponents, PLAYER_GRID_SLOT);
       return this.spawnAtS(grid.player.s, grid.player.lateral);
     }
     const path = this.path!;
-    const startS = this.mode === 'endless' ? 8 : KALDVIK_START_S;
+    const startS = this.mode === 'endless' ? 8 : this.stageStartS;
     path.frameAt(startS, _f);
     const y = (this.roadWorld?.heightAtSD(startS, 0) ?? _f.y) + 0.03;
     return { x: _f.x, y: y + PHYSICS.comHeight + 0.06, z: _f.z, yaw: _f.heading };
@@ -498,7 +542,7 @@ export class GameSession {
     this.lateral = pr.lateral;
     const startS = this.startStation();
     if (this.mode === 'sprint' || this.mode === 'timetrial' || this.mode === 'checkpoint') {
-      this.progress = clamp((this.s - startS) / (KALDVIK_FINISH_S - startS), 0, 1);
+      this.progress = clamp((this.s - startS) / (this.stageFinishS - startS), 0, 1);
       this.distanceM = Math.max(0, this.s - startS);
     } else if (this.mode === 'endless') {
       this.distanceM = Math.max(0, this.s - startS);
@@ -514,8 +558,8 @@ export class GameSession {
 
   /** Start station used for progress / distance (race sessions always start at 48 m). */
   private startStation(): number {
-    if (this.raceEnabled) return RACE_START_S;
-    return this.mode === 'endless' ? 8 : KALDVIK_START_S;
+    if (this.raceEnabled) return this.stageStartS;
+    return this.mode === 'endless' ? 8 : this.stageStartS;
   }
 
   setTransmission(mode: 'auto' | 'manual'): void {
@@ -708,7 +752,7 @@ export class GameSession {
   /** Force-finish the run (pause menu "End Run" / endless finish). */
   endRun(): void {
     if (this.state === 'finished') return;
-    if (this.mode === 'sprint' && this.s < KALDVIK_FINISH_S) {
+    if (this.mode === 'sprint' && this.s < this.stageFinishS) {
       // Ending early is allowed but flagged as incomplete.
       this.finish('ended');
       return;
@@ -766,13 +810,13 @@ export class GameSession {
     // Timed modes: sprint splits, checkpoint gates and the flying finish.
     if (this.mode === 'sprint' || this.mode === 'timetrial' || this.mode === 'checkpoint') {
       if (this.mode === 'sprint') {
-        while (this.nextSplit < KALDVIK_SPLITS.length && this.s >= KALDVIK_SPLITS[this.nextSplit]) {
+        while (this.nextSplit < this.stageSplits.length && this.s >= this.stageSplits[this.nextSplit]) {
           this.splits.push(this.timer);
           this.events.push({ type: 'checkpoint', index: this.nextSplit, time: this.timer });
           this.nextSplit++;
         }
       } else if (this.mode === 'checkpoint') {
-        while (this.nextCheckpointGate <= CHECKPOINT_COUNT && this.s >= KALDVIK_START_S + this.nextCheckpointGate * CHECKPOINT_SPACING) {
+        while (this.nextCheckpointGate <= CHECKPOINT_COUNT && this.s >= this.stageStartS + this.nextCheckpointGate * CHECKPOINT_SPACING) {
           const gate = this.nextCheckpointGate;
           this.checkpointGates++;
           this.checkpointTimeLeft = Math.min(CHECKPOINT_CAP, this.checkpointTimeLeft + CHECKPOINT_BONUS);
@@ -780,13 +824,13 @@ export class GameSession {
           this.nextCheckpointGate++;
         }
       }
-      if (this.s >= KALDVIK_FINISH_S) this.finish('finish');
+      if (this.s >= this.stageFinishS) this.finish('finish');
     } else if (this.mode === 'endless') {
       if (this.raceEnabled) {
         // Competitive long-distance race: checkpoints every 500 m and a real finish line.
         while (this.raceNextCp < this.raceCheckpointS.length && this.s >= this.raceCheckpointS[this.raceNextCp]) {
           this.splits.push(this.timer);
-          this.events.push({ type: 'checkpoint', index: this.raceNextCp, time: this.timer, amount: this.raceCheckpointS[this.raceNextCp] - RACE_START_S });
+          this.events.push({ type: 'checkpoint', index: this.raceNextCp, time: this.timer, amount: this.raceCheckpointS[this.raceNextCp] - STAGE_START_S });
           this.raceNextCp++;
         }
         if (this.s >= this.raceFinishS) this.finish('finish');
@@ -801,7 +845,7 @@ export class GameSession {
     } else if (this.mode === 'free') {
       const len = path.length;
       if (this.s > len - 22) {
-        this.resetTo(this.spawnAtS(KALDVIK_START_S), 'lap');
+        this.resetTo(this.spawnAtS(this.stageStartS), 'lap');
       }
     }
   }
@@ -819,8 +863,8 @@ export class GameSession {
       return;
     }
     const path = this.path!;
-    const minS = this.mode === 'endless' ? 6 : KALDVIK_START_S - 6;
-    sAt = clamp(sAt, minS, Math.min(path.length - 14, this.mode === 'sprint' ? KALDVIK_FINISH_S : path.length - 14));
+    const minS = this.mode === 'endless' ? 6 : this.stageStartS - 6;
+    sAt = clamp(sAt, minS, Math.min(path.length - 14, this.mode === 'sprint' ? this.stageFinishS : path.length - 14));
     if (Math.abs(this.lateral) > 12) sAt = clamp(sAt - 6, minS, path.length - 14);
     this.resetTo(this.spawnAtS(sAt, 0), reason === 'manual' ? 'reset' : 'offroadReset');
   }
@@ -1067,7 +1111,7 @@ export class GameSession {
   }
 
   raceCheckpointTotal(): number {
-    return this.raceEnabled && this.mode === 'endless' ? this.raceCheckpointS.length : KALDVIK_SPLITS.length;
+    return this.raceEnabled && this.mode === 'endless' ? this.raceCheckpointS.length : this.stageSplits.length;
   }
 
   raceCheckpointCleared(): number {
@@ -1193,7 +1237,7 @@ export class GameSession {
 
   /** True when the wipers should run: manual override, else automatic in snowfall. */
   wipersActive(): boolean {
-    return this.wiperOverride ?? this.weather.snowRate > 0.08;
+    return this.wiperOverride ?? (this.weather.snowRate > 0.08 || (this.weather.rainRate ?? 0) > 0.1);
   }
 
   /** Cycle the wiper switch: auto -> on -> off -> auto. Returns the new active state. */

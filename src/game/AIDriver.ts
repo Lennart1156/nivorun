@@ -454,6 +454,8 @@ export interface AIDriverParams {
   trackHalfWidth: number;
   /** Real drivetrain of the car; only used for smoother throttle when the car slides. */
   drivetrain?: Drivetrain;
+  /** Road half width of the current venue (NIVORUN 7.0); default 4.6 m. */
+  roadHalfWidth?: number;
 }
 
 export interface AIOpponentInfo {
@@ -513,6 +515,9 @@ export class AIDriver {
   private offTime = 0;
   private wasRunning = false;
   private readonly lastOutput: AIDriverOutput;
+  /** Carriageway half width and the lane limit derived from it (narrow touge vs wide autobahn). */
+  private readonly roadHalfWidth: number;
+  private readonly lateralLimit: number;
 
   constructor(
     path: RoadPath,
@@ -527,6 +532,8 @@ export class AIDriver {
     this.profile = createAIProfile(personalityId, difficulty);
     this.rng = new Rng((seed >>> 0) || 1);
     this.params = params;
+    this.roadHalfWidth = params.roadHalfWidth ?? ROAD_HALF_WIDTH;
+    this.lateralLimit = Math.max(1.2, this.roadHalfWidth - 1.35);
     this.telemetry = new AITelemetryRecorder(`driver-${(seed >>> 0) || 1}`);
     this.s = startS;
     this.phase = phase;
@@ -650,15 +657,15 @@ export class AIDriver {
       this.straightAhead = plan.straightAhead;
       // No new overtakes when a bend is close: passes happen on clear straights.
       const baseLane = clamp(profile.laneBias + this.laneBiasOffset, -2.2, 2.2);
-      const avoid = decideAvoidance(selfObs, opponents, profile, AI_LATERAL_LIMIT, plan.maxCurvatureAhead < 0.008, baseLane);
+      const avoid = decideAvoidance(selfObs, opponents, profile, this.lateralLimit, plan.maxCurvatureAhead < 0.008, baseLane);
       const target = Math.min(plan.targetSpeed, avoid.speedCap);
       // Use the inside of the bend only when free to choose a line; overtaking / traffic keeps the
       // avoidance lane so cars do not steer into each other.
       const lineGoal = (!avoid.overtaking && !avoid.evasive) ? racingLineOffset(this.path, this.s, profile, this.frameLine) : 0;
       this.lineOffset += (lineGoal - this.lineOffset) * 0.35;
-      let laneGoal = clamp(avoid.targetLateral + this.lineOffset, -AI_LATERAL_LIMIT, AI_LATERAL_LIMIT);
+      let laneGoal = clamp(avoid.targetLateral + this.lineOffset, -this.lateralLimit, this.lateralLimit);
       // Near the carriageway edge: aim straight back toward the road centre, whatever traffic says.
-      if (Math.abs(this.lateral) > AI_LATERAL_LIMIT) laneGoal = clamp(this.lateral * 0.2, -0.9, 0.9);
+      if (Math.abs(this.lateral) > this.lateralLimit) laneGoal = clamp(this.lateral * 0.2, -0.9, 0.9);
       // Slew-limit the lateral target: a full lane change takes ~2 s instead of one decision tick.
       const maxStep = 1.15 * DECISION_INTERVAL;
       this.targetLateral += clamp(laneGoal - this.targetLateral, -maxStep, maxStep);
@@ -696,7 +703,7 @@ export class AIDriver {
       if (this.mistake.kind === 'wobble') {
         steerJitter = Math.sin(this.mistake.time * 15 + this.phase) * this.mistake.amp * envelope;
       } else if (this.mistake.kind === 'wide') {
-        lateralShift = this.mistake.amp * envelope * (Math.abs(this.lateral) < AI_LATERAL_LIMIT ? 1 : 0);
+        lateralShift = this.mistake.amp * envelope * (Math.abs(this.lateral) < this.lateralLimit ? 1 : 0);
         this.mistakeLateral = lateralShift;
       } else {
         throttleCap = 1 - (1 - this.mistake.amp) * envelope;
@@ -710,11 +717,11 @@ export class AIDriver {
     // ---- steering every physics step
     const speedAbs = Math.abs(pose.forwardSpeed);
     // Beyond the normal lane limit the driver looks closer so it turns back in sooner.
-    const nearEdge = Math.abs(this.lateral) > AI_LATERAL_LIMIT;
+    const nearEdge = Math.abs(this.lateral) > this.lateralLimit;
     const lookahead = (nearEdge
       ? clamp(4.5 + speedAbs * 0.35, 6, 16)
       : clamp(5.2 + speedAbs * 0.56, 7, 28)) * (0.82 + 0.18 * profile.precision);
-    const targetLat = clamp(this.targetLateral + lateralShift, -AI_LATERAL_LIMIT, AI_LATERAL_LIMIT);
+    const targetLat = clamp(this.targetLateral + lateralShift, -this.lateralLimit, this.lateralLimit);
     const tf = this.path.frameAt(clamp(this.s + lookahead, 0, Math.max(0, this.path.length - 0.01)), this.frame);
     const tx = tf.x + tf.rx * targetLat;
     const tz = tf.z + tf.rz * targetLat;
@@ -734,9 +741,9 @@ export class AIDriver {
     // Ease off when off the carriageway or when the car is not pointing down the road.
     const headingDot = pose.fx * tf.tx + pose.fz * tf.tz;
     const absLat = Math.abs(this.lateral);
-    const offRoad = absLat > ROAD_HALF_WIDTH;
+    const offRoad = absLat > this.roadHalfWidth;
     let desired = this.targetSpeed;
-    if (absLat > AI_LATERAL_LIMIT) desired *= clamp(1 - (absLat - AI_LATERAL_LIMIT) * 0.18, 0.6, 1);
+    if (absLat > this.lateralLimit) desired *= clamp(1 - (absLat - this.lateralLimit) * 0.18, 0.6, 1);
     if (headingDot < 0.6) desired = Math.min(desired, 7);
     else if (headingDot < 0.9) desired = Math.min(desired, desired * 0.75 + 2);
     const fwd = pose.forwardSpeed;

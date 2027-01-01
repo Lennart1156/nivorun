@@ -143,10 +143,34 @@ export class RoadPath {
   private lastCurvature = 0;
   private lastGrade = 0;
   private endlessCounter = 0;
+  /** Optional surface mix for endless roads (undefined = the original Nordic snow/asphalt mix). */
+  private readonly endlessWeights: Partial<Record<SurfaceId, number>> | undefined;
 
-  constructor(seed = 20261228) {
+  constructor(seed = 20261228, endlessSurfaces?: Partial<Record<SurfaceId, number>>) {
     this.rng = new Rng(seed);
-    this.samples.push({ x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0, surface: 'packed_snow', s: 0 });
+    this.endlessWeights = endlessSurfaces;
+    this.samples.push({ x: 0, y: 0, z: 0, heading: 0, curvature: 0, grade: 0, surface: endlessSurfaces ? 'dry_asphalt' : 'packed_snow', s: 0 });
+  }
+
+  /** Weighted endless surface pick; returns null when no region mix is set. */
+  private pickEndless(r: number, curve: boolean): SurfaceId | null {
+    const w = this.endlessWeights;
+    if (!w) return null;
+    const entries = Object.entries(w).filter(([, v]) => (v ?? 0) > 0) as [SurfaceId, number][];
+    let total = 0;
+    for (const [, v] of entries) total += v;
+    if (total <= 0) return 'gravel';
+    let acc = 0;
+    const target = r * total;
+    for (const [id, v] of entries) {
+      acc += v;
+      if (target <= acc) {
+        // Curves never get the wettest / loosest surfaces on temperate roads.
+        if (curve && id === 'wet_asphalt') continue;
+        return id;
+      }
+    }
+    return entries[entries.length - 1][0];
   }
 
   /** Build a path from a list of segments. */
@@ -339,8 +363,8 @@ export class RoadPath {
       this.endlessCounter++;
       // Straight-ish breathing section with a surface change.
       const r = rng.next();
-      const surface: SurfaceId =
-        r < 0.44 ? 'packed_snow' : r < 0.58 ? 'loose_snow' : r < 0.72 ? 'gravel' : r < 0.84 ? 'dry_asphalt' : r < 0.93 ? 'wet_asphalt' : 'ice';
+      const surface: SurfaceId = this.pickEndless(r, false) ?? (
+        r < 0.44 ? 'packed_snow' : r < 0.58 ? 'loose_snow' : r < 0.72 ? 'gravel' : r < 0.84 ? 'dry_asphalt' : r < 0.93 ? 'wet_asphalt' : 'ice');
       const straightLenRaw = rng.range(24, 55);
       const grade = clamp(this.lastGrade + rng.range(-0.03, 0.03) + this.altitudeGradeBias(), -0.05, 0.055);
       // Check before the straight whether the road is heading toward an earlier section; if so the
@@ -363,7 +387,7 @@ export class RoadPath {
         const length = clamp(radius * rng.range(0.55, 1.15), 26, 92);
         const g = clamp(this.lastGrade + rng.range(-0.025, 0.025) + this.altitudeGradeBias(), -0.055, 0.06);
         const cs = rng.next();
-        const surf: SurfaceId = cs < 0.58 ? 'packed_snow' : cs < 0.74 ? 'loose_snow' : cs < 0.88 ? 'gravel' : 'dry_asphalt';
+        const surf: SurfaceId = this.pickEndless(cs, true) ?? (cs < 0.58 ? 'packed_snow' : cs < 0.74 ? 'loose_snow' : cs < 0.88 ? 'gravel' : 'dry_asphalt');
         // Before every bend: if the road end is heading toward an earlier section, turn away from
         // it (tighter and shorter so the road leaves the area before it gets close).
         const bendAway = this.selfAvoidDirection();

@@ -50,7 +50,7 @@ const shot = async (page, name) => { await page.screenshot({ path: join(SHOTS, n
 const frames = (page, n = 2) => page.evaluate((k) => new Promise((res) => { let i = 0; const f = () => { i += 1; if (i >= k) res(); else requestAnimationFrame(f); }; requestAnimationFrame(f); }), n);
 const openEvents = async (page) => {
   await page.click('#screen-menu [data-action="screen"][data-screen="events"]');
-  await page.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 6, null, { timeout: 20000 });
+  await page.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 12, null, { timeout: 20000 });
 };
 
 try {
@@ -82,8 +82,8 @@ try {
     activeDiff: document.querySelector('#screen-events .diff-btn.active')?.dataset.value,
     career: window.__nivorun.career,
   }));
-  check('events screen lists the six 6.0 events with objectives and lock states',
-    evUi.cards.length === 6 && evUi.cards[0].id === 'short_sprint' && evUi.cards[0].disabled === false &&
+  check('events screen lists the twelve events (6.0 + 7.0 World Tour) with objectives and lock states',
+    evUi.cards.length === 12 && evUi.cards[0].id === 'short_sprint' && evUi.cards[0].disabled === false &&
     evUi.cards[1].id === 'time_trial' && evUi.cards[1].disabled === false &&
     evUi.cards[2].id === 'drift_competition' && evUi.cards[2].locked === true && evUi.cards[2].disabled === true &&
     evUi.cards[5].id === 'night_race' && evUi.cards[5].locked === true && evUi.cards.every((c) => c.objective && c.title && c.objective.length > 5),
@@ -517,7 +517,7 @@ try {
     xp: window.__nivorun.career.xp, level: window.__nivorun.career.level,
     locked: [...document.querySelectorAll('#screen-events .event-card.locked')].length,
     disabled: [...document.querySelectorAll('#screen-events .event-start:disabled')].length,
-    timeTrialRecord: document.querySelector('#screen-events .event-card[data-event="time_trial"] .event-meta div:nth-child(2) b')?.textContent,
+    timeTrialRecord: document.querySelector('#screen-events .event-card[data-event="time_trial"] .event-meta div:nth-child(3) b')?.textContent,
     ghostLen: JSON.parse(localStorage.getItem('nivorun.ghosts.v1') || 'null')?.best?.timetrial?.samples?.length ?? 0,
   }));
   check('career XP, event unlocks and ghost save persist after reload',
@@ -621,7 +621,7 @@ try {
     };
   });
   check('events screen adapts to a 390 px mobile viewport without horizontal overflow',
-    mobile.cards === 6 && mobile.cols === 1 && mobile.cardW <= 390 && mobile.docW <= mobile.vw + 1,
+    mobile.cards === 12 && mobile.cols === 1 && mobile.cardW <= 390 && mobile.docW <= mobile.vw + 1,
     JSON.stringify(mobile));
   await mpage.waitForTimeout(700);
   await frames(mpage, 2);

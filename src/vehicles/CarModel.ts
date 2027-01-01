@@ -488,7 +488,7 @@ export class CarVisual {
       this.body.add(m);
       this.geometries.push(pg);
     };
-    if (spec.id === 'vargen-r7') { addPlate(plateMatF, 0, 0.52, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.016, 'rear'); }
+    if (spec.id === 'vargen-r7' || spec.id === 'nordlys-gt6') { addPlate(plateMatF, 0, 0.52, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.016, 'rear'); }
     else if (spec.id === 'fjelldal-240') { addPlate(plateMatF, 0, 0.478, frontTip - 0.066, 'front'); addPlate(plateMatR, 0, 0.625, rearTip + 0.062, 'rear'); }
     else { addPlate(plateMatF, 0, 0.5, frontTip - 0.014, 'front'); addPlate(plateMatR, 0, 0.52, rearTip + 0.018, 'rear'); }
 
@@ -945,7 +945,7 @@ const makeDoorNumber = (spec: VehicleSpec, accentHex: number): THREE.CanvasTextu
   ctx.beginPath(); ctx.arc(128, 128, 118, 0, Math.PI * 2); ctx.fillStyle = '#f2f3ee'; ctx.fill();
   ctx.lineWidth = 12; ctx.strokeStyle = accent; ctx.beginPath(); ctx.arc(128, 128, 109, 0, Math.PI * 2); ctx.stroke();
   ctx.lineWidth = 3; ctx.strokeStyle = '#101418'; ctx.beginPath(); ctx.arc(128, 128, 121, 0, Math.PI * 2); ctx.stroke();
-  const number = spec.id === 'vargen-r7' ? '07' : spec.id === 'fjelldal-240' ? '240' : '25';
+  const number = spec.id === 'vargen-r7' ? '07' : spec.id === 'fjelldal-240' ? '240' : spec.id === 'nordlys-gt6' ? '88' : '25';
   ctx.fillStyle = '#0e1216';
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.font = `900 ${number.length > 2 ? 84 : 112}px Arial`;

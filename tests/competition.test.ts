@@ -415,10 +415,13 @@ describe('6.0 time-trial ghost system', () => {
 
 describe('6.0 events and career progression', () => {
   it('defines six events with unique objectives, rewards and unlock levels', () => {
-    expect(EVENT_ORDER).toEqual(['short_sprint', 'time_trial', 'drift_competition', 'long_distance', 'technical_mountain', 'night_race']);
-    expect(Object.keys(EVENTS)).toHaveLength(6);
+    expect(EVENT_ORDER).toEqual([
+      'short_sprint', 'time_trial', 'drift_competition', 'long_distance', 'technical_mountain', 'night_race',
+      'touge_sprint', 'autobahn_attack', 'port_sprint', 'forest_endurance', 'coast_storm', 'city_night',
+    ]);
+    expect(Object.keys(EVENTS)).toHaveLength(12);
     const names = new Set(EVENT_ORDER.map((id) => EVENTS[id].name));
-    expect(names.size).toBe(6);
+    expect(names.size).toBe(12);
     expect(EVENTS.short_sprint.mode).toBe('sprint');
     expect(EVENTS.time_trial.mode).toBe('timetrial');
     expect(EVENTS.drift_competition.mode).toBe('drift');
@@ -545,7 +548,7 @@ describe('6.0 events and career progression', () => {
 
   it('migrates legacy stats and malformed career saves', () => {
     const empty = migrateCareer(null, undefined);
-    expect(empty).toMatchObject({ version: 1, xp: 0, level: 1 });
+    expect(empty).toMatchObject({ version: 2, xp: 0, level: 1, history: [] });
     expect(empty.stats).toEqual({ starts: 0, finishes: 0, wins: 0, podiums: 0, bestPosition: null });
     const migrated = migrateCareer(null, { runs: 4, sprintBest: 100, timetrialBest: 95, driftBest: 8000, lastUpdated: 123 });
     expect(migrated.migratedFrom).toBe('stats.v1');

@@ -24,7 +24,7 @@ export const buildHudData = (ctx: HudContext, s: GameSession, f: InputFrame): Hu
   const best = ctx.stats;
   const splitIdx = Math.min(s.nextSplit, 6);
   return {
-    mode: s.mode, modeName: inf.name, modeTag: inf.tag, location: inf.location,
+    mode: s.mode, modeName: s.modeName || inf.name, modeTag: s.modeTag || inf.tag, location: s.modeLocation || inf.location,
     state: s.state, countdown: s.countdown, timer: s.timer,
     speedKmh: v.speedKmh, gearLabel: v.gearLabel, gear: v.gear, rpm: v.rpm, redline: s.spec.engine.redlineRpm, maxRpm: s.spec.engine.maxRpm,
     throttle: v.throttle, brake: v.brake, handbrake: v.handbrake, boost: v.boost, hasTurbo: s.spec.engine.turbo,

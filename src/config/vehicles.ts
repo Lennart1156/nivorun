@@ -21,6 +21,8 @@ export interface VehicleSpec {
   tagline: string;
   description: string;
   country: string;
+  /** Career driver level needed to drive this car (NIVORUN 7.0). Omit for stock cars. */
+  unlockLevel?: number;
   drivetrain: Drivetrain;
   /** Set by the model builder: 'rally_sedan' | 'coupe' | 'hatch'. */
   bodyStyle: 'rally_sedan' | 'coupe' | 'hatch';
@@ -286,6 +288,74 @@ export const VEHICLES: VehicleSpec[] = [
     ],
     stats: { power: 0.87, grip: 0.86, drift: 0.72, stability: 0.82 },
     model: { length: 4.06, width: 1.8, height: 1.45, wheelbase: 2.58 },
+  },
+  {
+    id: 'nordlys-gt6',
+    brand: 'NORDLYS',
+    name: 'GT-6',
+    year: '2027',
+    tagline: 'Twin-Turbo Grand Tourer',
+    description:
+      'The 2027 flagship. A twin-turbo straight-six sends power to all four wheels through a torque-sensing centre split. Fast, stable and heavy: unlock it at driver level 5.',
+    country: 'Tromsø, Norway',
+    unlockLevel: 5,
+    drivetrain: 'AWD',
+    bodyStyle: 'rally_sedan',
+    mass: 1440,
+    frontWeightBias: 0.54,
+    wheelbase: 2.78,
+    trackWidth: 1.64,
+    wheelRadius: 0.35,
+    tireWidth: 0.255,
+    rimRadius: 0.235,
+    gearRatios: [3.2, 2.1, 1.55, 1.2, 0.97, 0.8, 0.67],
+    reverseRatio: 3.1,
+    finalDrive: 3.9,
+    drivetrainEfficiency: 0.9,
+    awdFrontSplit: 0.36,
+    brakeTorqueFront: 2650,
+    brakeTorqueRear: 1650,
+    handbrakeTorque: 4200,
+    maxSteerAngle: 0.54,
+    steerRate: 3.4,
+    gripScale: 1.06,
+    suspensionFront: 0.98,
+    suspensionRear: 1.02,
+    dampingFront: 0.44,
+    dampingRear: 0.42,
+    arbFront: 9000,
+    arbRear: 7200,
+    downforce: 1.15,
+    engine: {
+      cylinders: 6, idleRpm: 900, redlineRpm: 7200, maxRpm: 7800,
+      torqueCurve: [
+        [800, 230], [1800, 360], [2600, 440], [3400, 520], [4200, 540],
+        [5000, 520], [5800, 480], [6600, 420], [7200, 340], [7800, 180],
+      ],
+      turbo: true, boostGain: 0.2, spoolRpm: 2500, boostLag: 2.0, tone: 0.86, exhaustPop: true,
+    },
+    paints: [
+      { id: 'aurora', name: 'Aurora Green', hex: 0x1d6b57 },
+      { id: 'glacier', name: 'Glacier White', hex: 0xe9eef0 },
+      { id: 'obsidian', name: 'Obsidian', hex: 0x14171b },
+      { id: 'copper', name: 'Copper Bronze', hex: 0x9b5f33 },
+      { id: 'sapphire', name: 'Sapphire Blue', hex: 0x1a3f7a },
+      { id: 'silver', name: 'Liquid Silver', hex: 0xb9c0c6 },
+    ],
+    finishes: ['gloss', 'metallic', 'pearl', 'matte'],
+    wheelStyles: [
+      { id: 'five', name: 'Five Spoke' },
+      { id: 'aero', name: 'Turbofan Aero' },
+      { id: 'mesh', name: 'Rally Mesh' },
+    ],
+    wheelColors: [
+      { id: 'gunmetal', name: 'Gunmetal', hex: 0x3c4047, metalness: 0.85, roughness: 0.34 },
+      { id: 'silver', name: 'Machined Silver', hex: 0xbfc4ca, metalness: 0.95, roughness: 0.24 },
+      { id: 'black', name: 'Gloss Black', hex: 0x17191c, metalness: 0.7, roughness: 0.25 },
+      { id: 'gold', name: 'Rally Gold', hex: 0xb48a3c, metalness: 0.92, roughness: 0.28 },
+    ],
+    stats: { power: 0.93, grip: 0.9, drift: 0.68, stability: 0.9 },
+    model: { length: 4.72, width: 1.92, height: 1.38, wheelbase: 2.78 },
   },
 ];
 

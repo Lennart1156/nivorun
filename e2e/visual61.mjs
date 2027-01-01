@@ -161,7 +161,7 @@ try {
     await page.addScriptTag({ path: join(ROOT, 'e2e', 'drivers.js') });
     await page.waitForTimeout(300);
     await page.evaluate(() => { const e = window.__nivorun; e.ui.showScreen('events'); });
-    await page.waitForFunction(() => document.querySelectorAll('#screen-events .event-card').length === 6, null, { timeout: 20000 });
+    await page.waitForFunction(() => document.querySelectorAll('#screen-events .event-card').length === 12, null, { timeout: 20000 });
     await page.evaluate(() => { window.__nivorun.settings.game.difficulty = 'medium'; window.__nivorun.onSettingsChanged({ textureChanged: false }); window.__nivorun.ui.showScreen('events'); });
     await page.waitForTimeout(300);
     await page.click('#screen-events [data-action="start-event"][data-event="short_sprint"]');
@@ -208,7 +208,7 @@ try {
 
     // Night race driving: leave the results overlay through its RACE EVENTS button, then start the night event.
     await page.click('#results-layer [data-action="events-results"]');
-    await page.waitForFunction(() => document.getElementById('results-layer').classList.contains('hidden') && !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 6, null, { timeout: 20000 });
+    await page.waitForFunction(() => document.getElementById('results-layer').classList.contains('hidden') && !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 12, null, { timeout: 20000 });
     await page.waitForTimeout(500);
     await page.click('#screen-events [data-action="start-event"][data-event="night_race"]');
     await waitState(page, ['playing'], 60000);
@@ -231,7 +231,7 @@ try {
     await mp.waitForTimeout(800);
     await shot(mp, '61-mobile-menu.png');
     await mp.tap('#screen-menu [data-action="screen"][data-screen="events"]');
-    await mp.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 6, null, { timeout: 20000 });
+    await mp.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 12, null, { timeout: 20000 });
     await mp.waitForTimeout(600);
     await shot(mp, '61-mobile-events.png');
     await mp.tap('#screen-events [data-action="start-event"][data-event="short_sprint"]');

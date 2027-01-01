@@ -16,6 +16,9 @@ import { buildRoadMesh, buildTerrainMesh, railActive } from './RoadChunks';
 import {
   PINE_VARIANTS, generateBushPlacements, generateRockPlacements, generateTreePlacements, type PineVariantId,
 } from './Vegetation';
+import { ROAD_CORRIDOR } from '../config/environment';
+import { regionFor, stageSplitsFor, inTunnel, type RegionDef, type RegionId } from '../config/regions';
+import { RegionAssets } from './RegionProps';
 
 export const CHUNK_LENGTH = 160;
 /** Endless Rally: path generated at start (m). */
@@ -35,7 +38,7 @@ export const KALDVIK_START_S = 48;
 export const KALDVIK_FINISH_S = 1748;
 export const KALDVIK_SPLITS = [280, 520, 760, 1000, 1240, 1500];
 
-export type WorldMode = 'kaldvik' | 'endless';
+export type WorldMode = 'kaldvik' | 'endless' | 'stage';
 
 interface Chunk {
   index: number;
@@ -66,6 +69,13 @@ export class RoadWorld implements GroundProvider {
   readonly mode: WorldMode;
   readonly mats: WorldMaterials;
   readonly seed: number;
+  /** NIVORUN 7.0: region definition and world-specific road half width. */
+  readonly region: RegionDef;
+  readonly halfWidth: number;
+  private readonly legacy: boolean;
+  private readonly assets: RegionAssets | null = null;
+  private water: THREE.Mesh | null = null;
+  private readonly waterY: number;
 
   private readonly scene: THREE.Scene;
   private readonly rapierWorld: RAPIER.World;
@@ -111,14 +121,17 @@ export class RoadWorld implements GroundProvider {
   private readonly tempScale = new THREE.Vector3();
   private readonly tempMat = new THREE.Matrix4();
 
-  constructor(scene: THREE.Scene, path: RoadPath, mats: WorldMaterials, rapierWorld: RAPIER.World, mode: WorldMode, seed = 20261228) {
+  constructor(scene: THREE.Scene, path: RoadPath, mats: WorldMaterials, rapierWorld: RAPIER.World, mode: WorldMode, seed = 20261228, regionId: RegionId = 'kaldvik') {
     this.scene = scene;
     this.path = path;
     this.mats = mats;
     this.rapierWorld = rapierWorld;
     this.mode = mode;
     this.seed = seed;
-    this.features = mode === 'kaldvik' ? path.feature ?? KALDVIK_FEATURES : null;
+    this.region = regionFor(regionId);
+    this.legacy = this.region.id === 'kaldvik';
+    this.halfWidth = this.legacy ? ROAD_HALF_WIDTH : this.region.halfWidth;
+    this.features = mode === 'kaldvik' ? path.feature ?? KALDVIK_FEATURES : path.feature;
 
     this.root.name = 'road-world';
     scene.add(this.root);
@@ -158,12 +171,34 @@ export class RoadWorld implements GroundProvider {
     // Distant mountains (camera-following backdrop): smooth vertex normals so the ranges read as
     // lit snowfields and rock faces, not as flat-shaded polygons.
     const mGeo = buildMountainsGeometry(5);
-    const mMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.2 });
+    const mMat = new THREE.MeshStandardMaterial({ vertexColors: !this.legacy, roughness: 0.96, metalness: 0, envMapIntensity: 0.55, emissive: 0x0a1628, emissiveIntensity: 0.2 });
+    if (!this.legacy) {
+      mMat.color.setHex(this.region.terrain.mountainColor);
+      mMat.vertexColors = false;
+      mMat.emissiveIntensity = 0.06;
+      mMat.envMapIntensity = 0.3;
+    }
     this.mountains = new THREE.Mesh(mGeo, mMat);
     this.mountains.name = 'mountains';
+    this.mountains.scale.setScalar(this.legacy ? 1 : this.region.terrain.mountainScale);
     this.mountains.frustumCulled = false;
     this.mountains.matrixAutoUpdate = true;
     scene.add(this.mountains);
+
+    // NIVORUN 7.0: region scenery assets, coastal sea plane and region-specific static props.
+    if (!this.legacy) this.assets = new RegionAssets();
+    let minY = Infinity;
+    for (const sm of path.samples) if (sm.y < minY) minY = sm.y;
+    this.waterY = Number.isFinite(minY) ? minY - 14 : -14;
+    if (!this.legacy && this.region.coastal) {
+      const wg = new THREE.PlaneGeometry(3200, 3200, 1, 1);
+      const wm = new THREE.MeshStandardMaterial({ color: 0x17405a, roughness: 0.16, metalness: 0.4, envMapIntensity: 1.25 });
+      this.water = new THREE.Mesh(wg, wm);
+      this.water.name = 'sea';
+      this.water.rotation.x = -Math.PI / 2;
+      this.water.position.set(0, this.waterY, 0);
+      scene.add(this.water);
+    }
 
     if (this.features) {
       const f = this.path.frameAt(this.features.bridgeStart, createRoadFrame());
@@ -172,9 +207,12 @@ export class RoadWorld implements GroundProvider {
     }
 
     // Clearings around cabins and special areas (must exist before trees are generated)
-    if (mode === 'kaldvik') {
+    if (mode === 'kaldvik' && this.legacy) {
       for (const c of KALDVIK_CABINS) this.clearings.push({ s: c.s, d: c.d, r: 8.5 });
       this.clearings.push({ s: KALDVIK_START_S, d: 0, r: 16 }, { s: KALDVIK_FINISH_S, d: 0, r: 16 });
+    }
+    if (mode === 'stage' && !this.legacy) {
+      this.clearings.push({ s: this.region.startS, d: 0, r: 14 }, { s: Math.max(this.region.startS + 200, path.length - 46), d: 0, r: 14 });
     }
 
     // Initial chunks
@@ -184,7 +222,9 @@ export class RoadWorld implements GroundProvider {
     } else {
       this.buildStaticChunks();
     }
-    if (mode === 'kaldvik') this.addStaticProps();
+    if (mode === 'kaldvik' && this.legacy) this.addStaticProps();
+    // Gantry banners and signs need a 2D canvas for their textures; headless tests skip them.
+    if (mode === 'stage' && !this.legacy && typeof document !== 'undefined') this.addRegionProps();
   }
 
   private addStaticProps(): void {
@@ -232,15 +272,28 @@ export class RoadWorld implements GroundProvider {
   /** Ground height (world Y) for road-space coordinates (s, lateral). */
   heightAtSD(s: number, d: number): number {
     const f = this.path.frameAt(clamp(s, 0, this.path.length - 0.001), this.frameTmp);
+    const hw = this.halfWidth;
     const dAbs = Math.abs(d);
-    if (dAbs <= ROAD_HALF_WIDTH) {
-      const t = d / ROAD_HALF_WIDTH;
+    if (dAbs <= hw) {
+      const t = d / hw;
       return f.y + 0.026 * (1 - t * t);
     }
-    const u = dAbs - ROAD_HALF_WIDTH;
-    // Ploughed snowbank: rises to ~0.45 m just off the tarmac, then falls back into the terrain.
-    const bank = 0.46 * smoothstep(0, 0.62, u) * (1 - smoothstep(0.95, 3.3, u));
-    let h = f.y + bank + this.offRoadRelief(s, d);
+    const u = dAbs - hw;
+    // Ploughed snowbank on Kaldvik; a lower kerb / earth shoulder on the new regions.
+    const bank = this.legacy
+      ? 0.46 * smoothstep(0, 0.62, u) * (1 - smoothstep(0.95, 3.3, u))
+      : this.region.bankHeight * smoothstep(0, 0.45, u) * (1 - smoothstep(0.75, 2.4, u));
+    let h = f.y + bank + this.offRoadRelief(s, d) * (this.legacy ? 1 : this.region.reliefScale);
+    if (!this.legacy) {
+      const r = this.region;
+      // Dockyard / city apron: mostly flat ground around the road.
+      if (r.flatten > 0) {
+        const flat = f.y - 0.04;
+        h = lerp(h, flat, r.flatten * smoothstep(0.4, 2.2, u));
+      }
+      // Coastal cliff: the seaward (right) side falls away to the water.
+      if (r.coastal && d > 0) h -= smoothstep(8, 75, d) * 70;
+    }
     if (this.features) {
       const rv = this.ravineAt(s);
       if (rv > 0.001) {
@@ -293,19 +346,25 @@ export class RoadWorld implements GroundProvider {
     const nl = Math.hypot(nx, ny, nz) || 1;
     nx /= nl; ny /= nl; nz /= nl;
     const dAbs = Math.abs(lat);
+    const hw = this.halfWidth;
     out.height = h;
     out.nx = nx; out.ny = ny; out.nz = nz;
     out.s = sH;
     out.lateral = lat;
     out.pathIndex = pr.index;
-    out.onRoad = dAbs <= ROAD_HALF_WIDTH;
+
+    out.onRoad = dAbs <= hw;
     if (out.onRoad) {
       out.surface = fSurface;
     } else {
-      const u = dAbs - ROAD_HALF_WIDTH;
-      out.surface = u < 2.3 ? 'loose_snow' : 'deep_snow';
-      // Nothing solid beyond the bridge rails: falling into the ravine counts as deep snow/off-road.
-      if (this.features && u > 0.4 && this.ravineAt(sH) > 0.5) out.surface = 'deep_snow';
+      const u = dAbs - hw;
+      if (this.legacy) {
+        out.surface = u < 2.3 ? 'loose_snow' : 'deep_snow';
+        // Nothing solid beyond the bridge rails: falling into the ravine counts as deep snow/off-road.
+        if (this.features && u > 0.4 && this.ravineAt(sH) > 0.5) out.surface = 'deep_snow';
+      } else {
+        out.surface = u < 2.3 ? this.region.offroadSurface : this.region.farOffroadSurface;
+      }
     }
     return s;
   }
@@ -352,8 +411,41 @@ export class RoadWorld implements GroundProvider {
     }
   }
 
+  /** NIVORUN 7.0: start / finish / split gantries and roadside signs for a region stage. */
+  private addRegionProps(): void {
+    const r = this.region;
+    const finishS = Math.max(r.startS + 200, this.path.length - 46);
+    const gantryWidth = Math.max(12.6, this.halfWidth * 2 + 3.4);
+    const label = r.name.toUpperCase();
+    const sub = (r.tagline.split('·')[0] ?? r.tagline).trim().toUpperCase().slice(0, 22);
+    this.addGantry(r.startS, { title: label, sub, accent: r.accent, tertiary: 'START', width: gantryWidth });
+    this.addGantry(finishS, { title: label, sub: 'STAGE FINISH', accent: r.accent, tertiary: 'FLYING FINISH', width: gantryWidth });
+    stageSplitsFor(r, this.path.length).forEach((s, i) => {
+      this.addGantry(s, {
+        title: `SPLIT ${i + 1}`, sub: `${Math.round(s - r.startS)} M`, accent: i % 2 === 0 ? r.accent : '#7bb7ff',
+        tertiary: 'INTERMEDIATE', height: 5.0, width: gantryWidth,
+      });
+    });
+    const warn: Record<string, string> = {
+      touge: 'HAIRPINS', autobahn: '70', port: 'DOCKS', forest: 'GRAVEL', coast: 'CROSSWIND', city: 'WET', kaldvik: 'ICE',
+    };
+    const speed: Record<string, string> = { touge: '50', autobahn: '100', port: '40', forest: '70', coast: '80', city: '50', kaldvik: '60' };
+    const s0 = r.startS;
+    this.addSign(s0 + 70, -1, 'speed', speed[r.id] ?? '80', '', 2.25, 0.95);
+    this.addSign(s0 + 150, 1, 'caution', warn[r.id] ?? 'CAUTION', '', 2.4, 1.1);
+    this.addSign(s0 + 300, -1, 'stage', label, r.country.toUpperCase(), 2.75, 1.5);
+    if (this.features) this.addSign(Math.max(s0 + 40, this.features.bridgeStart - 30), 1, 'bridge', 'BRIDGE', label, 2.6, 1.45);
+    const len = this.path.length;
+    for (const s of [s0 + 470, s0 + 840]) {
+      if (s < len - 90) {
+        this.addSign(s, 1, 'chevron_right', '', '', 1.8, 1.05);
+        this.addSign(s + 22, 1, 'chevron_right', '', '', 1.8, 1.05);
+      }
+    }
+  }
+
   private addSign(s: number, side: -1 | 1, kind: Parameters<typeof buildRoadSign>[0], text: string, sub: string, height: number, size: number): void {
-    const d = side * (ROAD_HALF_WIDTH + 2.35);
+    const d = side * (this.halfWidth + 2.35);
     const f = this.path.frameAt(s, createRoadFrame());
     const g = buildRoadSign(kind, text, sub, height, size);
     g.position.set(f.x + f.rx * d, this.heightAtSD(s, d) - 0.05, f.z + f.rz * d);
@@ -454,14 +546,18 @@ export class RoadWorld implements GroundProvider {
     chunk.centerZ = fm.z;
     chunk.boundsRadius = (s1 - s0) / 2 + 30;
 
-    buildRoadMesh(this.path, this.mats, index, s0, s1, group);
-    buildTerrainMesh(this.path, this.seed, (s, d) => this.heightAtSDWithNormal(s, d), this.mats, index, s0, s1, group);
+    buildRoadMesh(this.path, this.mats, index, s0, s1, group, this.halfWidth);
+    buildTerrainMesh(this.path, this.seed, (s, d) => this.heightAtSDWithNormal(s, d), this.mats, index, s0, s1, group, this.halfWidth, this.region.terrain);
     this.buildRails(index, s0, s1, group, colliders);
     this.buildTrees(index, s0, s1, group);
     this.buildBushes(index, s0, s1, group);
     this.buildRocks(index, s0, s1, group, colliders);
     this.buildPoles(index, s0, s1, group);
     this.buildMarkersAndLamps(index, s0, s1, group);
+    if (!this.legacy && this.assets) {
+      this.assets.buildStructures(this.region, this.path, this.halfWidth, index, s0, s1, (s, d) => this.heightAtSD(s, d), group);
+      for (const t of this.region.tunnels) this.assets.buildTunnel(this.path, this.halfWidth, t.start, t.end, s0, s1, group);
+    }
   }
 
   /** 5.1: instanced reflective road markers and roadside lamp posts, kept clear of the drivable lane. */
@@ -471,9 +567,11 @@ export class RoadWorld implements GroundProvider {
     const markers: THREE.Matrix4[] = [];
     const poles: THREE.Matrix4[] = [];
     const heads: THREE.Matrix4[] = [];
+    const hw = this.halfWidth;
+    const lampSpacing = this.legacy ? 64 : this.region.lampSpacing;
     for (let s = Math.ceil(s0 / 24) * 24; s < s1; s += 24) {
       for (const side of [-1, 1] as (-1 | 1)[]) {
-        const d = side * (ROAD_HALF_WIDTH + 0.5);
+        const d = side * (hw + 0.5);
         this.path.frameAt(s, frame);
         this.tempPos.set(frame.x + frame.rx * d, this.heightAtSD(s, d) + 0.3, frame.z + frame.rz * d);
         this.tempQuat.setFromAxisAngle(up, frame.heading);
@@ -481,17 +579,18 @@ export class RoadWorld implements GroundProvider {
         markers.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
       }
     }
-    for (let s = Math.ceil(s0 / 64) * 64; s < s1; s += 64) {
+    for (let s = Math.ceil(s0 / lampSpacing) * lampSpacing; s < s1; s += lampSpacing) {
       if (this.features && s > this.features.bridgeStart - 6 && s < this.features.bridgeEnd + 6) continue;
-      const side: -1 | 1 = (Math.round(s / 64) + index) % 2 === 0 ? 1 : -1;
-      const d = side * (ROAD_HALF_WIDTH + 0.9);
+      if (inTunnel(this.region, s)) continue;
+      const side: -1 | 1 = (Math.round(s / lampSpacing) + index) % 2 === 0 ? 1 : -1;
+      const d = side * (hw + 0.9);
       this.path.frameAt(s, frame);
       const gy = this.heightAtSD(s, d);
       this.tempQuat.setFromAxisAngle(up, frame.heading);
       this.tempScale.set(1, 1, 1);
       this.tempPos.set(frame.x + frame.rx * d, gy + 2.5, frame.z + frame.rz * d);
       poles.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
-      const hd = side * (ROAD_HALF_WIDTH + 0.28);
+      const hd = side * (hw + 0.28);
       this.tempPos.set(frame.x + frame.rx * hd, gy + 5.0, frame.z + frame.rz * hd);
       heads.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
     }
@@ -509,6 +608,14 @@ export class RoadWorld implements GroundProvider {
     add(this.lampHeadGeo, this.lampHeadMat, heads, false);
   }
 
+  /** Guardrail rule for this world: Kaldvik's fixed rails, bend-outer rails or both sides. */
+  private railActiveAt(side: -1 | 1, s: number): boolean {
+    if (this.legacy) return railActive(this.mode === 'kaldvik' ? 'kaldvik' : 'endless', this.path, side, s);
+    if (this.region.railMode === 'both') return true;
+    if (this.region.railMode === 'curves') return railActive('endless', this.path, side, s);
+    return false;
+  }
+
   private buildRails(index: number, s0: number, s1: number, group: THREE.Group, colliders: RAPIER.Collider[]): void {
     const postMatrices: THREE.Matrix4[] = [];
     const step = 2;
@@ -516,12 +623,12 @@ export class RoadWorld implements GroundProvider {
       let s = Math.ceil(s0 / step) * step;
       while (s < s1 - 0.5) {
         // find contiguous active run
-        if (!railActive(this.mode, this.path, side, s) || !railActive(this.mode, this.path, side, Math.min(s + step, s1))) {
+        if (!this.railActiveAt(side, s) || !this.railActiveAt(side, Math.min(s + step, s1))) {
           s += step;
           continue;
         }
         const runStart = s;
-        while (s < s1 - 0.5 && railActive(this.mode, this.path, side, s) && railActive(this.mode, this.path, side, Math.min(s + step, s1))) s += step;
+        while (s < s1 - 0.5 && this.railActiveAt(side, s) && this.railActiveAt(side, Math.min(s + step, s1))) s += step;
         const runEnd = Math.min(s, s1);
         if (runEnd - runStart < 4) continue;
         this.buildRailRun(side, runStart, runEnd, group, colliders, postMatrices);
@@ -541,7 +648,8 @@ export class RoadWorld implements GroundProvider {
   private buildRailRun(side: -1 | 1, start: number, end: number, group: THREE.Group, colliders: RAPIER.Collider[], postMatrices: THREE.Matrix4[]): void {
     const step = 2;
     const n = Math.max(2, Math.round((end - start) / step) + 1);
-    const dRail = side * (ROAD_HALF_WIDTH + 0.86);
+    const hw = this.halfWidth;
+    const dRail = side * (hw + 0.86);
     const profile: [number, number][] = [
       [0.44, 0.0], [0.52, 0.035], [0.62, -0.01], [0.72, 0.035], [0.80, 0.0],
     ];
@@ -571,6 +679,7 @@ export class RoadWorld implements GroundProvider {
         sPos[o + 1] = baseY + 0.86;
         sPos[o + 2] = frame.z + frame.rz * dd;
       }
+      void baseY;
       if (i > 0) {
         for (let k = 0; k < rowsP - 1; k++) {
           const a = (i - 1) * rowsP + k;
@@ -590,18 +699,20 @@ export class RoadWorld implements GroundProvider {
     const mesh = new THREE.Mesh(g, this.steelMat);
     mesh.castShadow = true; mesh.receiveShadow = true;
     group.add(mesh);
-    const sg = new THREE.BufferGeometry();
-    sg.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
-    sg.setIndex(sIdx);
-    sg.computeVertexNormals();
-    const snowMesh = new THREE.Mesh(sg, this.railSnowMat);
-    group.add(snowMesh);
+    if (this.legacy || this.region.terrain.snow) {
+      const sg = new THREE.BufferGeometry();
+      sg.setAttribute('position', new THREE.BufferAttribute(sPos, 3));
+      sg.setIndex(sIdx);
+      sg.computeVertexNormals();
+      const snowMesh = new THREE.Mesh(sg, this.railSnowMat);
+      group.add(snowMesh);
+    }
 
     // Posts every 4 m
     for (let s = start; s <= end + 0.01; s += 4) {
       this.path.frameAt(Math.min(end, s), frame);
       const baseY = this.path.frameAt(Math.min(end, s), this.frameTmp).y;
-      const d = side * (ROAD_HALF_WIDTH + 1.0);
+      const d = side * (hw + 1.0);
       const wx = frame.x + frame.rx * d;
       const wz = frame.z + frame.rz * d;
       this.tempPos.set(wx, baseY + 0.36, wz);
@@ -611,7 +722,7 @@ export class RoadWorld implements GroundProvider {
     }
 
     // Continuous barrier colliders in 4 m segments
-    const dCol = side * (ROAD_HALF_WIDTH + 0.86);
+    const dCol = side * (hw + 0.86);
     for (let s = start; s < end - 0.1; s += 4) {
       const sMid = Math.min(end, s + 2);
       this.path.frameAt(sMid, frame);
@@ -629,14 +740,86 @@ export class RoadWorld implements GroundProvider {
 
   /** Tree, rock and bush placement rules live in Vegetation.ts (road-corridor safe, unit tested). */
   private vegetationContext(index: number, s0: number, s1: number) {
+    const base = ROAD_CORRIDOR;
+    const cfg = this.legacy ? base : {
+      ...base,
+      roadHalfWidth: this.halfWidth,
+      treeTargetPerChunk: Math.max(5, Math.round(base.treeTargetPerChunk * this.region.treeDensity)),
+      bushTargetPerChunk: Math.max(2, Math.round(base.bushTargetPerChunk * Math.min(1.15, this.region.treeDensity))),
+      rockMinPerChunk: this.region.structures === 'none' ? base.rockMinPerChunk : 0,
+      rockMaxPerChunk: this.region.structures === 'none' ? base.rockMaxPerChunk : 1,
+    };
     return {
-      path: this.path, mode: this.mode, seed: this.seed, chunkIndex: index, s0, s1,
-      clearings: this.clearings, features: this.features,
+      path: this.path, mode: (this.mode === 'kaldvik' ? 'kaldvik' : 'endless') as 'kaldvik' | 'endless', seed: this.seed, chunkIndex: index, s0, s1,
+      clearings: this.clearings, features: this.features, config: cfg,
       heightAt: (s: number, d: number): number => this.heightAtSD(s, d),
     };
   }
 
+  /** NIVORUN 7.0: region trees (broadleaf, palm, mixed or pine) with per-region tints. */
+  private buildRegionTrees(index: number, s0: number, s1: number, group: THREE.Group): void {
+    const assets = this.assets;
+    if (!assets) return;
+    const trees = generateTreePlacements(this.vegetationContext(index, s0, s1));
+    if (!trees.length) return;
+    interface Bucket {
+      near: THREE.BufferGeometry; far: THREE.BufferGeometry; mat: THREE.Material;
+      mats: THREE.Matrix4[]; tints: [number, number, number][];
+    }
+    const buckets = new Map<string, Bucket>();
+    const axis = new THREE.Vector3(0, 1, 0);
+    const rt = this.region.treeTint;
+    const add = (key: string, near: THREE.BufferGeometry, far: THREE.BufferGeometry, mat: THREE.Material): Bucket => {
+      let b = buckets.get(key);
+      if (!b) { b = { near, far, mat, mats: [], tints: [] }; buckets.set(key, b); }
+      return b;
+    };
+    for (const t of trees) {
+      const vi = Math.max(0, PINE_VARIANTS.indexOf(t.variant));
+      let bucket: Bucket;
+      let size = t.scale;
+      if (this.region.trees === 'pine') {
+        bucket = add(`pine-${vi}`, this.treeNearGeos[vi], this.treeFarGeos[vi], this.treeMat);
+      } else if (this.region.trees === 'palm') {
+        bucket = add('palm', assets.palmNear, assets.palmFar, assets.treeMat);
+        size *= 0.92;
+      } else if (this.region.trees === 'mixed' && vi === 2) {
+        bucket = add('pine-2', this.treeNearGeos[2], this.treeFarGeos[2], this.treeMat);
+      } else {
+        bucket = add(`broad-${vi}`, assets.broadleafNear[vi], assets.broadleafFar[vi], assets.treeMat);
+        size *= 0.84;
+      }
+      this.tempPos.set(t.x, this.heightAtSD(t.s, t.d) - 0.2, t.z);
+      this.tempQuat.setFromAxisAngle(axis, t.yaw);
+      this.tempScale.set(size * t.xz, size, size * t.xz);
+      bucket.mats.push(new THREE.Matrix4().compose(this.tempPos, this.tempQuat, this.tempScale));
+      bucket.tints.push([t.tint[0] * rt[0], t.tint[1] * rt[1], t.tint[2] * rt[2]]);
+    }
+    for (const [key, b] of buckets) {
+      const near = new THREE.InstancedMesh(b.near, b.mat, b.mats.length);
+      b.mats.forEach((m, i) => near.setMatrixAt(i, m));
+      b.tints.forEach((c, i) => near.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
+      if (near.instanceColor) near.instanceColor.needsUpdate = true;
+      near.instanceMatrix.needsUpdate = true;
+      near.castShadow = true;
+      near.receiveShadow = true;
+      near.computeBoundingSphere();
+      near.name = `region-trees-near-${key}-${index}`;
+      const far = new THREE.InstancedMesh(b.far, b.mat, b.mats.length);
+      b.mats.forEach((m, i) => far.setMatrixAt(i, m));
+      b.tints.forEach((c, i) => far.setColorAt(i, this.tintColor.setRGB(c[0], c[1], c[2])));
+      if (far.instanceColor) far.instanceColor.needsUpdate = true;
+      far.instanceMatrix.needsUpdate = true;
+      far.computeBoundingSphere();
+      far.name = `region-trees-far-${key}-${index}`;
+      group.add(near, far);
+      const chunk = this.chunks.get(index);
+      if (chunk) { chunk.nearTrees.push(near); chunk.farTrees.push(far); }
+    }
+  }
+
   private buildTrees(index: number, s0: number, s1: number, group: THREE.Group): void {
+    if (!this.legacy) { this.buildRegionTrees(index, s0, s1, group); return; }
     const trees = generateTreePlacements(this.vegetationContext(index, s0, s1));
     if (!trees.length) return;
     const perVariant = new Map<PineVariantId, { mats: THREE.Matrix4[]; tints: [number, number, number][] }>();
@@ -747,6 +930,7 @@ export class RoadWorld implements GroundProvider {
   }
 
   private buildPoles(index: number, s0: number, s1: number, group: THREE.Group): void {
+    if (!this.legacy && !this.region.snowPoles) return;
     const mats: THREE.Matrix4[] = [];
     const frame = this.frameTmp2;
     let k = 0;
@@ -754,7 +938,7 @@ export class RoadWorld implements GroundProvider {
       const side: -1 | 1 = (Math.round(s / 12) + index) % 2 === 0 ? 1 : -1;
       // Keep poles clear of bridge trusses
       if (this.features && s > this.features.bridgeStart - 4 && s < this.features.bridgeEnd + 4) continue;
-      const d = side * (ROAD_HALF_WIDTH + 0.55);
+      const d = side * (this.halfWidth + 0.55);
       this.path.frameAt(s, frame);
       this.tempPos.set(frame.x + frame.rx * d, this.heightAtSD(s, d) - 0.06, frame.z + frame.rz * d);
       this.tempQuat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), frame.heading + (side > 0 ? 0.15 : -0.15));
@@ -784,7 +968,8 @@ export class RoadWorld implements GroundProvider {
 
   update(cameraPos: THREE.Vector3, carS: number, viewDistance = 1): void {
     if (this.disposed) return;
-    this.mountains.position.set(cameraPos.x, 0, cameraPos.z);
+    this.mountains.position.set(cameraPos.x, this.legacy ? 0 : this.region.terrain.mountainY, cameraPos.z);
+    if (this.water) this.water.position.set(cameraPos.x, this.waterY, cameraPos.z);
 
     if (this.mode === 'endless') {
       const carStation = Number.isFinite(carS) ? Math.max(0, carS) : 0;
@@ -817,7 +1002,11 @@ export class RoadWorld implements GroundProvider {
     }
     chunk.colliders.length = 0;
     this.root.remove(chunk.group);
-    const shared: THREE.BufferGeometry[] = [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo, this.markerGeo, this.lampPoleGeo, this.lampHeadGeo];
+    const shared: THREE.BufferGeometry[] = [
+      ...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo, this.markerGeo,
+      this.lampPoleGeo, this.lampHeadGeo,
+      ...(this.assets ? [...this.assets.broadleafNear, ...this.assets.broadleafFar, this.assets.palmNear, this.assets.palmFar, this.assets.craneGeo, this.assets.boxGeo] : []),
+    ];
     chunk.group.traverse((obj) => {
       const mesh = obj as THREE.Mesh;
       if (mesh.isMesh && mesh.geometry && !shared.includes(mesh.geometry)) mesh.geometry.dispose();
@@ -872,6 +1061,13 @@ export class RoadWorld implements GroundProvider {
     this.scene.remove(this.mountains);
     this.mountains.geometry.dispose();
     (this.mountains.material as THREE.Material).dispose();
+    if (this.water) {
+      this.scene.remove(this.water);
+      this.water.geometry.dispose();
+      (this.water.material as THREE.Material).dispose();
+      this.water = null;
+    }
+    this.assets?.dispose();
     for (const g of [...this.treeNearGeos, ...this.treeFarGeos, this.bushGeo, this.rockGeo, this.poleGeo, this.postGeo, this.markerGeo, this.lampPoleGeo, this.lampHeadGeo]) g.dispose();
     this.treeMat.dispose(); this.farTreeMat.dispose(); this.bushMat.dispose(); this.rockMat.dispose(); this.poleMat.dispose(); this.steelMat.dispose(); this.postMat.dispose(); this.railSnowMat.dispose();
     this.markerMat.dispose(); this.lampPoleMat.dispose(); this.lampHeadMat.dispose();
@@ -884,6 +1080,15 @@ export class RoadWorld implements GroundProvider {
 export const buildKaldvikPath = (): RoadPath => RoadPath.fromSegments(KALDVIK_SEGMENTS, 1, KALDVIK_FEATURES);
 
 /** Build a fresh Endless Rally path with a fixed, seed-derived initial section. */
-export const buildEndlessPath = (seed: number): RoadPath => new RoadPath(seed);
+export const buildEndlessPath = (seed: number, regionId?: RegionId): RoadPath => {
+  const region = regionId ? regionFor(regionId) : null;
+  return new RoadPath(seed, region?.endlessSurfaces);
+};
+
+/** Build a fresh authored stage path for a region (NIVORUN 7.0). */
+export const buildRegionPath = (regionId: RegionId): RoadPath => {
+  const region = regionFor(regionId);
+  return RoadPath.fromSegments(region.segments, region.seed, region.features);
+};
 
 export { PHYSICS };

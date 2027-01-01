@@ -209,23 +209,29 @@ try {
   }));
   check('5.1 modes menu lists six working modes', modeCards.cards.join(',') === 'sprint,timetrial,checkpoint,endless,drift,free' && modeCards.starts === 6, JSON.stringify(modeCards));
   // Every weather button switches the live preview weather (including Polar Night).
-  const weatherIds = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+  const weatherIds = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night', 'rain', 'golden_hour'];
   const weatherSeen = [];
   const weatherNames = {};
+  const weatherSkies = {};
   for (const wid of weatherIds) {
     await page.click(`#screen-modes [data-action="weather"][data-weather="${wid}"]`);
     await page.waitForFunction((id) => window.__nivorun.weather.id === id && window.__nivorun.settings.game.weather === id && window.__nivorun.session.weather.id === id, wid, { timeout: 20000 });
+    await page.waitForFunction((id) => window.__nivorun.sky.weather === id, wid, { timeout: 20000 });
     weatherSeen.push(wid);
     weatherNames[wid] = await page.evaluate((id) => document.querySelector(`#screen-modes [data-weather="${id}"] .w-name`)?.textContent?.trim(), wid);
+    weatherSkies[wid] = await page.evaluate(() => window.__nivorun.sky.weather);
   }
-  const wNight = await page.evaluate(() => ({
-    sky: window.__nivorun.sky.weather,
+  await page.click('#screen-modes [data-action="weather"][data-weather="night"]');
+  await page.waitForFunction(() => window.__nivorun.weather.id === 'night' && window.__nivorun.sky.weather === 'night', null, { timeout: 20000 });
+  await page.waitForTimeout(200);
+  const wNight = await page.evaluate((skies) => ({
+    sky: skies.night,
     name: document.querySelector('#screen-modes [data-weather="night"] .w-name')?.textContent?.trim(),
     active: document.querySelectorAll('#screen-modes .weather-btn.active').length,
     aurora: window.__nivorun.weather.aurora,
     buttons: document.querySelectorAll('#screen-modes .weather-btn').length,
-  }));
-  check('weather switcher covers all eight presets incl. Winter Day and Polar Night', weatherSeen.length === 8 && weatherSeen[0] === 'after_dark' && weatherSeen[1] === 'winter_day' && wNight.buttons === 8 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5 && weatherNames.after_dark === 'KALDVIK AFTER DARK' && weatherNames.winter_day === 'WINTER DAY', JSON.stringify({ wNight, dark: weatherNames.after_dark, day: weatherNames.winter_day }));
+  }), weatherSkies);
+  check('weather switcher covers all ten presets incl. Winter Day, Polar Night, Coastal Storm and Golden Hour', weatherSeen.length === 10 && weatherSeen[0] === 'after_dark' && weatherSeen[1] === 'winter_day' && weatherSeen[8] === 'rain' && weatherSeen[9] === 'golden_hour' && wNight.buttons === 10 && wNight.sky === 'night' && wNight.name === 'POLAR NIGHT' && wNight.active === 1 && wNight.aurora > 0.5 && weatherNames.after_dark === 'KALDVIK AFTER DARK' && weatherNames.winter_day === 'WINTER DAY' && weatherNames.rain === 'COASTAL STORM' && weatherNames.golden_hour === 'GOLDEN HOUR', JSON.stringify({ wNight, dark: weatherNames.after_dark, day: weatherNames.winter_day, rain: weatherNames.rain, golden: weatherNames.golden_hour }));
   await page.click('#screen-modes [data-action="weather"][data-weather="overcast"]');
   await page.waitForFunction(() => window.__nivorun.weather.id === 'overcast', null, { timeout: 15000 });
   await page.click('#screen-modes [data-action="start"][data-mode="sprint"]');

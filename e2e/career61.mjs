@@ -88,7 +88,7 @@ try {
   check('Career overview shows driver level, XP, race record and personal bests from the saved career',
     overview.level === '5' && /1650 XP/.test(overview.xp || '') &&
     overview.stats.includes('RACE STARTS:12') && overview.stats.includes('FINISHES:9') && overview.stats.includes('WINS:2') && overview.stats.includes('PODIUMS:5') && overview.stats.includes('BEST FINISH:P1') &&
-    overview.events.length === 6 && overview.events[0].done && !overview.events[1].done && !overview.events[2].done && overview.events[3].done &&
+    overview.events.length === 12 && overview.events[0].done && !overview.events[1].done && !overview.events[2].done && overview.events[3].done &&
     /P1 · 01:35\.42/.test(overview.events[0].text) && /P2 · 03:01\.90/.test(overview.events[3].text) && /8,200 PTS/.test(overview.events[2].text),
     JSON.stringify({ level: overview.level, xp: overview.xp, stats: overview.stats, events: overview.events.map((e) => e.text.slice(0, 110)) }));
   check('Career screen shows export, import and reset buttons and an accessible status line',
@@ -108,8 +108,8 @@ try {
   let exported = null;
   try { exported = JSON.parse(exportedText); } catch { /* handled below */ }
   check('EXPORT BACKUP downloads a valid NIVORUN JSON backup named with a timestamp',
-    !!exported && exported.app === 'NIVORUN' && exported.kind === 'career-backup' && exported.version === 1 &&
-    exported.gameVersion === '6.1.0' && exported.career.xp === 1650 && exported.career.events.short_sprint.bestTime === 95.42 &&
+    !!exported && exported.app === 'NIVORUN' && exported.kind === 'career-backup' && exported.version === 2 &&
+    exported.gameVersion === '7.0.0' && exported.career.xp === 1650 && exported.career.events.short_sprint.bestTime === 95.42 &&
     exported.settings.game.driverName === 'BIRGER' && exported.stats.sprintBest === 95.42 && /^nivorun-backup-\d{8}-\d{6}\.json$/.test(download.suggestedFilename()),
     `${download.suggestedFilename()} (${exportedText.length} bytes)`);
   const exportStatus = await page.evaluate(() => document.getElementById('career-backup-status')?.textContent || '');

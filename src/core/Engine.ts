@@ -22,7 +22,13 @@ import { Sky } from '../game/Sky';
 import { Effects } from '../game/Effects';
 import { CameraRig, CAMERA_LABELS, type CameraMode } from '../cameras/CameraRig';
 import { GameSession, MODE_INFO, type GameMode, type RunResult, type SessionState } from '../game/GameSession';
-import { applyCareerResult, eventRecordFor, loadCareer, recordRaceStart, resetCareer, saveCareer, type CareerData, type CareerOutcome } from '../game/Career';
+import {
+  applyCareerResult, eventRecordFor, isVehicleUnlocked, loadCareer, recordRaceStart, resetCareer, saveCareer, vehicleUnlockLevel,
+  type CareerData, type CareerOutcome,
+} from '../game/Career';
+import {
+  defaultSetups, loadSetups, sanitizeSetups, saveSetups, type CarSetup, type CarSetups,
+} from '../config/tuning';
 import { EVENTS, eventUnlocked, evaluateEvent, isEventId, type EventId, type RaceEventDef } from '../game/Events';
 import { loadBestGhost, saveBestGhost } from '../game/Ghost';
 import { isDifficultyId, type DifficultyId } from '../game/Difficulty';
@@ -71,6 +77,8 @@ export class Engine {
   stats: GameStats;
   career: CareerData;
   carConfigs: CarConfigs;
+  /** 7.0: per-car race setups (persisted under nivorun.setups.v1). */
+  carSetups: CarSetups;
   activeCarId: string;
   currentEventId: EventId | null = null;
   lastCareerOutcome: CareerOutcome | null = null;
@@ -132,7 +140,16 @@ export class Engine {
     this.stats = loadStats();
     this.career = loadCareer();
     this.carConfigs = loadCarConfigs();
+    this.carSetups = loadSetups();
     this.activeCarId = loadActiveCar();
+    // A car that is locked at the current driver level must never be the active car.
+    {
+      const spec = getVehicle(this.activeCarId);
+      if (!isVehicleUnlocked(spec.unlockLevel, this.career)) {
+        const fallback = VEHICLES.find((v) => isVehicleUnlocked(v.unlockLevel, this.career)) ?? VEHICLES[0];
+        this.activeCarId = fallback.id;
+      }
+    }
     this.weather = WEATHER_PRESETS[this.settings.game.weather] ?? WEATHER_PRESETS.after_dark;
 
     const renderer = new THREE.WebGLRenderer({
@@ -255,7 +272,7 @@ export class Engine {
     this.session = new GameSession({
       scene: this.scene, mats: this.mats, mode: 'free', vehicleId: car, carConfig: this.carConfigs[car],
       weather: screen === 'garage' ? WEATHER_PRESETS.overcast : this.weather, shadows: this.settings.graphics.shadows, spotlights: true,
-      transmission: 'auto', countdown: false,
+      transmission: 'auto', countdown: false, setup: this.carSetups[car] ?? null,
     });
     this.session.settleForPreview();
     this.orbitAngle = screen === 'garage' ? 2.35 : 0.62;
@@ -468,7 +485,12 @@ export class Engine {
   }
 
   onGarageCarSelected(id: string): void {
-    if (!VEHICLES.some((v) => v.id === id)) return;
+    const chosen = VEHICLES.find((v) => v.id === id);
+    if (!chosen) return;
+    if (!isVehicleUnlocked(chosen.unlockLevel, this.career)) {
+      this.ui.toast(`${chosen.brand} ${chosen.name} LOCKED · REACH DRIVER LEVEL ${vehicleUnlockLevel(chosen)}`);
+      return;
+    }
     this.activeCarId = id;
     saveActiveCar(id);
     if (this.state === 'menu') {
@@ -488,6 +510,23 @@ export class Engine {
       this.refreshPreviewCar();
       this.audio.setExhaustStyle(this.carConfigs[id].exhaust);
     }
+  }
+
+  /**
+   * NIVORUN 7.0: change one race setup field for a car. The setup is saved and used by the next
+   * session; every field maps to a real VehiclePhysics tuning value (see config/tuning.ts).
+   */
+  onCarSetupChange(id: string, partial: Partial<CarSetup>): void {
+    if (!VEHICLES.some((v) => v.id === id)) return;
+    const base = this.carSetups[id] ?? defaultSetups()[id] ?? defaultSetups()[VEHICLES[0].id];
+    const next = sanitizeSetups({ ...this.carSetups, [id]: { ...base, ...partial } });
+    this.carSetups = next;
+    saveSetups(this.carSetups);
+    if (this.state === 'menu' && id === this.activeCarId) {
+      // Rebuild the showroom session so the preview uses the same setup as a race.
+      void this.buildPreview(this.menuScreen === 'garage' ? 'garage' : this.menuScreen);
+    }
+    this.ui.refreshPanel();
   }
 
   /** 5.1 garage: snap the showroom camera to a preset angle (smooth blend, holds for a moment). */
@@ -605,6 +644,7 @@ export class Engine {
         countdown: true,
         race, ghost: isTrial ? loadBestGhost('timetrial') : null, ghostConfig: this.carConfigs[car],
         ghostsEnabled: this.settings.game.ghosts, bestRecord, eventName: event?.name ?? null,
+        region: event?.region ?? 'kaldvik', setup: this.carSetups[car] ?? null,
       });
       this.session = session;
       this.currentEventId = event?.id ?? null;
@@ -769,7 +809,7 @@ export class Engine {
 
   /** 6.1: JSON text of the local career, settings and statistics (no data leaves the browser). */
   exportCareerBackup(): string {
-    return serializeBackup(createBackup({ career: this.career, settings: this.settings, stats: this.stats }));
+    return serializeBackup(createBackup({ career: this.career, settings: this.settings, stats: this.stats, setups: this.carSetups }));
   }
 
   /** 6.1: validate and import a backup file; the live save is only replaced on success. */
@@ -779,8 +819,14 @@ export class Engine {
       this.career = loadCareer();
       this.settings = loadSettings();
       this.stats = loadStats();
+      this.carSetups = loadSetups();
+      if (!isVehicleUnlocked(getVehicle(this.activeCarId).unlockLevel, this.career)) {
+        this.activeCarId = (VEHICLES.find((v) => isVehicleUnlocked(v.unlockLevel, this.career)) ?? VEHICLES[0]).id;
+        saveActiveCar(this.activeCarId);
+      }
       this.onSettingsChanged({ textureChanged: false });
       this.ui.refreshPanel();
+      if (this.state === 'menu') void this.buildPreview(this.menuScreen === 'garage' ? 'garage' : this.menuScreen);
     }
     return result;
   }
@@ -996,7 +1042,7 @@ export class Engine {
     const w = this.renderWeather;
     const fogF = clamp(w.fogDensity * 90, 0, 1);
     const dark = 1 - clamp(w.sunIntensity / 0.9, 0, 1);
-    return clamp((w.snowRate * 0.85 + fogF + (w.id === 'heavy_snow' ? 0.3 : 0.08)) * (0.15 + 0.85 * dark), 0.05, 1.25);
+    return clamp(((w.snowRate + (w.rainRate ?? 0) * 0.75) * 0.85 + fogF + (w.id === 'heavy_snow' ? 0.3 : 0.08)) * (0.15 + 0.85 * dark), 0.05, 1.25);
   }
 
   /** Create the mirror render targets once and bind them to the active car's mirror glass. */
@@ -1156,7 +1202,7 @@ export class Engine {
     if (this.currentEventId && isEventId(this.currentEventId)) {
       eventDef = EVENTS[this.currentEventId];
       const evaluation = evaluateEvent(eventDef, result);
-      careerOutcome = applyCareerResult(this.career, eventDef.id, result, evaluation);
+      careerOutcome = applyCareerResult(this.career, eventDef.id, result, evaluation, Date.now(), result.vehicleId);
       saveCareer(this.career);
     }
     this.lastCareerOutcome = careerOutcome;

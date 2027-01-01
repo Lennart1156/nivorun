@@ -1,4 +1,4 @@
-export type WeatherId = 'after_dark' | 'winter_day' | 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night';
+export type WeatherId = 'after_dark' | 'winter_day' | 'clear' | 'overcast' | 'snowfall' | 'heavy_snow' | 'fog' | 'night' | 'rain' | 'golden_hour';
 
 export interface WeatherPreset {
   id: WeatherId;
@@ -24,6 +24,8 @@ export interface WeatherPreset {
   snowSpeed: number;
   snowOpacity: number;
   snowSize: number;
+  /** NIVORUN 7.0: rain intensity 0..1 (rain particles, wet sheen and rain hiss). Optional, default 0. */
+  rainRate?: number;
   exposure: number;
   envIntensity: number;
   bloom: number;
@@ -133,6 +135,30 @@ export const WEATHER_PRESETS: Record<WeatherId, WeatherPreset> = {
     snowRate: 0.28, snowSpeed: 0.9, snowOpacity: 0.6, snowSize: 1.5,
     exposure: 1.18, envIntensity: 0.62, bloom: 0.5, windStrength: 0.3, grip: 0.92, aurora: 1.0,
   },
+  rain: {
+    // NIVORUN 7.0: coastal storm. Driving rain, low dark cloud and wet asphalt; grip drops to 78 %.
+    id: 'rain', name: 'Coastal Storm', tagline: 'Driving rain, wet asphalt and a dark North Sea sky. Grip 78 %.',
+    zenith: 0x2b3a48, horizon: 0x697b88, ground: 0x39464f, sunColor: 0xb9c7d4,
+    sunIntensity: 0.85, sunElevationDeg: 28, sunAzimuthDeg: 70,
+    hemiSky: 0x9fb0be, hemiGround: 0x4c5a64, hemiIntensity: 1.05, ambientIntensity: 0.42,
+    fogColor: 0x6c7d89, fogDensity: 0.0075, cloudCover: 1.0, cloudSoftness: 0.3,
+    snowRate: 0, snowSpeed: 2.4, snowOpacity: 0.92, snowSize: 1.5, rainRate: 1.0,
+    exposure: 1.05, envIntensity: 0.8, bloom: 0.3, windStrength: 0.9, grip: 0.78, aurora: 0.0,
+    saturation: 0.96, contrast: 1.05,
+  },
+  golden_hour: {
+    // NIVORUN 7.0: low amber sun with long shadows and warm aerial haze (dry grip).
+    id: 'golden_hour', name: 'Golden Hour', tagline: 'Low amber sun, long shadows and warm mountain air.',
+    zenith: 0x2f4f86, horizon: 0xf2b27a, ground: 0x8a6a58, sunColor: 0xffc37a,
+    sunIntensity: 4.6, sunElevationDeg: 7.5, sunAzimuthDeg: 118,
+    hemiSky: 0xffd0a0, hemiGround: 0x5b4a48, hemiIntensity: 0.55, ambientIntensity: 0.15,
+    fogColor: 0xe6b48e, fogDensity: 0.0016, cloudCover: 0.32, cloudSoftness: 0.62,
+    snowRate: 0, snowSpeed: 1, snowOpacity: 0, snowSize: 1.4,
+    exposure: 0.98, envIntensity: 0.9, bloom: 0.32, windStrength: 0.3, grip: 1.0, aurora: 0.0,
+    saturation: 1.12, contrast: 1.05,
+  },
 };
 
-export const WEATHER_ORDER: WeatherId[] = ['after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night'];
+export const WEATHER_ORDER: WeatherId[] = [
+  'after_dark', 'winter_day', 'clear', 'overcast', 'snowfall', 'heavy_snow', 'fog', 'night', 'rain', 'golden_hour',
+];

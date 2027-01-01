@@ -8,9 +8,11 @@
  *    player keeps a sensible driver level and XP history.
  * XP is earned by finishing events; there is no currency and no purchasable progress.
  */
-export const CAREER_VERSION = 1;
+export const CAREER_VERSION = 2;
 export const CAREER_STORAGE_KEY = 'nivorun.career.v1';
 export const LEGACY_STATS_KEY = 'nivorun.stats.v1';
+/** Career save history is capped so the save stays small. */
+export const CAREER_HISTORY_MAX = 40;
 
 /** Cumulative XP needed to reach each driver level (index 0 = level 1). */
 export const LEVEL_XP = [0, 250, 550, 950, 1500, 2200] as const;
@@ -40,12 +42,27 @@ export interface RaceStats {
   bestPosition: number | null;
 }
 
+/** One completed run in the career history (NIVORUN 7.0, career v2). */
+export interface CareerHistoryEntry {
+  eventId: string;
+  at: number;
+  completed: boolean;
+  /** Finishing position for races, null for solo runs. */
+  position: number | null;
+  time: number;
+  score: number;
+  vehicleId: string;
+  xpGained: number;
+}
+
 export interface CareerData {
-  version: 1;
+  version: 2;
   xp: number;
   level: number;
   stats: RaceStats;
   events: Record<string, EventRecord>;
+  /** Newest first; capped at CAREER_HISTORY_MAX. Added in career v2 (migrated from v1). */
+  history: CareerHistoryEntry[];
   updatedAt: number;
   migratedFrom?: string;
 }
@@ -102,8 +119,32 @@ export const defaultCareer = (): CareerData => ({
   level: 1,
   stats: { starts: 0, finishes: 0, wins: 0, podiums: 0, bestPosition: null },
   events: {},
+  history: [],
   updatedAt: 0,
 });
+
+/** One history entry derived from a run (validated on load). */
+const sanitizeHistory = (raw: unknown): CareerHistoryEntry[] => {
+  if (!Array.isArray(raw)) return [];
+  const out: CareerHistoryEntry[] = [];
+  for (const e of raw) {
+    if (!isRecord(e)) continue;
+    const eventId = typeof e.eventId === 'string' && e.eventId.length > 0 && e.eventId.length <= 40 ? e.eventId : null;
+    if (!eventId) continue;
+    out.push({
+      eventId,
+      at: Math.max(0, num(e.at)),
+      completed: e.completed === true,
+      position: nullablePos(e.position),
+      time: Math.max(0, num(e.time)),
+      score: Math.max(0, num(e.score)),
+      vehicleId: typeof e.vehicleId === 'string' ? e.vehicleId.slice(0, 40) : '',
+      xpGained: Math.max(0, num(e.xpGained)),
+    });
+    if (out.length >= CAREER_HISTORY_MAX) break;
+  }
+  return out;
+};
 
 /** Driver level for a total XP amount. */
 export function levelForXp(xp: number): number {
@@ -148,6 +189,7 @@ export function applyCareerResult(
   result: CareerResultInput,
   evaluation: EventEvaluation,
   now = Date.now(),
+  vehicleId = '',
 ): CareerOutcome {
   const levelBefore = levelForXp(career.xp);
   const rec = career.events[eventId] ?? emptyEventRecord();
@@ -184,6 +226,14 @@ export function applyCareerResult(
     rec.lastPlayed = now;
     career.events[eventId] = rec;
     career.xp += xpGained;
+    if (!Array.isArray(career.history)) career.history = [];
+    career.history.unshift({
+      eventId, at: now, completed: evaluation.completed,
+      position: positionOk ? Math.round(result.position!) : null,
+      time: result.time > 0 ? result.time : 0, score: Math.max(0, Math.round(result.score || 0)),
+      vehicleId, xpGained,
+    });
+    if (career.history.length > CAREER_HISTORY_MAX) career.history.length = CAREER_HISTORY_MAX;
 
     if (raceFinished) {
       career.stats.finishes += 1;
@@ -243,6 +293,7 @@ export function migrateCareer(raw: unknown, legacyStats?: unknown): CareerData {
         };
       }
     }
+    base.history = sanitizeHistory(raw.history);
     base.updatedAt = Math.max(0, num(raw.updatedAt));
     base.level = levelForXp(base.xp);
     if (raw.version !== CAREER_VERSION) base.migratedFrom = `career.v${typeof raw.version === 'number' ? raw.version : 0}`;
@@ -296,3 +347,7 @@ export const saveCareer = (career: CareerData): void => {
 };
 
 export const resetCareer = (): CareerData => defaultCareer();
+
+/** NIVORUN 7.0: car unlocks by driver level (stock cars are level 1). */
+export const vehicleUnlockLevel = (spec: { unlockLevel?: number }): number => spec.unlockLevel ?? 1;
+export const isVehicleUnlocked = (unlockLevel: number | undefined, career: CareerData): boolean => levelForXp(career.xp) >= (unlockLevel ?? 1);

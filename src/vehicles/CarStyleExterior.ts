@@ -19,7 +19,7 @@ export const buildStyleExterior = (ctx: ExteriorCtx): void => {
   const { spec, cabin, Lh, halfW, kAt, paint, black, trim, chrome, housing, head, tail, reverse, amber, exhaust, drl, accent } = ctx;
   const frontTip = -Lh, rearTip = Lh;
 
-  if (spec.id === 'vargen-r7') {
+  if (spec.id === 'vargen-r7' || spec.id === 'nordlys-gt6') {
     // ---------------------------------------------------------------- front end
     // Sculpted bumper that follows the nose taper (no slab bolted across the front).
     const fbW = halfW * 2 * 0.86;

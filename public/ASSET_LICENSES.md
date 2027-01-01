@@ -29,11 +29,17 @@ reuse them freely; no attribution is required.
 
 ### Fictional names
 
-- **NIVORUN**, **Kaldvik Pass**, **Kaldvik Lake**, and the automotive brands
-  **Vargen**, **Fjelldal**, **Nordkapp** are fictional names invented for this game.
+- **NIVORUN**, **Kaldvik Pass**, **Kaldvik Lake**, the seven driving regions (Kaldvik Pass,
+  Touge Highlands, Alpine Autobahn, Ironport Docks, Blackpine Forest, Northsea Coast, Neon City)
+  and the automotive brands **Vargen**, **Fjelldal**, **Nordkapp**, **Nordlys** are fictional
+  names invented for this game.
 - No real vehicle manufacturer, model, logo, trademark, sponsor or livery is reproduced.
-  All three vehicles are original stylised designs: a modern AWD rally sedan, a retro RWD
-  coupe and a compact FWD turbo hatch.
+  All four vehicles are original stylised designs: a modern AWD rally sedan, a retro RWD
+  coupe, a compact FWD turbo hatch and an AWD twin-turbo grand tourer.
+- All 7.0 region scenery (buildings, neon signs, cranes, warehouses, containers, tunnels,
+  bridges, coastal water, trees) is generated procedurally in code from primitives and canvas
+  textures. No external 3D models, textures, audio samples or fonts are used. Only the
+  CC0 Passendorf Snow HDRI listed above is an external art asset.
 - Driver names shown on the leaderboard/credits are fictional.
 
 ## 2. Third-party runtime dependencies (installed via npm, not vendored as assets)

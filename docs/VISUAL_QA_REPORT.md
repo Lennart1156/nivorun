@@ -1930,5 +1930,187 @@ npm run test:e2e                          # 47 smoke checks
 
 ---
 
-End of report. Part H documents NIVORUN 6.0; Part I documents NIVORUN 6.1.
+---
+
+# Part J — NIVORUN 7.0 visual QA and verification
+
+Date: 2027-01-01. Build: `7.0.0` (`src/version.ts`, `package.json`, `package-lock.json`,
+`CHANGELOG.md`). Environment: cloud Linux VM (4 vCPU, no GPU), headless Chromium 161
+(`chrome-headless-shell`), **SwiftShader software rasteriser**, quality preset `low`,
+`adaptive=0`. No hardware GPU was available, so the frame numbers in J.7 are not GPU FPS
+results.
+
+## J.1 Scope of the 7.0 pass
+
+- Six new streamed regions — Touge Highlands, Alpine Autobahn, Ironport Docks, Blackpine
+  Forest, Northsea Coast, Neon City — with their own road width, curvature, elevation,
+  terrain, trees, barriers, signs, structures, weather and props (Kaldvik Pass unchanged).
+- Real per-car garage setup tuning (suspension, brake balance, steering, differential,
+  tyres, final drive) wired into `VehiclePhysics`; saved in `nivorun.setups.v1`.
+- Fourth car **Nordlys GT-6** (level 5 unlock, locked-state UI, safe fallback for locked
+  active cars in old saves).
+- **Coastal Storm** rain weather and **Golden Hour** weather (ten presets), wet asphalt on
+  coast and city roads, rain particles, wipers and storm audio.
+- Career v2: 12 events, run history (last 40), XP and vehicle unlock progression, v1→v2
+  migration; backup v2 with setups and v1/legacy import.
+- HUD, pause and results headers use the real region/event name and location.
+
+## J.2 Regions
+
+| Region | Drivable half-width | Authored path | Default weather | Signature elements | Screenshot |
+| --- | --- | --- | --- | --- | --- |
+| Kaldvik Pass, Nordland (legacy) | 4.6 m | 1.80 km | Winter Day | Snow, ice, lake drift arena, HDRI | 6.x shots |
+| Touge Highlands, Honshu | 4.0 m | 1.28 km | Golden Hour | Hairpins, lit 120 m tunnel, autumn broadleaf trees, guardrails | `shots/70-touge.png` |
+| Alpine Autobahn, Central Europe | 5.7 m | 1.60 km | Overcast | Wide sweepers, overhead signs, crest bridge | `shots/70-autobahn.png` |
+| Ironport Docks, North Sea | 5.0 m | 0.96 km | Overcast | 90° corners, container stacks, warehouses, gantry cranes, flat apron | `shots/70-port.png` |
+| Blackpine Forest, Nordland | 4.3 m | endless (4.5 km event) | Overcast | Mixed pine/broadleaf woods, gravel/tarmac mix | `shots/70-forest.png` |
+| Northsea Coast, Vestland | 4.5 m | 1.33 km | Coastal Storm (rain) | Cliff drop to ocean, water plane, inlet bridge, wet asphalt | `shots/70-coast.png` |
+| Neon City, Metropolis | 5.2 m | 1.13 km | Polar Night | Lit towers, neon signs, right-angle junctions, wet asphalt | `shots/70-city.png` |
+
+All region worlds passed headless chunk, ground and streaming checks in `tests/regions.test.ts`
+(including a forest endless run and repeated chunk revisits). Browser checks in
+`e2e/world70.mjs` verified each event in the real simulator: region id, half-width, weather
+id and grip (overcast 0.97, night 0.92, rain 0.78, golden hour 1.0), AI count, chunk gaps 0,
+autopilot progress, on-road state, rain rate and wipers, and the 4.5 km forest finish at 4548 m.
+
+## J.3 Tuning setup mapping (real physics)
+
+| Group | Options | Physics effect |
+| --- | --- | --- |
+| Suspension | soft / stock / stiff | spring and damper ×0.86 / 1 / 1.22, roll stiffness, ride response |
+| Brake balance | 15 % rear … 15 % front | brake torque split (stock 62:38) |
+| Steering | relaxed / stock / quick | steering rate and max steer angle |
+| Differential | open / limited / locked | LSD torque transfer and wheel-speed coupling |
+| Tyres | winter / all-season / sport | surface grip multipliers (winter +8 % snow/ice, −4 % dry; sport reverse) |
+| Final drive | short / stock / tall | gear ratio multiplier 1.08 / 1 / 0.92 (short = stronger acceleration, lower top speed) |
+
+`tests/tuning.test.ts` (11 tests) confirmed each group changes measured physics: braking
+distance, yaw response, body roll, wheel-speed split and acceleration/top speed. Stock equals
+the 6.1 physics. AI cars always keep the stock setup. Garage buttons, preview rebuild and
+storage persistence passed in `world70`.
+
+## J.4 Automated test results (real runs in this environment)
+
+| Check | Command | Result |
+| --- | --- | --- |
+| TypeScript | `npx tsc --noEmit` / `npm run build` | PASS, production build in 2.44 s |
+| ESLint | `npx eslint src tests` | PASS (0 errors) |
+| Unit tests | `npm test` | **19 files, 202 tests passed** (8.31 s) |
+| World Tour 7.0 browser test | `node e2e/world70.mjs` | **16/16 PASS** |
+| Browser smoke | `node e2e/smoke.mjs` | **47/47 PASS**, 0 page errors, 0 console warnings (340 s) |
+| Career/backup browser test | `node e2e/career61.mjs` | **ALL PASSED** (50 s; backup v2 export, v1/legacy import, migration) |
+| Performance probe | `node e2e/perf60.mjs` | PASS, 0 errors (71 s) |
+| Competitive race, ghost and career | `node e2e/race60.mjs` | **ALL CHECKS PASSED** (476 s) |
+| UI layout audit, 5 viewports | `node e2e/visual61.mjs ui` | **23/23 PASS** (167 s; 390/768/1024/1280/1920 px) |
+
+E2E commands used the headless-shell Chromium with `CHROME_PATH` set. The smoke suite needed
+340 s on software GL; it ran to completion outside the 5-minute tool timeout via the shared
+terminal.
+
+## J.5 Defects found during the 7.0 QA pass and fixed
+
+1. **HUD/pause/results showed Kaldvik headers in new regions.** The first region screenshots
+   showed "KALDVIK SPRINT / STAGE SS1 · 1.70 KM / KALDVIK PASS, NORDLAND" in Touge, Autobahn,
+   Port, Forest, Coast and City. Fixed with region-aware `modeName`, `modeTag` and
+   `modeLocation` in `GameSession`, used by `Telemetry`, pause and results. Re-shot Coast and
+   City show "NORTHSEA STORM RACE / NORTHSEA COAST · SPRINT · 1.33 KM / NORTHSEA COAST,
+   VESTLAND" and "NEON CITY NIGHT RACE / NEON CITY · SPRINT · 1.13 KM / NEON CITY,
+   METROPOLIS". Results screen verified: "IRONPORT DOCKS SPRINT · 6 CARS · NORDLYS GT-6 ·
+   OVERCAST", P3/6, +360 XP recorded in career v2 history.
+2. **Coast and city roads reported dry asphalt in rain/night.** They used dry asphalt
+   segments while their event text promised wet roads. Changed to wet asphalt; re-run shows
+   `WET ASPHALT` in the HUD in both regions.
+3. **Short/tall final-drive direction was inverted.** Corrected so "short" (1.08 multiplier)
+   gives stronger acceleration and lower top speed, and "tall" (0.92) the reverse.
+4. **Event-card count in legacy browser tests** expected 6 events and old weather totals;
+   updated to 12 events and 10 weather presets, and the weather loop check now snapshots the
+   sky preset per weather instead of assuming Polar Night is the last preset.
+5. **Events/Stats screenshots captured too early on software GL.** CSS screen fade took
+   several seconds under SwiftShader, so screenshots showed only the showroom. QA screenshots
+   now use Playwright `animations: 'disabled'`; `70-events.png` and `70-stats.png` show the
+   actual screens.
+6. **Event metadata clipped at 1280 px.** With four meta columns, long region names in
+   `.event-meta b` were ellipsised (`visual61 ui`: clipped 5 on events at 1280 px). Changed
+   the 7.0 meta values to wrap instead of clip; re-run passes events at 390, 768, 1280 and
+   1920 px (23/23 layout checks).
+7. **Race 6.0 test read the old event-meta column.** The lap-record check used the second
+   meta column, which is now AI difficulty; updated to the third column (lap record
+   `02:04.16` verified after reload). Re-run: ALL CHECKS PASSED.
+8. Earlier implementation fixes: headless-safe region prop building (`document` guard in
+   `RoadWorld`/`RegionProps`), path length captured before endless extension in the region
+   streaming test (infinite loop), door number/plate handling for the shared Vargen body
+   branch on the GT-6, locked-car fallback on load and import, career history sanitisation.
+
+## J.6 Visual review notes
+
+- `70-touge.png`: warm golden-hour lighting, narrow tarmac, autumn roadside trees, lit tunnel
+  and Hairpin markers visible; HUD header fixed in re-run.
+- `70-autobahn.png`: wide multi-lane highway, overhead signs, barriers and bridge crest.
+- `70-port.png`: container stacks, warehouse boxes, crane silhouettes and 90° dockyard turns.
+- `70-forest.png`: dense mixed trees on both sides, gravel/tarmac road, cockpit view clean.
+- `70-coast.png` (re-shot): overcast storm sky, rain streaks, wet asphalt label, wipers,
+  green coastal hills and guardrail; ocean is below the cliff edge and not in the cockpit
+  frame at the start line.
+- `70-city.png` (re-shot): night skyline with lit window grids, neon sign blocks, wet asphalt
+  label, headlights from the AI field.
+- `70-garage-setup.png`: RACE SETUP panel shows six groups, active chips, live summary
+  (`FINAL DRIVE 4.21 · SPRING ×1.22 · DIFF 50% · TYRES WINTER`), brake stepper and note that
+  each setup changes the real simulation.
+- `70-events.png` (re-shot): 12-event grid with difficulty strip, driver level/XP, region
+  meta and locked/OPEN states.
+- `70-stats.png` (re-shot): history row, 12 event cards and 4-car unlock list.
+- Style is still procedural low-poly/stylised: no external region models or textures; rain
+  and wet look are shader/particle based rather than planar reflections.
+
+## J.7 Performance measurements (software rasteriser only)
+
+Command: `node e2e/perf60.mjs` at 1280 × 720, quality `low`, headless Chromium on SwiftShader
+(4 vCPU cloud VM, no GPU). Report: `shots/perf60-report.json`.
+
+| Measurement | Result |
+| --- | --- |
+| Race simulation, 6 cars (5 AI) | 1.066 ms per fixed step (938 steps/s) over 900 steps |
+| Solo time trial simulation | 0.304 ms per step (3292 steps/s) over 900 steps |
+| Headless frame interval, race (7 frames) | median 33.3 ms (30 fps displayed), max 4383 ms spike |
+| Headless frame interval, solo (7 frames) | median 216.7 ms (4.6 fps displayed), max 7033 ms |
+
+The frame intervals are noisy, rendering-bound SwiftShader software-rasteriser results and
+must not be read as GPU performance. The simulation cost is the stable figure: the full
+6-car physics + AI step is about 1.07 ms, so fixed-step simulation fits 60 Hz (16.7 ms) with
+large headroom. Real GPU frame rate on the target Ryzen 5 5500 / RTX 3070 Ti 8 GB system was
+not measured in this environment.
+
+## J.8 Known remaining problems (7.0)
+
+- Region art is stylised procedural geometry; neon signs are simple emissive boxes and wet
+  reflections are material/shader sheen, not screen-space/planar reflections.
+- Rain has no progressive wetness accumulation; grip and surface type apply immediately.
+- Drift Challenge still uses the Kaldvik lake arena only.
+- Setup tuning is player-only; AI cars always run stock. There is no live telemetry graph.
+- Endless forest races have generated road surfaces only (no authored scenery landmark).
+- Mobile touch layouts were not re-captured for the new garage setup panel in this pass; the
+  panel uses the existing responsive styles and the 1024 × 640 desktop layout was verified.
+- No hardware-GPU FPS measurement; SwiftShader frame numbers are not representative.
+- Browser test run times are long on software GL (smoke 340 s).
+
+## J.9 New and changed files (7.0)
+
+- New source: `src/config/regions.ts`, `src/config/tuning.ts`, `src/game/RegionProps.ts`.
+- New tests: `tests/regions.test.ts`, `tests/tuning.test.ts`, `tests/career70.test.ts`,
+  `e2e/world70.mjs` (`npm run test:world`).
+- Changed source: `src/game/RoadWorld.ts`, `RoadPath.ts`, `RoadChunks.ts`, `AIDriver.ts`,
+  `GameSession.ts`, `Events.ts`, `Career.ts`, `Backup.ts`, `src/config/vehicles.ts`,
+  `weather.ts`, `physics.ts`, `src/physics/VehiclePhysics.ts`, `src/vehicles/CarModel.ts`,
+  `CarStyleExterior.ts`, `src/core/Engine.ts`, `Telemetry.ts`, `src/ui/UI.ts`, `UiScreens.ts`,
+  `UiFlow.ts`, `src/styles/panels.css`, plus earlier atmosphere/effects/audio/weather work.
+- Changed tests/e2e: `tests/competition.test.ts`, `tests/backup.test.ts`, `e2e/smoke.mjs`,
+  `career61.mjs`, `race60.mjs`, `visual61.mjs`, `perf60.mjs`.
+- Docs/CI: `README.md`, `CHANGELOG.md`, `CREDITS.md`-adjacent asset register
+  `public/ASSET_LICENSES.md`, `docs/VISUAL_QA_REPORT.md`, `package.json` (7.0.0), `package-lock.json`,
+  `.github/workflows/ci.yml`, `deploy.yml`, `release.yml` (add `test:world`; release workflow
+  keeps the remote build-before-browser-test order).
+
+---
+
+End of report. Part H documents NIVORUN 6.0; Part I documents NIVORUN 6.1; Part J documents NIVORUN 7.0.
 

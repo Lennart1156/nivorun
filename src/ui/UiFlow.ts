@@ -1,5 +1,6 @@
 import type { RunResult } from '../game/GameSession';
 import { CHECKPOINT_COUNT, MODE_INFO } from '../game/GameSession';
+import { REGIONS } from '../config/regions';
 import { WEATHER_PRESETS, type WeatherId } from '../config/weather';
 import { getVehicle } from '../config/vehicles';
 import { type ActionName, type GameStats } from '../core/Settings';
@@ -399,7 +400,7 @@ export const installUiFlow = (): void => {
     const s = e.session;
     if (!s) return;
     this.pauseMode = s.mode;
-    const info = MODE_INFO[s.mode];
+    const info = { name: s.modeName, location: s.modeLocation, tag: s.modeTag };
     const time = formatTime(s.timer);
     const meta = s.mode === 'drift' ? `${Math.max(0, s.driftTimeLeft).toFixed(1)}s left · ${formatNumber(Math.round(s.score + s.pending))} pts`
       : s.mode === 'sprint' || s.mode === 'timetrial' ? `Time ${time} · ${Math.round(s.progress * 100)}% of the stage`
@@ -466,6 +467,9 @@ export const installUiFlow = (): void => {
     const record = this.lastResultRecord;
     const prev = this.lastResultPrev;
     const info = MODE_INFO[r.mode];
+    const eventDef = this.lastEventDef;
+    const evRegion = eventDef ? REGIONS[eventDef.region] : null;
+    const place = evRegion ? evRegion.name.toUpperCase() : 'KALDVIK PASS';
     let kicker = 'RUN COMPLETE';
     let title = 'STAGE CLEAR';
     let mainLabel = 'STAGE TIME';
@@ -476,9 +480,9 @@ export const installUiFlow = (): void => {
 
     if (r.mode === 'sprint') {
       if (r.finished && r.reason === 'finish') {
-        kicker = 'KALDVIK PASS · SS1'; title = 'STAGE CLEAR'; mainLabel = 'STAGE TIME'; mainVal = formatTime(r.time);
+        kicker = evRegion && evRegion.id !== 'kaldvik' ? `${place} · STAGE` : 'KALDVIK PASS · SS1'; title = 'STAGE CLEAR'; mainLabel = 'STAGE TIME'; mainVal = formatTime(r.time);
       } else {
-        kicker = 'KALDVIK PASS · SS1'; title = 'RUN ENDED EARLY'; mainLabel = 'TIME DRIVEN'; mainVal = formatTime(r.time);
+        kicker = evRegion && evRegion.id !== 'kaldvik' ? `${place} · STAGE` : 'KALDVIK PASS · SS1'; title = 'RUN ENDED EARLY'; mainLabel = 'TIME DRIVEN'; mainVal = formatTime(r.time);
       }
       secondary = [
         { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
@@ -492,7 +496,7 @@ export const installUiFlow = (): void => {
       </div>`;
     } else if (r.mode === 'timetrial') {
       const done = r.finished && r.reason === 'finish';
-      kicker = 'KALDVIK PASS · TIME ATTACK';
+      kicker = evRegion && evRegion.id !== 'kaldvik' ? `${place} · TIME ATTACK` : 'KALDVIK PASS · TIME ATTACK';
       title = done ? 'LAP COMPLETE' : 'LAP ENDED EARLY';
       mainLabel = done ? 'LAP TIME' : 'TIME DRIVEN';
       mainVal = formatTime(r.time);
@@ -514,7 +518,7 @@ export const installUiFlow = (): void => {
         { label: 'DISTANCE', value: `${formatNumber(r.distanceM)} M` },
       ];
     } else if (r.mode === 'endless') {
-      kicker = 'DISTANCE CHALLENGE'; title = 'RUN COMPLETE'; mainLabel = 'DISTANCE'; mainVal = formatNumber(r.distanceM); mainUnit = 'M';
+      kicker = evRegion && evRegion.id !== 'kaldvik' ? `${place} · ENDURANCE` : 'DISTANCE CHALLENGE'; title = 'RUN COMPLETE'; mainLabel = 'DISTANCE'; mainVal = formatNumber(r.distanceM); mainUnit = 'M';
       secondary = [
         { label: 'TOP SPEED', value: `${Math.round(r.topSpeedKmh)} KM/H` },
         { label: 'TIME DRIVEN', value: formatTime(r.time) },
@@ -537,7 +541,6 @@ export const installUiFlow = (): void => {
       ];
     }
     const careerOutcome = this.lastCareerOutcome;
-    const eventDef = this.lastEventDef;
     if (r.race && r.raceEntries && r.raceEntries.length > 0) {
       const entries = r.raceEntries;
       const total = r.totalRacers ?? entries.length;

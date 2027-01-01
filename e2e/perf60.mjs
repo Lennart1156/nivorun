@@ -44,7 +44,7 @@ try {
     page.waitForFunction((st) => window.__nivorun && st.includes(window.__nivorun.state), states, { timeout });
   const openEvents = async () => {
     await page.click('#screen-menu [data-action="screen"][data-screen="events"]');
-    await page.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 6, null, { timeout: 20000 });
+    await page.waitForFunction(() => !document.getElementById('screen-events').classList.contains('hidden') && document.querySelectorAll('#screen-events .event-card').length === 12, null, { timeout: 20000 });
   };
   await page.goto(BASE + '?quality=low&adaptive=0', { waitUntil: 'domcontentloaded' });
   await waitState(['menu']);
