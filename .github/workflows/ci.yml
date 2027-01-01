@@ -58,6 +58,9 @@ jobs:
       - name: Long-distance Endless Rally browser drive
         run: npm run test:long
 
+      - name: World Tour 7.0 regions, setups, career and weather browser test
+        run: npm run test:world
+
       - name: Upload test screenshots and reports
         if: always()
         uses: actions/upload-artifact@v4

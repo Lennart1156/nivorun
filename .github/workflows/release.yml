@@ -89,6 +89,9 @@ jobs:
         id: long
         run: npm run test:long
 
+      - name: World Tour 7.0 regions, setups, career and weather browser test
+        run: npm run test:world
+
       - name: Package web build, checksum and build info
         shell: bash
         run: |
@@ -106,7 +109,7 @@ jobs:
             echo "Build type: production (vite build, base /nivorun/)"
             echo "Workflow: .github/workflows/release.yml (run ${GITHUB_RUN_ID})"
             echo "Node: $(node --version)"
-            echo "Tests: typecheck PASS, lint PASS, unit PASS, browser smoke PASS, race/ghost/career PASS, road corridor PASS, long drive PASS"
+            echo "Tests: typecheck PASS, lint PASS, unit PASS, browser smoke PASS, race/ghost/career PASS, road corridor PASS, long drive PASS, World Tour 7.0 PASS"
             echo "Contents: static web build (index.html, assets/) — serve over HTTP(S); no server code"
           } > BUILD_INFO.txt
           cat BUILD_INFO.txt
