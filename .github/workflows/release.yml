@@ -7,6 +7,7 @@ on:
   push:
     tags:
       - 'v*.*.*'
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -69,6 +70,9 @@ jobs:
         id: unit
         run: npm test
 
+      - name: Production build
+        run: npm run build
+
       - name: Browser smoke test
         id: smoke
         run: npm run test:e2e
@@ -84,9 +88,6 @@ jobs:
       - name: Long-distance Endless Rally browser drive
         id: long
         run: npm run test:long
-
-      - name: Production build
-        run: npm run build
 
       - name: Package web build, checksum and build info
         shell: bash

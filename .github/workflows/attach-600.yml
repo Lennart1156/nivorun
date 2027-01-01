@@ -44,14 +44,39 @@ jobs:
           mkdir -p "$RUNNER_TEMP/assets"
           cp "$ZIP" "nivorun-web-v${VERSION}.sha256" BUILD_INFO.txt "$RUNNER_TEMP/assets/"
       - name: Upload assets to existing v6.0.0 release
+        shell: bash
+        run: |
+          set -uo pipefail
+          cd "$RUNNER_TEMP/assets"
+          {
+            echo "--- auth"
+            gh auth status 2>&1 || true
+            echo "--- release view"
+            gh release view v6.0.0 --json assets,tagName,isDraft 2>&1 || true
+            existing="$(gh release view v6.0.0 --json assets --jq '.assets[].name' 2>/dev/null || true)"
+            echo "existing=[$existing]"
+            code=0
+            for f in nivorun-web-v6.0.0.zip nivorun-web-v6.0.0.sha256 BUILD_INFO.txt; do
+              if echo "$existing" | grep -qx "$f"; then echo "skip existing $f"; else
+                echo "uploading $f"
+                gh release upload v6.0.0 "$f" 2>&1 || code=1
+              fi
+            done
+            echo "upload_exit=$code"
+            gh release view v6.0.0 --json assets --jq '.assets[] | "\(.name) \(.size)"' 2>&1 || true
+            exit $code
+          } 2>&1 | tee "$RUNNER_TEMP/attach.log"
+      - name: Publish attach log to debug branch
+        if: always()
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/assets"
-          existing="$(gh release view v6.0.0 --json assets --jq '.assets[].name' || true)"
-          for f in nivorun-web-v6.0.0.zip nivorun-web-v6.0.0.sha256 BUILD_INFO.txt; do
-            if echo "$existing" | grep -qx "$f"; then echo "skip existing $f"; else gh release upload v6.0.0 "$f"; fi
-          done
-          gh release view v6.0.0 --json assets --jq '.assets[] | "\(.name) \(.size)"'
+          [ -f "$RUNNER_TEMP/attach.log" ] || : > "$RUNNER_TEMP/attach.log"
+          git fetch origin freebuff-patches-61
+          git checkout -f -B debug-log-61 origin/freebuff-patches-61
+          cp "$RUNNER_TEMP/attach.log" attach.log
+          git add -f attach.log
+          git commit -m "chore: attach-600 log" || true
+          git push -f origin HEAD:refs/heads/debug-log-61
