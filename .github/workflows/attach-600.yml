@@ -1,0 +1,57 @@
+name: Attach v6.0.0 release assets
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build v6.0.0 web bundle from tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="6.0.0"
+          COMMIT="$(git rev-parse v6.0.0)"
+          mkdir -p "$RUNNER_TEMP/nivo600"
+          git archive v6.0.0 | tar -x -C "$RUNNER_TEMP/nivo600"
+          cd "$RUNNER_TEMP/nivo600"
+          npm ci --no-audit --no-fund
+          npx vite build
+          ZIP="nivorun-web-v${VERSION}.zip"
+          (cd dist && zip -r -q "../${ZIP}" .)
+          sha256sum "${ZIP}" > "nivorun-web-v${VERSION}.sha256"
+          {
+            echo "NIVORUN v${VERSION} — web build"
+            echo "Version: ${VERSION}"
+            echo "Tag: v6.0.0"
+            echo "Commit: ${COMMIT}"
+            echo "Build date (UTC): $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+            echo "Build type: production (vite build, base /nivorun/)"
+            echo "Workflow: .github/workflows/attach-600.yml (run ${GITHUB_RUN_ID})"
+            echo "Node: $(node --version)"
+            echo "Contents: static web build (index.html, assets/) — serve over HTTP(S); no server code"
+          } > BUILD_INFO.txt
+          cat BUILD_INFO.txt
+          sha256sum -c "nivorun-web-v${VERSION}.sha256"
+          mkdir -p "$RUNNER_TEMP/assets"
+          cp "$ZIP" "nivorun-web-v${VERSION}.sha256" BUILD_INFO.txt "$RUNNER_TEMP/assets/"
+      - name: Upload assets to existing v6.0.0 release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/assets"
+          existing="$(gh release view v6.0.0 --json assets --jq '.assets[].name' || true)"
+          for f in nivorun-web-v6.0.0.zip nivorun-web-v6.0.0.sha256 BUILD_INFO.txt; do
+            if echo "$existing" | grep -qx "$f"; then echo "skip existing $f"; else gh release upload v6.0.0 "$f"; fi
+          done
+          gh release view v6.0.0 --json assets --jq '.assets[] | "\(.name) \(.size)"'
